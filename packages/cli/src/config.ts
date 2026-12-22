@@ -3,8 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import type { HachimeCliConfig } from './types.js';
 
+export function readEnvValue(env: NodeJS.ProcessEnv, name: string): string {
+  return env[`HACHIME_${name}`]?.trim() || env[`MOFU_${name}`]?.trim() || '';
+}
+
 export function getCliConfigPath(env: NodeJS.ProcessEnv = process.env): string {
-  const customPath = env.MOFU_CONFIG_PATH?.trim();
+  const customPath = readEnvValue(env, 'CONFIG_PATH');
   if (customPath) {
     return path.resolve(customPath);
   }
@@ -13,7 +17,10 @@ export function getCliConfigPath(env: NodeJS.ProcessEnv = process.env): string {
 
 export async function readCliConfig(env: NodeJS.ProcessEnv = process.env): Promise<HachimeCliConfig> {
   const configPath = getCliConfigPath(env);
-  const raw = await fs.readFile(configPath, 'utf8').catch(() => null);
+  let raw = await fs.readFile(configPath, 'utf8').catch(() => null);
+  if (!raw && !readEnvValue(env, 'CONFIG_PATH')) {
+    raw = await fs.readFile(path.join(os.homedir(), '.mofu', 'config.json'), 'utf8').catch(() => null);
+  }
   if (!raw) {
     return {};
   }

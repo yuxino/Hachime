@@ -240,7 +240,7 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
                     autoFocus
                     spellCheck={false}
                     className="mofu-input min-h-11 py-3 pl-10 pr-12 font-mono text-[13px]"
-                    placeholder="输入 MOFU_ADMIN_TOKEN"
+                    placeholder="输入管理员密钥"
                     aria-describedby={error ? 'admin-token-error' : undefined}
                   />
                   <button

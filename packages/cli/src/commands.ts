@@ -40,8 +40,8 @@ export function printCliHelp() {
   --no-index-check                跳过 index.html 检查
   --force                         跳过确认或强制覆盖
   --api <url>                     指定 Hachime 服务端地址
-  --release-token <token>         指定发布令牌（MOFU_RELEASE_TOKEN）
-  --admin-token <token>           指定管理令牌（MOFU_ADMIN_TOKEN）
+  --release-token <token>         指定发布令牌（HACHIME_RELEASE_TOKEN，兼容 MOFU_RELEASE_TOKEN）
+  --admin-token <token>           指定管理令牌（HACHIME_ADMIN_TOKEN，兼容 MOFU_ADMIN_TOKEN）
 `);
 }
 
@@ -63,12 +63,12 @@ export async function runLoginCommand(
       if (apiInput) apiBaseUrl = apiInput;
 
       const relInput = (
-        await rl.question(`MOFU_RELEASE_TOKEN [${maskToken(releaseToken)}]: `)
+        await rl.question(`HACHIME_RELEASE_TOKEN [${maskToken(releaseToken)}]: `)
       ).trim();
       if (relInput) releaseToken = relInput;
 
       const adminInput = (
-        await rl.question(`MOFU_ADMIN_TOKEN (可选，用于 ls/rollback/rm) [${maskToken(adminToken)}]: `)
+        await rl.question(`HACHIME_ADMIN_TOKEN (可选，用于 ls/rollback/rm) [${maskToken(adminToken)}]: `)
       ).trim();
       if (adminInput) adminToken = adminInput;
     } finally {
@@ -275,6 +275,6 @@ export async function runRemoveProjectCommand(
 }
 
 export function getMissingTokenHint(kind: 'release' | 'admin', env: NodeJS.ProcessEnv = process.env): string {
-  const envName = kind === 'admin' ? 'MOFU_ADMIN_TOKEN' : 'MOFU_RELEASE_TOKEN';
+  const envName = kind === 'admin' ? 'HACHIME_ADMIN_TOKEN' : 'HACHIME_RELEASE_TOKEN';
   return `缺少环境变量 ${envName}，请配置环境变量或先运行 hachime login（配置文件: ${getCliConfigPath(env)}）`;
 }

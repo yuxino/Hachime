@@ -29,7 +29,7 @@ npm start
 
 首次启动会在终端打印一次性 Setup Token。打开 `http://localhost:2003`，填入该 Token 完成初始化。选择 SQLite 与本地磁盘即可零配置启动。数据默认写在仓库下的 `data/` 目录。
 
-初始化结束时会只展示一次 Admin Token、Release Token 和登录命令，请立即保存。npm 包名是 `hachime`，但 `hachime@0.1.0` 尚未发布，请先用本仓库构建出的命令行：
+初始化结束时会只展示一次 Admin Token、Release Token 和登录命令，请立即保存。npm 上已公开 `hachime@0.1.0`，但该版本安装后的命令仍是 `mofu`，主页和仓库地址也还是旧的。在发布新版本之前，请用本仓库构建出的命令行：
 
 ```bash
 node packages/cli/dist/cli.js login --api http://localhost:2003/api/v1 --release-token <release-token> --admin-token <admin-token>

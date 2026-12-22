@@ -331,8 +331,9 @@ describe('resolveReleaseApiBaseUrl', () => {
 
 describe('release configuration', () => {
   it('requires a release token', () => {
-    expect(() => resolveReleaseToken({})).toThrow('MOFU_RELEASE_TOKEN');
+    expect(() => resolveReleaseToken({})).toThrow('HACHIME_RELEASE_TOKEN');
     expect(resolveReleaseToken({ MOFU_RELEASE_TOKEN: ' release-secret ' })).toBe('release-secret');
+    expect(resolveReleaseToken({ HACHIME_RELEASE_TOKEN: ' hachime-secret ' })).toBe('hachime-secret');
   });
 
   it('requires every OSS credential without source defaults', () => {
@@ -489,9 +490,11 @@ describe('release API contract', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     delete process.env.MOFU_RELEASE_TOKEN;
+    delete process.env.HACHIME_RELEASE_TOKEN;
+    process.env.MOFU_CONFIG_PATH = path.join(os.tmpdir(), 'hachime-missing-config.json');
 
     await expect(runReleaseWorkflow(['reserve', '--project', 'mofu'])).rejects.toThrow(
-      'MOFU_RELEASE_TOKEN',
+      'HACHIME_RELEASE_TOKEN',
     );
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -684,7 +687,7 @@ describe('templates', () => {
     expect(template).toContain('contents: read');
     expect(template).toContain('concurrency:');
     expect(template).toContain('cancel-in-progress: false');
-    expect(template).toContain('MOFU_RELEASE_TOKEN: ${{ secrets.MOFU_RELEASE_TOKEN }}');
+    expect(template).toContain('HACHIME_RELEASE_TOKEN: ${{ secrets.HACHIME_RELEASE_TOKEN || secrets.MOFU_RELEASE_TOKEN }}');
     expect(template).not.toContain('OSS_ACCESS_KEY_ID');
     expect(template).not.toContain('OSS_ACCESS_KEY_SECRET');
     expect(template).toContain('id: reserve');

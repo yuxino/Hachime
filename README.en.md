@@ -29,7 +29,7 @@ npm start
 
 The first start prints a one-time Setup Token in the terminal. Open `http://localhost:2003` and finish setup with that token. Choose SQLite and Local Disk for a zero-configuration start. Data is stored in `data/` at the repository root by default.
 
-Copy the Admin Token, Release Token and login command shown once at the end. The npm package name is `hachime`, but `hachime@0.1.0` is not published yet. Use the CLI built from this repository:
+Copy the Admin Token, Release Token and login command shown once at the end. npm lists `hachime@0.1.0` as public, but that published tarball still installs the `mofu` command and still points at the old homepage and repository. Until a new release is published, use the CLI built from this repository:
 
 ```bash
 node packages/cli/dist/cli.js login --api http://localhost:2003/api/v1 --release-token <release-token> --admin-token <admin-token>

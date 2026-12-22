@@ -15,7 +15,7 @@ import {
   runRemoveProjectCommand,
   runRollbackCommand,
 } from './commands.js';
-import { readCliConfig } from './config.js';
+import { readCliConfig, readEnvValue } from './config.js';
 import type {
   AccessPolicyFlag,
   BuildInfo,
@@ -37,7 +37,7 @@ const execFileAsync = promisify(execFile);
 const DEFAULT_ARTIFACT_DIR = 'dist';
 const DEFAULT_MOFU_API_TIMEOUT_MS = 20000;
 const DEFAULT_MOFU_API_RETRIES = 3;
-const MISSING_API_BASE_URL_MESSAGE = '未配置 Hachime API 地址：请先运行 hachime login --api <你的 Hachime 地址>/api/v1，或设置 MOFU_API_URL / MOFU_API_BASE_URL';
+const MISSING_API_BASE_URL_MESSAGE = '未配置 Hachime API 地址：请先运行 hachime login --api <你的 Hachime 地址>/api/v1，或设置 HACHIME_API_URL / HACHIME_API_BASE_URL';
 
 function requireApiBaseUrl(value: string | undefined): string {
   if (!value) throw new Error(MISSING_API_BASE_URL_MESSAGE);
@@ -190,7 +190,7 @@ export async function runReleaseWorkflow(argv: string[] = process.argv.slice(2))
 }
 
 export function resolveReleaseApiBaseUrl(env: NodeJS.ProcessEnv = process.env) {
-  const explicitBaseUrl = env.MOFU_API_URL?.trim() || env.MOFU_API_BASE_URL?.trim() || env.RELEASE_API_BASE_URL?.trim();
+  const explicitBaseUrl = readEnvValue(env, 'API_URL') || readEnvValue(env, 'API_BASE_URL') || env.RELEASE_API_BASE_URL?.trim();
   if (explicitBaseUrl) {
     return explicitBaseUrl.replace(/\/$/, '');
   }
@@ -206,7 +206,7 @@ function resolveReleaseApiBaseUrlWithConfig(
   if (explicitFlag?.trim()) {
     return explicitFlag.trim().replace(/\/+$/, '');
   }
-  const envUrl = env.MOFU_API_URL?.trim() || env.MOFU_API_BASE_URL?.trim() || env.RELEASE_API_BASE_URL?.trim();
+  const envUrl = readEnvValue(env, 'API_URL') || readEnvValue(env, 'API_BASE_URL') || env.RELEASE_API_BASE_URL?.trim();
   if (envUrl) {
     return envUrl.replace(/\/+$/, '');
   }
@@ -217,7 +217,11 @@ function resolveReleaseApiBaseUrlWithConfig(
 }
 
 export function resolveReleaseToken(env: NodeJS.ProcessEnv = process.env) {
-  return requireEnvironmentValue(env, 'MOFU_RELEASE_TOKEN');
+  const token = readEnvValue(env, 'RELEASE_TOKEN');
+  if (!token) {
+    throw new Error('缺少环境变量 HACHIME_RELEASE_TOKEN 或 MOFU_RELEASE_TOKEN');
+  }
+  return token;
 }
 
 function resolveReleaseTokenWithConfig(
@@ -228,7 +232,7 @@ function resolveReleaseTokenWithConfig(
   if (explicitFlag?.trim()) {
     return explicitFlag.trim();
   }
-  const envToken = env.MOFU_RELEASE_TOKEN?.trim();
+  const envToken = readEnvValue(env, 'RELEASE_TOKEN');
   if (envToken) {
     return envToken;
   }
@@ -246,7 +250,7 @@ function resolveAdminTokenWithConfig(
   if (explicitFlag?.trim()) {
     return explicitFlag.trim();
   }
-  const envToken = env.MOFU_ADMIN_TOKEN?.trim();
+  const envToken = readEnvValue(env, 'ADMIN_TOKEN');
   if (envToken) {
     return envToken;
   }
@@ -441,7 +445,7 @@ jobs:
         id: reserve
         uses: ${resolveGithubActionRef()}
         env:
-          MOFU_RELEASE_TOKEN: \${{ secrets.MOFU_RELEASE_TOKEN }}
+          HACHIME_RELEASE_TOKEN: \${{ secrets.HACHIME_RELEASE_TOKEN || secrets.MOFU_RELEASE_TOKEN }}
         with:
           command: reserve
           dir: ${normalizedDir}
@@ -457,7 +461,7 @@ jobs:
         id: release
         uses: ${resolveGithubActionRef()}
         env:
-          MOFU_RELEASE_TOKEN: \${{ secrets.MOFU_RELEASE_TOKEN }}
+          HACHIME_RELEASE_TOKEN: \${{ secrets.HACHIME_RELEASE_TOKEN || secrets.MOFU_RELEASE_TOKEN }}
         with:
           command: release
           dir: ${normalizedDir}
@@ -466,7 +470,7 @@ jobs:
         if: \${{ always() && steps.reserve.outcome != 'skipped' && steps.release.outcome != 'success' }}
         uses: ${resolveGithubActionRef()}
         env:
-          MOFU_RELEASE_TOKEN: \${{ secrets.MOFU_RELEASE_TOKEN }}
+          HACHIME_RELEASE_TOKEN: \${{ secrets.HACHIME_RELEASE_TOKEN || secrets.MOFU_RELEASE_TOKEN }}
         with:
           command: fail-pending
 `;
@@ -580,7 +584,10 @@ export async function resolveCliProject(explicitProject: string): Promise<string
 
   const mofuConfigRaw = await fs
     .readFile(path.join(process.cwd(), '.hachime.json'), 'utf8')
-    .catch(() => null);
+    .catch(() => null)
+    ?? await fs
+      .readFile(path.join(process.cwd(), '.mofu.json'), 'utf8')
+      .catch(() => null);
   if (mofuConfigRaw) {
     try {
       const parsed = JSON.parse(mofuConfigRaw) as { project?: unknown };

@@ -65,6 +65,8 @@ runs:
         INPUT_PROJECT: ${{ inputs.project }}
         INPUT_NO_INDEX_CHECK: ${{ inputs.no-index-check }}
         INPUT_FORCE: ${{ inputs.force }}
+        HACHIME_API_BASE_URL: ${{ env.HACHIME_API_BASE_URL }}
+        HACHIME_RELEASE_TOKEN: ${{ env.HACHIME_RELEASE_TOKEN }}
         MOFU_API_BASE_URL: ${{ env.MOFU_API_BASE_URL }}
         MOFU_API_TIMEOUT_MS: ${{ env.MOFU_API_TIMEOUT_MS }}
         MOFU_API_RETRIES: ${{ env.MOFU_API_RETRIES }}

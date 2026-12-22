@@ -23,8 +23,10 @@ export function createLiveLogReporter(options: LiveLogReporterOptions = {}) {
   const repository = env.GITHUB_REPOSITORY?.trim() || '';
   const workflowRunId = env.GITHUB_RUN_ID?.trim() || '';
   const streamId = `${env.GITHUB_RUN_ATTEMPT?.trim() || '1'}:${env.GITHUB_JOB?.trim() || 'job'}`;
-  const releaseToken = env.MOFU_RELEASE_TOKEN?.trim() || '';
+  const releaseToken = env.HACHIME_RELEASE_TOKEN?.trim() || env.MOFU_RELEASE_TOKEN?.trim() || '';
   const apiBaseUrl = (
+    env.HACHIME_API_URL?.trim() ||
+    env.HACHIME_API_BASE_URL?.trim() ||
     env.MOFU_API_URL?.trim() ||
     env.MOFU_API_BASE_URL?.trim() ||
     env.RELEASE_API_BASE_URL?.trim() ||

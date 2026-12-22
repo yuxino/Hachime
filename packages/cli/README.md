@@ -2,7 +2,7 @@
 
 [Hachime](https://github.com/yuxino/Hachime) 的命令行工具，用于把前端静态站点发布到自托管的 Hachime 网关。上传构建产物时不需要存储密钥。
 
-需要 Node.js 20 或更高版本。npm 包名是 `hachime`。`hachime@0.1.0` 尚未发布到 npm，请从本仓库构建后运行。
+需要 Node.js 20 或更高版本。npm 包名是 `hachime`。npm 上已公开 `hachime@0.1.0`，但该版本安装后的命令仍是 `mofu`，主页和仓库地址也还是旧的。在发布新版本之前，请从本仓库构建后运行。
 
 ## 用法
 

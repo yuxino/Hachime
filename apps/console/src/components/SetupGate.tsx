@@ -231,11 +231,11 @@ export default function SetupGate({ children }: { children: ReactNode }) {
 
           <div className="mt-6 space-y-4">
             <div className="rounded-xl border border-edge/15 bg-canvas p-3.5">
-              <div className="text-xs font-medium text-ink-secondary">MOFU_ADMIN_TOKEN（控制台与管理命令）</div>
+              <div className="text-xs font-medium text-ink-secondary">管理员密钥（控制台与管理命令）</div>
               <pre className="mt-1.5 overflow-x-auto font-mono text-xs text-ink">{completed.adminToken}</pre>
             </div>
             <div className="rounded-xl border border-edge/15 bg-canvas p-3.5">
-              <div className="text-xs font-medium text-ink-secondary">MOFU_RELEASE_TOKEN（CI 与 CLI 发布）</div>
+              <div className="text-xs font-medium text-ink-secondary">发布密钥（CI 与 CLI 发布）</div>
               <pre className="mt-1.5 overflow-x-auto font-mono text-xs text-ink">{completed.releaseToken}</pre>
             </div>
             <div className="rounded-xl border border-edge/15 bg-canvas p-3.5">
