@@ -36,5 +36,14 @@
   ],
   "engines": {
     "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yuxino/Mofu.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://mofu.yuxino.cn",
+  "bugs": {
+    "url": "https://github.com/yuxino/Mofu/issues"
   }
 }
