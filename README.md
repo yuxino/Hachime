@@ -12,7 +12,7 @@
   <p><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 </div>
 
-Hachime 在同一进程里提供发布网关、Web 控制台和首次启动引导页。把构建好的静态站点交给它之后，可以切换版本、绑定域名、加口令，并查看访问情况。`hachime` 命令行和 GitHub Actions 上传产物时不需要存储密钥。可以用 Node.js 直接运行，也可以用 Docker。
+Hachime 在同一进程里提供发布网关、Web 控制台和首次启动引导页。把构建好的静态站点交给它之后，可以切换版本、绑定域名、加口令、注入脚本，并查看访问情况。`hachime` 命令行和 GitHub Actions 上传产物时不需要存储密钥。可以用 Node.js 直接运行，也可以用 Docker。
 
 ![首次启动引导页](docs/images/setup-wizard.png)
 
@@ -22,7 +22,8 @@ Hachime 在同一进程里提供发布网关、Web 控制台和首次启动引�
 - 版本不可变。每个版本有独立预览地址，支持即时切换、灰度发布与回滚。
 - 基于根域名的项目子域名，以及自定义域名绑定。
 - 内置黑白口令门禁页。部署名为 `auth` 的项目可覆盖内置页面。
-- 脚本注入与轻量访问统计。
+- 共享脚本库：脚本写一次，按项目启用后由服务端注入到已托管页面，不必重新构建站点。
+- 轻量访问统计。开启后，托管页面会自动带上同源采集脚本。
 
 ![项目列表](docs/images/projects.png)
 
@@ -68,6 +69,17 @@ hachime deploy dist --project demo-site
 
 也可以不安装，直接运行 `npx hachime`。从本仓库构建时，把上面的 `hachime` 换成 `node packages/cli/dist/cli.js`。
 
+## 脚本
+
+控制台的「脚本」页保存共享脚本。新建后默认关闭，再选择要生效的项目。服务端在返回 HTML 时，把该项目已启用的脚本插入页面，位置可以是 `head` 开头或末尾、`body` 开头或末尾。
+
+- 同一份脚本可以投放到多个项目。项目可以沿用默认启停和注入位置，也可以单独覆盖。
+- 脚本里可以用 `{{variable}}` 声明参数，各项目分别填写自己的值。
+- 修改共享脚本内容会影响所有使用它的项目；项目上的启停、位置和参数修改会立即生效。
+- 仓库里的 [`apps/server/scripts/library/version-update.html`](apps/server/scripts/library/version-update.html) 是一份示例：页面发现线上版本变化后，提示访客刷新。它不会自动安装，需要加入脚本库并在项目上启用。
+
+访问统计使用单独的采集脚本，和脚本库里的条目分开配置。
+
 ## 存储与数据库
 
 | 数据库 | 本地磁盘 | 阿里云 OSS | 腾讯云 COS | Cloudflare R2 | S3 兼容 |
@@ -100,6 +112,7 @@ hachime init        生成 GitHub Actions 工作流
 
 - 部署、MySQL 与对象存储：[docs/deployment.zh-CN.md](docs/deployment.zh-CN.md)
 - 自定义门禁页：部署名为 `auth` 的项目
+- 页面更新提示示例：[apps/server/scripts/library/version-update.html](apps/server/scripts/library/version-update.html)
 - GitHub Actions：使用 `hachime init`，或 `packages/cli/action.yml` 中的组合 Action
 - 架构说明：[docs/architecture.md](docs/architecture.md)
 - 安全说明：[SECURITY.md](SECURITY.md)

@@ -12,7 +12,7 @@
   <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
 </div>
 
-Hachime serves the release gateway, web console and first-start setup wizard in one process. After a static build is published, you can switch versions, bind domains, add a passcode and review visits. The `hachime` CLI and GitHub Actions upload builds without storage credentials. Run it with Node.js, or with Docker.
+Hachime serves the release gateway, web console and first-start setup wizard in one process. After a static build is published, you can switch versions, bind domains, add a passcode, inject scripts and review visits. The `hachime` CLI and GitHub Actions upload builds without storage credentials. Run it with Node.js, or with Docker.
 
 ![Setup wizard](docs/images/setup-wizard.png)
 
@@ -22,7 +22,8 @@ Hachime serves the release gateway, web console and first-start setup wizard in 
 - Versions are immutable. Each version has its own preview address, with instant switching, staged rollout and rollback.
 - Project subdomains under a root domain, plus custom domain bindings.
 - Built-in monochrome passcode gate. A project named `auth` can replace the built-in page.
-- Script injection and lightweight visit analytics.
+- Shared script library: write a script once, enable it per project, and the server injects it into hosted pages without rebuilding the site.
+- Lightweight visit analytics. When enabled, hosted pages receive a same-origin collector script automatically.
 
 ![Projects](docs/images/projects.png)
 
@@ -68,6 +69,17 @@ hachime deploy dist --project demo-site
 
 You can also run `npx hachime` without a global install. When using a CLI built from this repository, replace `hachime` with `node packages/cli/dist/cli.js`.
 
+## Scripts
+
+The console Scripts page stores shared scripts. A new script starts disabled; you then choose the projects where it should run. When the server returns HTML, it inserts that project's enabled scripts at the start or end of `head`, or the start or end of `body`.
+
+- One script can be enabled on several projects. A project can inherit the default on/off state and inject position, or override them.
+- A script can declare `{{variable}}` parameters, and each project fills in its own values.
+- Editing the shared script content affects every project that uses it. Per-project on/off, position and parameter changes take effect immediately.
+- [`apps/server/scripts/library/version-update.html`](apps/server/scripts/library/version-update.html) is a sample: when the live version changes, the page asks the visitor to refresh. It is not installed automatically. Add it to the script library and enable it on a project.
+
+Visit analytics uses its own collector script, configured separately from script library entries.
+
 ## Storage and databases
 
 | Database | Local Disk | Aliyun OSS | Tencent COS | Cloudflare R2 | S3 compatible |
@@ -100,6 +112,7 @@ hachime init        write a GitHub Actions workflow
 
 - Deployment, MySQL and object storage: [docs/deployment.md](docs/deployment.md)
 - Custom gate page: deploy a project named `auth`
+- Page-update sample: [apps/server/scripts/library/version-update.html](apps/server/scripts/library/version-update.html)
 - GitHub Actions: `hachime init`, or the composite action in `packages/cli/action.yml`
 - Architecture notes: [docs/architecture.md](docs/architecture.md)
 - Security: [SECURITY.md](SECURITY.md)
