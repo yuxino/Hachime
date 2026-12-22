@@ -65,7 +65,7 @@ describe('central project release workflow', () => {
     )).toBe(4);
     expect(occurrences(
       workflow,
-      /acme-labs\/mofu-release@9f677f76701d7dcbc425c1e85b52d35cf7249403/g,
+      /acme-labs\/hachime-release@9f677f76701d7dcbc425c1e85b52d35cf7249403/g,
     )).toBe(3);
     for (const usesLine of workflow.match(/^\s+-?\s*uses:\s+.+$/gm) || []) {
       expect(usesLine).toMatch(/@[0-9a-f]{40}$/);
@@ -132,7 +132,7 @@ describe('central project release workflow', () => {
     expect(reserve).toContain('state_artifact_id: ${{ steps.upload-state.outputs.artifact-id }}');
     expect(reserve).toContain('run_attempt: ${{ steps.reserve-provenance.outputs.run_attempt }}');
     expect(workflow).toContain('EXPECTED_RUN_ATTEMPT: ${{ needs.reserve.outputs.run_attempt }}');
-    expect(build).not.toMatch(/state_artifact_id|mofu-release-reserve-state|download-artifact/);
+    expect(build).not.toMatch(/state_artifact_id|hachime-release-reserve-state|download-artifact/);
     expect(release).toContain('artifact-ids: ${{ needs.reserve.outputs.state_artifact_id }}');
     expect(release).toContain('artifact-ids: ${{ needs.build.outputs.build_artifact_id }}');
     expect(report).toContain('RELEASE_RESULT: ${{ needs.release.result }}');

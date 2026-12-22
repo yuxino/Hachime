@@ -18,7 +18,7 @@ it('opens own records for exactly the current ID and dates, hides aggregate cont
   report.generatedAt = new Date().toISOString();
   report.records = report.records.map((record, index) => ({ ...record, occurredAt: `${range.to}T02:${index === 0 ? '49' : '48'}:00.000Z` }));
   const dashboard = dashboardFixture({ range });
-  vi.stubGlobal('location', { hostname: 'mofu.example.com', protocol: 'https:' });
+  vi.stubGlobal('location', { hostname: 'hachime.example.com', protocol: 'https:' });
   const fetch = vi.fn(async (url: string) => new Response(JSON.stringify({ code: 0, data:
     url.includes('/analytics/browser-context') ? { sharedDomain: 'example.com', clientIp: '192.0.2.1', network: { country: 'CN', region: 'CN-JS', city: 'Nanjing', operator: 'Example' } } :
     url.includes('/analytics/visitor?') ? report :
@@ -37,7 +37,7 @@ it('opens own records for exactly the current ID and dates, hides aggregate cont
   expect(document.activeElement).toBe(screen.getByRole('heading', { name: visitorLabel(report.visitorId) }));
   expect(within(screen.getByRole('region', { name: '访客关联记录' })).getByText('本浏览器', { exact: true })).toBeTruthy();
   const url = fetch.mock.calls.find(([url]) => url.includes('/analytics/visitor?'))![0];
-  expect(Object.fromEntries(new URL(url, 'https://mofu.example.com').searchParams)).toEqual({ ...report.range, visitorId: report.visitorId });
+  expect(Object.fromEntries(new URL(url, 'https://hachime.example.com').searchParams)).toEqual({ ...report.range, visitorId: report.visitorId });
   // A network refresh with unchanged browser storage must not unmount the record reader.
   await act(() => client.refetchQueries({ queryKey: ['analytics-browser-context'] }));
   expect(screen.getByLabelText('访客记录汇总')).toBeTruthy();

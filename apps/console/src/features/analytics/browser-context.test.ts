@@ -12,10 +12,10 @@ describe('current browser evidence', () => {
     for (const cookie of ['', `mofu_analytics_browser_v1=${uuid}.${now + 1}`, `mofu_analytics_browser_v1=${uuid}.${now - 90 * 86400000}`, `mofu_analytics_browser_v1=${uuid}.${now}; mofu_analytics_browser_v1=${uuid}.${now}`]) expect(sharedBrowserId(cookie, now)).toBeNull();
   });
   it('limits cookie controls to an exact shared-domain boundary', () => {
-    expect(sharedCookieScope('mofu.example.com', 'example.com')).toBe('example.com');
-    expect(sharedCookieScope('mofu.example.com.evil.test', 'example.com')).toBeNull();
+    expect(sharedCookieScope('hachime.example.com', 'example.com')).toBe('example.com');
+    expect(sharedCookieScope('hachime.example.com.evil.test', 'example.com')).toBeNull();
     expect(sharedCookieScope('localhost', 'example.com')).toBeNull();
-    expect(sharedCookieScope('mofu.example.com', 'com')).toBeNull();
+    expect(sharedCookieScope('hachime.example.com', 'com')).toBeNull();
   });
   it('honors any duplicate pause flag without matching arbitrary cookie text', () => {
     expect(browserCollectionPaused('other=mofu_analytics_paused_v1=1')).toBe(false);

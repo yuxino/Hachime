@@ -137,13 +137,13 @@ export function WorkspaceNavigation({ active, selectedProject, projects, pinnedP
 
   return <>
     <aside className="mofu-sidebar hidden xl:flex" aria-label="工作区侧栏">
-      <button className="mofu-wordmark" type="button" onClick={() => onNavigate('/projects', '返回项目列表')} aria-label="Mofu 首页">
+      <button className="mofu-wordmark" type="button" onClick={() => onNavigate('/projects', '返回项目列表')} aria-label="Hachime 首页">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-edge/10 bg-panel p-0.5 shadow-[var(--card-shadow)]">
           <img src={mofuAvatar} alt="" width={34} height={34} className="h-[34px] w-[34px] object-contain" />
         </span>
         <span className="min-w-0">
           <strong className="flex items-center gap-1.5 text-[18px] font-semibold leading-none tracking-[-0.045em] text-ink">
-            <span>mofu<span className="text-ink-tertiary">.</span></span>
+            <span>hachime<span className="text-ink-tertiary">.</span></span>
             <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
           </strong>
           <span className="mt-1 block truncate text-[11px] text-ink-tertiary">Release studio</span>

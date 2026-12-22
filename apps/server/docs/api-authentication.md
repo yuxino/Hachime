@@ -60,7 +60,7 @@ location /api/ {
 如果用应用中间件而不是 Nginx，可采用以下服务端模式；固定验证 URL 只来自服务端配置，不能来自客户端参数：
 
 ```ts
-async function requireMofuSession(req, res, next) {
+async function requireHachimeSession(req, res, next) {
   try {
     const response = await fetch(process.env.MOFU_SESSION_VERIFY_URL, {
       headers: { Cookie: req.headers.cookie || '' },
@@ -82,7 +82,7 @@ async function requireMofuSession(req, res, next) {
     res.status(503).json({ code: 503, message: '会话验证不可用', data: null });
   }
 }
-app.use('/api', requireMofuSession, businessRouter);
+app.use('/api', requireHachimeSession, businessRouter);
 ```
 
 `MOFU_SESSION_VERIFY_URL` 是独立后端示例的配置，不是 mofu-api 新增必填变量。使用可信内网或 HTTPS URL；不要记录转发的 Cookie。共享口令仅证明持有会话，不能根据客户端传入的 `project`、Host、Origin 或代理头自行提升业务权限。

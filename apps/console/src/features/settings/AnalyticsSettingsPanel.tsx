@@ -53,7 +53,7 @@ export function AnalyticsSettingsPanel({
       <header className="mb-4">
         <h3 className="text-base font-semibold text-ink">数据采集开关</h3>
         <p className="mt-1 text-xs leading-5 text-ink-secondary">
-          控制 Mofu 托管注入到此项目 HTML 的内置统计能力；保存后对新打开的页面立即生效，尊重浏览器 DNT/GPC。
+          控制 Hachime 托管注入到此项目 HTML 的内置统计能力；保存后对新打开的页面立即生效，尊重浏览器 DNT/GPC。
         </p>
       </header>
 

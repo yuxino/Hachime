@@ -363,7 +363,7 @@ export function reloadEnvironment(rawSource: NodeJS.ProcessEnv = process.env): A
     ? buildEnvOverlayFromPersistedConfig(persisted, source)
     : source;
 
-  const setupEnabled = booleanValue(effectiveSource.MOFU_SETUP_ENABLED, false);
+  const setupEnabled = booleanValue(effectiveSource.MOFU_SETUP_ENABLED, true);
   const hasExplicitAuth = Boolean(
     effectiveSource.MOFU_ADMIN_TOKEN?.trim() && effectiveSource.MOFU_RELEASE_TOKEN?.trim(),
   );

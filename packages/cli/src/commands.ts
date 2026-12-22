@@ -17,20 +17,20 @@ export type AdminContext = {
 };
 
 export function printCliHelp() {
-  console.log(`mofu — 轻量前端静态发布与管理 CLI
+  console.log(`hachime — 轻量前端静态发布与管理 CLI
 
 用法:
-  mofu deploy [dir] [选项]        部署当前目录或构建目录（无需 OSS 密钥）
-  mofu login [选项]               配置服务端地址与 Token（保存到 ~/.mofu/config.json）
-  mofu ls                         查看所有已托管项目与线上状态
-  mofu versions [project]         查看项目的历史构建版本
-  mofu rollback [project] [ver]   秒级回滚到上一版或指定版本
-  mofu pass [project] <on|off|offline>  切换口令门禁 / 公开 / 下线状态
-  mofu rm [project] [--force]     删除项目并清理关联 OSS 版本文件
-  mofu init [--dir dist]          生成极简 GitHub Actions 发布工作流
+  hachime deploy [dir] [选项]        部署当前目录或构建目录（无需 OSS 密钥）
+  hachime login [选项]               配置服务端地址与 Token（保存到 ~/.hachime/config.json）
+  hachime ls                         查看所有已托管项目与线上状态
+  hachime versions [project]         查看项目的历史构建版本
+  hachime rollback [project] [ver]   秒级回滚到上一版或指定版本
+  hachime pass [project] <on|off|offline>  切换口令门禁 / 公开 / 下线状态
+  hachime rm [project] [--force]     删除项目并清理关联 OSS 版本文件
+  hachime init [--dir dist]          生成极简 GitHub Actions 发布工作流
 
 兼容 CI 命令:
-  mofu reserve / release / fail-pending
+  hachime reserve / release / fail-pending
 
 常用选项:
   --project <name>                显式指定项目名
@@ -39,7 +39,7 @@ export function printCliHelp() {
   --pass <on|off|offline>         部署后同步设置访问策略
   --no-index-check                跳过 index.html 检查
   --force                         跳过确认或强制覆盖
-  --api <url>                     指定 Mofu 服务端地址
+  --api <url>                     指定 Hachime 服务端地址
   --release-token <token>         指定发布令牌（MOFU_RELEASE_TOKEN）
   --admin-token <token>           指定管理令牌（MOFU_ADMIN_TOKEN）
 `);
@@ -59,7 +59,7 @@ export async function runLoginCommand(
   if (!hasExplicitFlags && process.stdin.isTTY && process.stdout.isTTY) {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     try {
-      const apiInput = (await rl.question(`Mofu API 地址 [${apiBaseUrl}]: `)).trim();
+      const apiInput = (await rl.question(`Hachime API 地址 [${apiBaseUrl}]: `)).trim();
       if (apiInput) apiBaseUrl = apiInput;
 
       const relInput = (
@@ -77,11 +77,11 @@ export async function runLoginCommand(
   }
 
   if (!apiBaseUrl) {
-    throw new Error('请提供 Mofu API 地址：mofu login --api <你的 Mofu 地址>/api/v1');
+    throw new Error('请提供 Hachime API 地址：hachime login --api <你的 Hachime 地址>/api/v1');
   }
 
   if (!releaseToken && !adminToken) {
-    throw new Error('请至少提供 --release-token 或 --admin-token（或在交互终端中执行 mofu login）');
+    throw new Error('请至少提供 --release-token 或 --admin-token（或在交互终端中执行 hachime login）');
   }
 
   const savedPath = await writeCliConfig(
@@ -276,5 +276,5 @@ export async function runRemoveProjectCommand(
 
 export function getMissingTokenHint(kind: 'release' | 'admin', env: NodeJS.ProcessEnv = process.env): string {
   const envName = kind === 'admin' ? 'MOFU_ADMIN_TOKEN' : 'MOFU_RELEASE_TOKEN';
-  return `缺少环境变量 ${envName}，请配置环境变量或先运行 mofu login（配置文件: ${getCliConfigPath(env)}）`;
+  return `缺少环境变量 ${envName}，请配置环境变量或先运行 hachime login（配置文件: ${getCliConfigPath(env)}）`;
 }

@@ -102,12 +102,12 @@ describe('analytics date and URL model', () => {
     expect(dashboardMatchesFilters(data, { ...filters, browser: 'safari' })).toBe(false);
   });
   it('only offers distinct visit actions for exact public paths and source hostnames', () => {
-    expect(analyticsPageUrl('https://mofu.example.com', '/docs')).toBe('https://mofu.example.com/docs');
+    expect(analyticsPageUrl('https://hachime.example.com', '/docs')).toBe('https://hachime.example.com/docs');
     for (const path of ['//evil.example', '/:other', '/users/:id', '/[redacted]', '/foo*', '/foo?token=x', '/foo#bar', '/\\evil.example']) {
-      expect(analyticsPageUrl('https://mofu.example.com', path)).toBeUndefined();
+      expect(analyticsPageUrl('https://hachime.example.com', path)).toBeUndefined();
     }
     expect(analyticsPageUrl(undefined, '/docs')).toBeUndefined();
-    expect(analyticsPageUrl('https://user:password@mofu.example.com', '/docs')).toBeUndefined();
+    expect(analyticsPageUrl('https://user:password@hachime.example.com', '/docs')).toBeUndefined();
     expect(analyticsReferrerUrl('github.com')).toBe('https://github.com/');
     for (const host of ['direct', 'internal', 'unknown', 'other', 'https://github.com', 'user@github.com', 'github.com/foo']) expect(analyticsReferrerUrl(host)).toBeUndefined();
   });

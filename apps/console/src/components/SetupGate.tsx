@@ -86,7 +86,7 @@ export default function SetupGate({ children }: { children: ReactNode }) {
   const [dbPort, setDbPort] = useState('3306');
   const [dbUser, setDbUser] = useState('root');
   const [dbPassword, setDbPassword] = useState('');
-  const [dbName, setDbName] = useState('mofu');
+  const [dbName, setDbName] = useState('hachime');
 
   const [driver, setDriver] = useState<StorageDriverKind>('local');
   const [region, setRegion] = useState('');
@@ -215,7 +215,7 @@ export default function SetupGate({ children }: { children: ReactNode }) {
   };
 
   if (completed) {
-    const cliCmd = `mofu login --api ${completed.adminOrigin}/api/v1 --release-token ${completed.releaseToken} --admin-token ${completed.adminToken}`;
+    const cliCmd = `hachime login --api ${completed.adminOrigin}/api/v1 --release-token ${completed.releaseToken} --admin-token ${completed.adminToken}`;
     return (
       <div className="min-h-screen bg-canvas px-4 py-12 text-ink">
         <div className="mx-auto max-w-xl rounded-2xl border border-edge/15 bg-panel p-8">
@@ -265,7 +265,7 @@ export default function SetupGate({ children }: { children: ReactNode }) {
         <p className="font-mono text-[11px] uppercase tracking-widest text-ink-tertiary">
           First-Time Setup
         </p>
-        <h1 className="mt-1.5 text-2xl font-semibold tracking-tight">初始化你的 Mofu 发布网关</h1>
+        <h1 className="mt-1.5 text-2xl font-semibold tracking-tight">初始化你的 Hachime 发布网关</h1>
         <p className="mt-2 text-sm text-ink-secondary">
           支持 SQLite 零配置启动，自由选择本地存储或阿里云 OSS / 腾讯云 COS / Cloudflare R2 / S3。
         </p>
@@ -343,7 +343,7 @@ export default function SetupGate({ children }: { children: ReactNode }) {
                 <input
                   value={dbName}
                   onChange={(e) => setDbName(e.target.value)}
-                  placeholder="数据库名 (mofu)"
+                  placeholder="数据库名 (hachime)"
                   className="col-span-2 rounded-lg border border-edge/20 bg-canvas px-3 py-2 text-xs"
                   required
                 />

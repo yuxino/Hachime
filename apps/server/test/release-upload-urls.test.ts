@@ -18,7 +18,7 @@ beforeAll(async () => {
     NODE_ENV: 'test',
     MOFU_ADMIN_TOKEN: ADMIN,
     MOFU_RELEASE_TOKEN: RELEASE,
-    MOFU_ADMIN_ORIGIN: 'https://mofu.example.com',
+    MOFU_ADMIN_ORIGIN: 'https://hachime.example.com',
     DB_HOST: '127.0.0.1',
     DB_PORT: '3306',
     DB_USER: 'test',

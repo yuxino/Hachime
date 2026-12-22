@@ -1,34 +1,36 @@
-# mofu
+# hachime
 
-[Mofu](https://github.com/yuxino/Mofu) 的命令行工具，用于把前端静态站点发布到自托管的 Mofu 网关。上传构建产物时不需要存储密钥。
+[Hachime](https://github.com/yuxino/Hachime) 的命令行工具，用于把前端静态站点发布到自托管的 Hachime 网关。上传构建产物时不需要存储密钥。
 
-需要 Node.js 20 或更高版本。
+需要 Node.js 20 或更高版本。npm 包名是 `hachime`。`hachime@0.1.0` 尚未发布到 npm，请从本仓库构建后运行。
 
 ## 用法
 
+在仓库根目录执行 `npm install` 和 `npm run build` 之后：
+
 ```bash
-npx mofu login --api http://localhost:2003/api/v1 --release-token <release-token> --admin-token <admin-token>
+node packages/cli/dist/cli.js login --api http://localhost:2003/api/v1 --release-token <release-token> --admin-token <admin-token>
 cd your-site
-npx mofu deploy dist --project demo-site
+node /path/to/Hachime/packages/cli/dist/cli.js deploy dist --project demo-site
 ```
 
 ```text
-mofu login       保存服务端地址与令牌到 ~/.mofu/config.json
-mofu deploy      上传构建目录
-mofu ls          查看项目列表
-mofu versions    查看项目的历史版本
-mofu rollback    切回较早的版本
-mofu pass        开启或关闭口令门禁
-mofu rm          删除项目及其文件
-mofu init        生成 GitHub Actions 工作流
+hachime login       保存服务端地址与令牌到 ~/.hachime/config.json
+hachime deploy      上传构建目录
+hachime ls          查看项目列表
+hachime versions    查看项目的历史版本
+hachime rollback    切回较早的版本
+hachime pass        开启或关闭口令门禁
+hachime rm          删除项目及其文件
+hachime init        生成 GitHub Actions 工作流
 ```
 
-运行 `npx mofu --help` 查看全部选项。
+构建完成后，运行 `node packages/cli/dist/cli.js --help` 查看全部选项。
 
 ## 文档
 
-- 项目与部署说明：https://github.com/yuxino/Mofu
-- 官网：https://mofu.yuxino.cn
+- 项目与部署说明：https://github.com/yuxino/Hachime
+- 官网：https://hachime.yuxino.cn
 
 ## 许可证
 

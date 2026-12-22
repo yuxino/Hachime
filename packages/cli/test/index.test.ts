@@ -30,7 +30,7 @@ import {
 const originalEnv = { ...process.env };
 const EXPECTED_HARDENED_ACTION_SHA = '9f677f76701d7dcbc425c1e85b52d35cf7249403';
 const EXPECTED_HARDENED_ACTION_REFERENCE =
-  `uses: OWNER/Mofu/packages/cli@main`;
+  `uses: OWNER/Hachime/packages/cli@main`;
 
 afterEach(() => {
   process.env = { ...originalEnv };
@@ -325,7 +325,7 @@ describe('resolveReleaseApiBaseUrl', () => {
         MOFU_API_BASE_URL: '',
         RELEASE_API_BASE_URL: '',
       }),
-    ).toThrow('mofu login');
+    ).toThrow('hachime login');
   });
 });
 
@@ -426,7 +426,7 @@ describe('reserved storage contract', () => {
 
 describe('release API contract', () => {
   it('keeps central run identity while auditing the explicit source revision', async () => {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mofu-release-auth-'));
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hachime-release-auth-'));
     const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
@@ -497,7 +497,7 @@ describe('release API contract', () => {
   });
 
   it('rejects invalid source metadata before the API without logging the rejected value', async () => {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mofu-release-source-'));
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hachime-release-source-'));
     const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const fetchMock = vi.fn();
@@ -536,7 +536,7 @@ describe('release API contract', () => {
   });
 
   it('keeps release state and reports the real error when fail-pending cannot write back', async () => {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mofu-release-fail-'));
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hachime-release-fail-'));
     const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
     const statePath = path.join(tempDir, '.release-build.json');
     await fs.writeFile(
@@ -578,7 +578,7 @@ describe('release API contract', () => {
   });
 
   it('retries finalize instead of marking a possibly successful release as failed', async () => {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mofu-release-finalize-'));
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hachime-release-finalize-'));
     const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
     const statePath = path.join(tempDir, '.release-build.json');
     const buildInfo = createBuildInfo();
@@ -630,7 +630,7 @@ describe('release API contract', () => {
   });
 
   it('recovers a lost reservation response with the stable GitHub run key before failing it', async () => {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mofu-release-recover-'));
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hachime-release-recover-'));
     const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({
@@ -715,7 +715,7 @@ describe('templates', () => {
 
 describe('init integration', () => {
   it('adds a release script when missing', async () => {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mofu-release-init-'));
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hachime-release-init-'));
     const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
     await fs.mkdir(path.join(tempDir, '.github', 'workflows'), { recursive: true });
     await fs.writeFile(
@@ -735,11 +735,11 @@ describe('init integration', () => {
       await fs.readFile(path.join(tempDir, 'package.json'), 'utf8'),
     ) as { scripts: Record<string, string> };
     const workflow = await fs.readFile(
-      path.join(tempDir, '.github', 'workflows', 'mofu-release.yml'),
+      path.join(tempDir, '.github', 'workflows', 'hachime-release.yml'),
       'utf8',
     );
 
-    expect(packageJson.scripts.release).toBe('npm run build && npx mofu-release release --dir out');
+    expect(packageJson.scripts.release).toBe('npm run build && npx hachime release --dir out');
     expect(workflow).toContain(EXPECTED_HARDENED_ACTION_REFERENCE);
     expect(workflow).toContain('command: reserve');
     expect(workflow).toContain('command: release');
@@ -752,7 +752,7 @@ describe('init integration', () => {
   });
 
   it('does not overwrite existing release script by default', async () => {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mofu-release-init-'));
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hachime-release-init-'));
     await fs.writeFile(
       path.join(tempDir, 'package.json'),
       JSON.stringify({
@@ -776,7 +776,7 @@ describe('init integration', () => {
   });
 
   it('overwrites existing release script when force is true', async () => {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mofu-release-init-'));
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hachime-release-init-'));
     await fs.writeFile(
       path.join(tempDir, 'package.json'),
       JSON.stringify({
@@ -795,12 +795,12 @@ describe('init integration', () => {
       await fs.readFile(path.join(tempDir, 'package.json'), 'utf8'),
     ) as { scripts: Record<string, string> };
 
-    expect(packageJson.scripts.release).toBe('npm run build && npx mofu-release release --dir out');
+    expect(packageJson.scripts.release).toBe('npm run build && npx hachime release --dir out');
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
   it('adds a minimal release script when build script is missing', async () => {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mofu-release-init-'));
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hachime-release-init-'));
     await fs.writeFile(
       path.join(tempDir, 'package.json'),
       JSON.stringify({
@@ -818,13 +818,13 @@ describe('init integration', () => {
       await fs.readFile(path.join(tempDir, 'package.json'), 'utf8'),
     ) as { scripts: Record<string, string> };
 
-    expect(packageJson.scripts.release).toBe('npx mofu-release release --dir public');
+    expect(packageJson.scripts.release).toBe('npx hachime release --dir public');
     expect(packageJson.scripts.dev).toBe('vite');
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
   it('does not overwrite existing workflow without force', async () => {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mofu-release-init-'));
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hachime-release-init-'));
     const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
     await fs.mkdir(path.join(tempDir, '.github', 'workflows'), { recursive: true });
     await fs.writeFile(
@@ -838,7 +838,7 @@ describe('init integration', () => {
       'utf8',
     );
     await fs.writeFile(
-      path.join(tempDir, '.github', 'workflows', 'mofu-release.yml'),
+      path.join(tempDir, '.github', 'workflows', 'hachime-release.yml'),
       'existing-workflow',
       'utf8',
     );
@@ -846,7 +846,7 @@ describe('init integration', () => {
     await expect(runReleaseWorkflow(['init', '--dir', 'out'])).rejects.toThrow('文件已存在');
 
     const workflow = await fs.readFile(
-      path.join(tempDir, '.github', 'workflows', 'mofu-release.yml'),
+      path.join(tempDir, '.github', 'workflows', 'hachime-release.yml'),
       'utf8',
     );
     expect(workflow).toBe('existing-workflow');
@@ -856,7 +856,7 @@ describe('init integration', () => {
   });
 
   it('overwrites existing workflow and release script with force', async () => {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mofu-release-init-'));
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hachime-release-init-'));
     const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
     await fs.mkdir(path.join(tempDir, '.github', 'workflows'), { recursive: true });
     await fs.writeFile(
@@ -871,7 +871,7 @@ describe('init integration', () => {
       'utf8',
     );
     await fs.writeFile(
-      path.join(tempDir, '.github', 'workflows', 'mofu-release.yml'),
+      path.join(tempDir, '.github', 'workflows', 'hachime-release.yml'),
       'existing-workflow',
       'utf8',
     );
@@ -882,11 +882,11 @@ describe('init integration', () => {
       await fs.readFile(path.join(tempDir, 'package.json'), 'utf8'),
     ) as { scripts: Record<string, string> };
     const workflow = await fs.readFile(
-      path.join(tempDir, '.github', 'workflows', 'mofu-release.yml'),
+      path.join(tempDir, '.github', 'workflows', 'hachime-release.yml'),
       'utf8',
     );
 
-    expect(packageJson.scripts.release).toBe('npm run build && npx mofu-release release --dir out');
+    expect(packageJson.scripts.release).toBe('npm run build && npx hachime release --dir out');
     expect(workflow).toContain(EXPECTED_HARDENED_ACTION_REFERENCE);
     expect(workflow).toContain('command: reserve');
     expect(workflow).toContain('command: release');
@@ -916,7 +916,7 @@ describe('mofu CLI presigned upload & management commands', () => {
     expect(() => resolveOptionalOssConfig({ OSS_BUCKET: 'only-bucket' })).toThrow('OSS_REGION');
   });
 
-  it('infers CLI project name from .mofu.json, package.json, or directory name', async () => {
+  it('infers CLI project name from .hachime.json, package.json, or directory name', async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mofu-cli-proj-'));
     const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
     delete process.env.GITHUB_REPOSITORY;
@@ -930,7 +930,7 @@ describe('mofu CLI presigned upload & management commands', () => {
       await expect(resolveCliProject('')).resolves.toBe('my-ai-demo');
 
       await fs.writeFile(
-        path.join(tempDir, '.mofu.json'),
+        path.join(tempDir, '.hachime.json'),
         JSON.stringify({ project: 'custom-slot' }),
         'utf8',
       );

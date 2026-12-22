@@ -79,7 +79,7 @@ describe('read-only browser diagnostics and collection pause', () => {
     await request(state.app).get(url).expect(401);
     await request(state.app).get(url).set('Authorization', 'Bearer release').expect(403);
     const get = () => request(state.app).get(url).set('Authorization', 'Bearer admin')
-      .set('Host', 'mofu.example.com').set('X-Forwarded-Proto', 'https')
+      .set('Host', 'hachime.example.com').set('X-Forwarded-Proto', 'https')
       .set('X-Forwarded-For', '1.1.1.1, 8.8.8.8').set('User-Agent', 'Mozilla/5.0 (Macintosh) Chrome/140.0.0.0');
     const baseline = await get().expect(200);
     const forged = await get().set('CF-IPCountry', 'CN').set('X-Country', 'CN').set('X-City', 'Nanjing').expect(200);

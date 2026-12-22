@@ -118,7 +118,7 @@ export type ReleaseState = {
   finalizePayload?: ReleaseFinalizePayload;
 };
 
-export type MofuCliConfig = {
+export type HachimeCliConfig = {
   apiBaseUrl?: string;
   releaseToken?: string;
   adminToken?: string;

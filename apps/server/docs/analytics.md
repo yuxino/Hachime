@@ -6,7 +6,7 @@
 
 访问按项目和访问 ID 去重。缺失身份独立计数，混合身份保留各个准确身份的部分片段，不能相互附着或把各行访问次数相加。最近轨迹只取一次访问内最新的连续身份片段，最多 5 条，并以 `recentVisit.totalSteps` 说明省略；静态公开页面目录中的准确名称可通过可选 `title` 返回，原路径和 URL 不变。来源候选不升级为已证实来源，下载和外链数量只表示点击。识别到机器人时排除同范围整次访问；CDN 节点地区不参与访客地区筛选。
 
-`coverage.eventLimit=null`、`truncated=false` 表示目录完整读取所选范围，`scannedEvents` 返回实际读取数；采集容量及部分记录仍由 `coverage` 报告。完整读取不能恢复未采集或已清理的数据，数字不表示生命周期、新访客、真实人数或工作台 UV。默认及显式 Mofu 范围均不提供控制台自身目录。接口沿用管理员认证、禁止缓存及 90 天事件保留，不新增采集或迁移。设计和验证边界见 [浏览器目录设计](plans/2026-10-12-browser-directory.md)；实际 SQL 和长访问测试位于 `test/analytics-behavior-mysql.test.ts`，仅在隔离 MySQL 测试库启用。
+`coverage.eventLimit=null`、`truncated=false` 表示目录完整读取所选范围，`scannedEvents` 返回实际读取数；采集容量及部分记录仍由 `coverage` 报告。完整读取不能恢复未采集或已清理的数据，数字不表示生命周期、新访客、真实人数或工作台 UV。默认及显式 Hachime 范围均不提供控制台自身目录。接口沿用管理员认证、禁止缓存及 90 天事件保留，不新增采集或迁移。设计和验证边界见 [浏览器目录设计](plans/2026-10-12-browser-directory.md)；实际 SQL 和长访问测试位于 `test/analytics-behavior-mysql.test.ts`，仅在隔离 MySQL 测试库启用。
 
 统计复用 mofu-api 的托管 HTML 注入链路与 MySQL，不依赖第三方分析服务。默认关闭；开启后，已托管的 history SPA 与静态 HTML 自动获得同源采集脚本，无须重新构建各站点。认证页和 404 兜底页不注入。现有脚本库里的第三方监控属于独立配置，不会被删除或自动重复安装。
 
@@ -22,7 +22,7 @@
 
 使用仓库部署流程时，先等同一 `main` 提交的 CI（含真实 MySQL 8 集成测试）通过，再手动运行 **Migrate Analytics Schema** 工作流并选择 `apply`。工作流复用现有数据库配置，在独立目录内执行已检查的增量迁移并再次验证 schema，不重启服务或授予数据库权限。`check` 只检查现有结构；`apply` 需要现有账号已有 `CREATE/ALTER` 权限。迁移成功后再运行 Deploy：部署仅执行只读 schema 检查，不能代替迁移。
 
-若生产运行账号只有数据读写权限，由数据库管理员在 `mofu` 数据库执行 [新增行为表 SQL](sql/2026-09-12-analytics-behavior.sql)，随后以现有运行账号执行迁移 workflow 的 `check`。此 SQL 仅适用于原有三张统计表已经通过检查、首次加入行为分析的情况；不修改旧表或旧数据，也不授予运行账号额外权限。新表检查通过后再部署 API，并激活 Mofu 候选版本。
+若生产运行账号只有数据读写权限，由数据库管理员在 `mofu` 数据库执行 [新增行为表 SQL](sql/2026-09-12-analytics-behavior.sql)，随后以现有运行账号执行迁移 workflow 的 `check`。此 SQL 仅适用于原有三张统计表已经通过检查、首次加入行为分析的情况；不修改旧表或旧数据，也不授予运行账号额外权限。新表检查通过后再部署 API，并激活 Hachime 候选版本。
 
 点击目标功能另外需要管理员执行 [点击目标增量 SQL](sql/2026-09-13-analytics-event-target.sql)，为既有 `analytics_events` 添加 `target` 列。脚本可重复运行；旧事件默认为空字符串，表示未记录目标，不会伪造历史地址。首次创建行为表时也需完成这一步。新版本部署前必须通过只读 schema 检查，运行账号仍无需 DDL 权限。
 
@@ -87,7 +87,7 @@ DNT/GPC 开启时不生成、读取或上报身份信息；恢复采集时重新
 
 实现参考 Umami 的访问事件、路径/漏斗和静态点击标签设计，具体版本与 MIT 许可见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。
 
-`test/analytics-project-trends-mysql.test.ts` 在同一专用测试库创建带唯一后缀的独占表，覆盖超过 50 个项目、安静/历史目录、每项目前五项、同一联合筛选、90 天最早记录、默认隐藏 Mofu 且保留数据，以及跨桶/跨日/跨项目 UV 去重和 PV 不膨胀。结束只移除本文件创建的独占表。
+`test/analytics-project-trends-mysql.test.ts` 在同一专用测试库创建带唯一后缀的独占表，覆盖超过 50 个项目、安静/历史目录、每项目前五项、同一联合筛选、90 天最早记录、默认隐藏 Hachime 且保留数据，以及跨桶/跨日/跨项目 UV 去重和 PV 不膨胀。结束只移除本文件创建的独占表。
 
 ## 全站统计工作台与联合筛选
 

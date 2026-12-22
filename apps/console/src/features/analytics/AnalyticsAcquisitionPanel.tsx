@@ -45,7 +45,7 @@ export function AnalyticsAcquisitionPanel({
   if (query.isError) {
     return (
       <p className="py-4 text-xs text-ink-secondary">
-        渠道增强数据暂不可用（请确认 `Mofu 服务端` 已升级并完成增量迁移）。
+        渠道增强数据暂不可用（请确认 `Hachime 服务端` 已升级并完成增量迁移）。
       </p>
     );
   }

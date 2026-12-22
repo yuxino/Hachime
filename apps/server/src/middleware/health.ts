@@ -4,7 +4,7 @@ export function livenessHandler(_req: Request, res: Response): void {
   res.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
-    service: 'mofu-api',
+    service: 'hachime',
   });
 }
 

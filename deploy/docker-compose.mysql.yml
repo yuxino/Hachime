@@ -1,10 +1,10 @@
-# Optional: Mofu with a companion MySQL 8 database.
+# Optional: Hachime with a companion MySQL 8 database.
 # Choose "MySQL 8" in the setup wizard and use host "mysql".
 services:
-  mofu:
+  hachime:
     build: ..
-    image: mofu:latest
-    container_name: mofu
+    image: hachime:latest
+    container_name: hachime
     restart: unless-stopped
     ports:
       - "2003:2003"
@@ -14,22 +14,22 @@ services:
       MOFU_SETUP_ENABLED: "true"
       MOFU_DATA_DIR: /data
     volumes:
-      - mofu-data:/data
+      - hachime-data:/data
     depends_on:
       mysql:
         condition: service_healthy
 
   mysql:
     image: mysql:8.0
-    container_name: mofu-mysql
+    container_name: hachime-mysql
     restart: unless-stopped
     environment:
-      MYSQL_DATABASE: mofu
-      MYSQL_USER: mofu
+      MYSQL_DATABASE: hachime
+      MYSQL_USER: hachime
       MYSQL_PASSWORD: ${MOFU_MYSQL_PASSWORD:-change-me}
       MYSQL_ROOT_PASSWORD: ${MOFU_MYSQL_ROOT_PASSWORD:-change-me-root}
     volumes:
-      - mofu-mysql:/var/lib/mysql
+      - hachime-mysql:/var/lib/mysql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       interval: 10s
@@ -37,5 +37,5 @@ services:
       retries: 10
 
 volumes:
-  mofu-data:
-  mofu-mysql:
+  hachime-data:
+  hachime-mysql:

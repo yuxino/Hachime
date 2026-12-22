@@ -96,7 +96,7 @@ function mockApi(dashboard = dashboardFixture()) {
                   latestAvailableUrl: 'https://lumen-v8.example.com/',
                 },
                 { project: 'atlas', displayName: 'Atlas' },
-                { project: 'mofu', displayName: 'Mofu' },
+                { project: 'mofu', displayName: 'Hachime' },
               ],
       ),
     );
@@ -262,7 +262,7 @@ describe('analytics workspace', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: '访客数说明' }), { key: 'Escape' });
     expect(screen.getByRole('region', { name: '总体访问趋势' }).closest('details')).toBeNull();
     expect(screen.queryByRole('navigation', { name: '统计视图' })).toBeNull();
-    expect(screen.queryByRole('option', { name: 'Mofu' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Hachime' })).toBeNull();
     await openMore();
     const calls = fetchMock.mock.calls.length;
     fireEvent.change(screen.getByLabelText('搜索全部项目趋势'), { target: { value: 'Lumen' } });

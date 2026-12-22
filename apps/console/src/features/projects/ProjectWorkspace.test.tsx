@@ -33,13 +33,13 @@ function build(
 
 const currentOverview: ProjectOverview = {
   project: 'mofu',
-  displayName: 'Mofu',
+  displayName: 'Hachime',
   description: '发布控制台',
   routingMode: 'history',
   indexFile: 'index.html',
   accessPolicy: 'public',
-  liveDomain: 'mofu.example.com',
-  liveUrl: 'https://mofu.example.com',
+  liveDomain: 'hachime.example.com',
+  liveUrl: 'https://hachime.example.com',
   iconUrl: null,
   currentVersion: 7,
   currentVersionDomain: 'mofu-v7.example.com',
@@ -54,8 +54,8 @@ const currentRuntime: RuntimeConfig = {
   project: 'mofu',
   version: 7,
   status: 'active',
-  indexUrl: 'https://mofu.example.com/index.html',
-  liveUrl: 'https://mofu.example.com',
+  indexUrl: 'https://hachime.example.com/index.html',
+  liveUrl: 'https://hachime.example.com',
   activatedAt: '2026-08-23T10:00:00.000Z',
 };
 
@@ -65,7 +65,7 @@ const activeReleaseTask: CiTask = {
   project: 'mofu',
   releaseId: null,
   version: null,
-  displayName: 'Mofu',
+  displayName: 'Hachime',
   repository: 'acme-labs/mofu',
   workflowRunId: '772',
   workflowUrl: 'https://github.com/acme-labs/mofu/actions/runs/772',
@@ -121,7 +121,7 @@ describe('ProjectWorkspace', () => {
         overview={currentOverview}
         runtime={currentRuntime}
         builds={[build(7, 'active')]}
-        liveUrl="https://mofu.example.com"
+        liveUrl="https://hachime.example.com"
         context={{
           accessPolicy: 'public',
           routingMode: 'history',
@@ -139,7 +139,7 @@ describe('ProjectWorkspace', () => {
     expect(within(summary).getByText('线上运行正常')).toBeTruthy();
     expect(within(summary).getByText('history 路由 · 公开访问 · 1/2 域名 · 3/4 脚本')).toBeTruthy();
     // The public live entry shares only the console origin and retains opener protection.
-    const live = within(summary).getByRole('link', { name: 'mofu.example.com' });
+    const live = within(summary).getByRole('link', { name: 'hachime.example.com' });
     expect(live.getAttribute('rel')).toBe('noopener');
     expect(live.getAttribute('referrerpolicy')).toBe('strict-origin');
     expect(live.getAttribute('target')).toBe('_blank');
@@ -245,13 +245,13 @@ describe('ProjectWorkspace', () => {
     render(
       <ProjectWorkspace
         {...props({
-          activityPanel: <section aria-label="Mofu CI 执行记录">完整 Run、Job 和 Step</section>,
+          activityPanel: <section aria-label="Hachime CI 执行记录">完整 Run、Job 和 Step</section>,
         })}
       />,
     );
 
     const detail = screen.getByTestId('project-build-detail');
-    expect(within(detail).getByRole('region', { name: 'Mofu CI 执行记录' })).toBeTruthy();
+    expect(within(detail).getByRole('region', { name: 'Hachime CI 执行记录' })).toBeTruthy();
   });
 
   it('switches from CI process to the selected version resource manifest', () => {
@@ -329,7 +329,7 @@ describe('ProjectWorkspace', () => {
       />,
     );
 
-    const progress = screen.getByRole('region', { name: 'Mofu 当前构建进度' });
+    const progress = screen.getByRole('region', { name: 'Hachime 当前构建进度' });
     expect(screen.getByRole('region', { name: '版本分配中 构建详情' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'v7 构建详情' })).toBeNull();
     expect(within(progress).getByText('正在执行 · 上传产物')).toBeTruthy();
@@ -343,7 +343,7 @@ describe('ProjectWorkspace', () => {
     expect(onOpenRunCiActivity).toHaveBeenCalledWith(activeReleaseTask, pendingTask);
 
     onOpenRunCiActivity.mockClear();
-    const openButton = within(progress).getByRole('button', { name: '打开 Mofu 完整 CI 活动' });
+    const openButton = within(progress).getByRole('button', { name: '打开 Hachime 完整 CI 活动' });
     fireEvent.click(openButton);
     expect(onOpenRunCiActivity).toHaveBeenCalledWith(activeReleaseTask, openButton);
   });

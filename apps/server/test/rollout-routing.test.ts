@@ -132,7 +132,7 @@ function rolloutContext(overrides: Partial<RolloutRequestContext> = {}): Rollout
     project: 'mofu',
     method: 'GET',
     path: '/',
-    hostname: 'mofu.example.com',
+    hostname: 'hachime.example.com',
     ip: '203.0.113.7',
     userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
     secChUaMobile: '?0',
@@ -497,7 +497,7 @@ describe('public rollout routes', () => {
     vi.mocked(projectRuntimeConfigService.getResolvedConfig).mockResolvedValue({ ...runtimeSettings, routingMode });
     vi.spyOn(rolloutRequestService, 'select').mockResolvedValue(candidateSelection());
     managedReleaseMocks.fetch.mockResolvedValue({ data: '<html><head></head><body>project</body></html>', headers: { 'content-type': 'text/html' } });
-    const load = () => request(publicApp()).get('/about').set('Host', 'mofu.example.com').set('Accept', 'text/html').set('Sec-Fetch-Dest', 'document').set('Sec-Fetch-Mode', 'navigate');
+    const load = () => request(publicApp()).get('/about').set('Host', 'hachime.example.com').set('Accept', 'text/html').set('Sec-Fetch-Dest', 'document').set('Sec-Fetch-Mode', 'navigate');
     const enabled = await load().expect(200);
     expect(enabled.text).toContain('id="mofu-analytics"');
     managedReleaseMocks.analyticsEnabled = false;
@@ -511,8 +511,8 @@ describe('public rollout routes', () => {
     vi.spyOn(releaseService, 'getRuntimeConfig').mockResolvedValue(runtime(21, 7, true) as never);
     const app = express(); app.use(express.json()); app.use('/api/v1', routes);
     const post = (host: string) => request(app).post('/api/v1/analytics/collect').set('Host', host).set('Origin', `http://${host}`).send({ path: '/docs' });
-    await post('mofu.example.com').expect(204);
-    expect(record).toHaveBeenCalledWith('mofu', '/docs', 'direct', expect.any(Date), expect.objectContaining({ country: 'ZZ' }), undefined);
+    await post('hachime.example.com').expect(204);
+    expect(record).toHaveBeenCalledWith('hachime', '/docs', 'direct', expect.any(Date), expect.objectContaining({ country: 'ZZ' }), undefined);
     await post('mofu.attacker.example').expect(404);
     expect(record).toHaveBeenCalledTimes(1);
     vi.mocked(domainBindingService.resolveProjectByHost).mockResolvedValue({ project: 'custom' });
@@ -550,7 +550,7 @@ describe('public rollout routes', () => {
 
     const response = await request(publicApp())
       .get('/?preview=yes')
-      .set('Host', 'mofu.example.com')
+      .set('Host', 'hachime.example.com')
       .set('Accept', 'text/html')
       .set('Sec-Fetch-Dest', 'document')
       .set('Sec-Fetch-Mode', 'navigate')
@@ -585,7 +585,7 @@ describe('public rollout routes', () => {
 
     const response = await request(publicApp())
       .get('/fragment')
-      .set('Host', 'mofu.example.com')
+      .set('Host', 'hachime.example.com')
       .set('Accept', '*/*')
       .set('Sec-Fetch-Dest', 'empty')
       .set('Sec-Fetch-Mode', 'cors')
@@ -613,7 +613,7 @@ describe('public rollout routes', () => {
 
     const response = await request(publicApp())
       .get('/releases/index')
-      .set('Host', 'mofu.example.com')
+      .set('Host', 'hachime.example.com')
       .set('Accept', 'text/html')
       .expect(404);
 
@@ -634,7 +634,7 @@ describe('public rollout routes', () => {
 
     const response = await request(publicApp())
       .get('/releases/index?preview=yes')
-      .set('Host', 'mofu.example.com')
+      .set('Host', 'hachime.example.com')
       .set('Accept', 'text/html')
       .set('Sec-Fetch-Dest', 'document')
       .set('Sec-Fetch-Mode', 'navigate')
@@ -669,7 +669,7 @@ describe('public rollout routes', () => {
 
     const response = await request(publicApp())
       .get('/about?preview=yes')
-      .set('Host', 'mofu.example.com')
+      .set('Host', 'hachime.example.com')
       .set('Accept', 'text/html')
       .set('Sec-Fetch-Dest', 'document')
       .set('Sec-Fetch-Mode', 'navigate')
@@ -693,7 +693,7 @@ describe('public rollout routes', () => {
 
     const response = await request(publicApp())
       .get('/assets/app.js')
-      .set('Host', 'mofu.example.com')
+      .set('Host', 'hachime.example.com')
       .set('Accept', '*/*')
       .set('Sec-Fetch-Dest', 'script')
       .expect(404);
@@ -722,7 +722,7 @@ describe('public rollout routes', () => {
 
     const response = await request(publicApp())
       .get('/assets/app.js')
-      .set('Host', 'mofu.example.com')
+      .set('Host', 'hachime.example.com')
       .set('Accept', '*/*')
       .set('Sec-Fetch-Dest', 'script')
       .expect(404);
@@ -747,7 +747,7 @@ describe('public rollout routes', () => {
 
     const response = await request(publicApp())
       .get('/releases/runtime')
-      .set('Host', 'mofu.example.com')
+      .set('Host', 'hachime.example.com')
       .set('Accept', 'application/json')
       .expect(404);
 
@@ -863,7 +863,7 @@ describe('public rollout routes', () => {
     for (const pathname of ['/', '/releases/index']) {
       const response = await request(publicApp())
         .get(pathname)
-        .set('Host', 'mofu.example.com')
+        .set('Host', 'hachime.example.com')
         .set('Accept', '*/*')
         .expect(401);
 
@@ -895,7 +895,7 @@ describe('public rollout routes', () => {
 
     await request(publicApp())
       .get('/about')
-      .set('Host', 'mofu.example.com')
+      .set('Host', 'hachime.example.com')
       .set('Accept', '*/*')
       .expect(401);
     expect(select).not.toHaveBeenCalled();
@@ -906,7 +906,7 @@ describe('public rollout routes', () => {
     });
     await request(publicApp())
       .get('/assets/app.js')
-      .set('Host', 'mofu.example.com')
+      .set('Host', 'hachime.example.com')
       .set('Accept', '*/*')
       .expect(401);
     expect(select).not.toHaveBeenCalled();
@@ -925,7 +925,7 @@ describe('public rollout routes', () => {
 
     const response = await request(publicApp())
       .get('/releases/runtime')
-      .set('Host', 'mofu.example.com')
+      .set('Host', 'hachime.example.com')
       .set('Accept', 'application/json')
       .expect(200);
 
@@ -978,7 +978,7 @@ describe('public rollout routes', () => {
 
     const response = await request(publicApp())
       .get('/')
-      .set('Host', 'mofu.example.com')
+      .set('Host', 'hachime.example.com')
       .set('Accept', 'text/html')
       .set('Sec-Fetch-Dest', 'document')
       .set('Sec-Fetch-Mode', 'navigate')
@@ -1001,7 +1001,7 @@ describe('public rollout routes', () => {
 
     await request(publicApp())
       .get('/releases/runtime')
-      .set('Host', 'mofu.example.com')
+      .set('Host', 'hachime.example.com')
       .set('Accept', 'text/html')
       .set('Sec-Fetch-Dest', 'empty')
       .set('Sec-Fetch-Mode', 'cors')

@@ -8,7 +8,7 @@ let app: import('express').Express;
 let releases: typeof import('../src/services/release.service').releaseService;
 beforeAll(async () => {
   const environment = {
-    NODE_ENV: 'test', MOFU_ADMIN_TOKEN: ADMIN, MOFU_RELEASE_TOKEN: RELEASE, MOFU_ADMIN_ORIGIN: 'https://mofu.example.com',
+    NODE_ENV: 'test', MOFU_ADMIN_TOKEN: ADMIN, MOFU_RELEASE_TOKEN: RELEASE, MOFU_ADMIN_ORIGIN: 'https://hachime.example.com',
     DB_HOST: '127.0.0.1', DB_PORT: '3306', DB_USER: 'test', DB_PASSWORD: 'test', DB_NAME: 'mofu_test',
     OSS_REGION: 'oss-cn-test', OSS_BUCKET: 'mofu-test', OSS_ACCESS_KEY_ID: 'test-key', OSS_ACCESS_KEY_SECRET: 'test-secret',
     RELEASE_PUBLIC_BASE_URL: 'https://cdn.example.com', AUTH_GATE_ENABLED: 'false',

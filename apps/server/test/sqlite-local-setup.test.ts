@@ -137,7 +137,7 @@ describe('zero-config setup wizard + SQLite + local storage end-to-end', () => {
     await request(app)
       .put(`${indexUrl.pathname}${indexUrl.search}`)
       .set('Content-Type', 'text/html; charset=utf-8')
-      .send('<!doctype html><html><body>Hello SQLite Mofu</body></html>')
+      .send('<!doctype html><html><body>Hello SQLite Hachime</body></html>')
       .expect(200);
 
     await request(app)
@@ -150,7 +150,7 @@ describe('zero-config setup wizard + SQLite + local storage end-to-end', () => {
     const served = await request(app)
       .get('/__local-releases/fe-build/ai-site/1/index.html')
       .expect(200);
-    expect(served.text).toContain('Hello SQLite Mofu');
+    expect(served.text).toContain('Hello SQLite Hachime');
 
     // 6. Finalize build
     const finalizeRes = await request(app)
@@ -192,7 +192,7 @@ describe('zero-config setup wizard + SQLite + local storage end-to-end', () => {
     vi.stubEnv('STORAGE_DRIVER', 'tencent-cos');
     vi.stubEnv('MOFU_ADMIN_TOKEN', 'admin-token-1234567890');
     vi.stubEnv('MOFU_RELEASE_TOKEN', 'release-token-123456789012345678901234567890');
-    vi.stubEnv('MOFU_ADMIN_ORIGIN', 'https://mofu.example.com');
+    vi.stubEnv('MOFU_ADMIN_ORIGIN', 'https://hachime.example.com');
     vi.stubEnv('OSS_REGION', 'ap-guangzhou');
     vi.stubEnv('OSS_BUCKET', 'demo-1250000000');
     vi.stubEnv('OSS_ACCESS_KEY_ID', 'AKID_TEST_KEY');

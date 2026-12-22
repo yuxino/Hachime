@@ -22,7 +22,7 @@ import type {
   CliCommand,
   DeploySource,
   GitHubContext,
-  MofuCliConfig,
+  HachimeCliConfig,
   OssConfig,
   ParsedArgs,
   PresignedUploadBatch,
@@ -37,7 +37,7 @@ const execFileAsync = promisify(execFile);
 const DEFAULT_ARTIFACT_DIR = 'dist';
 const DEFAULT_MOFU_API_TIMEOUT_MS = 20000;
 const DEFAULT_MOFU_API_RETRIES = 3;
-const MISSING_API_BASE_URL_MESSAGE = '未配置 Mofu API 地址：请先运行 mofu login --api <你的 Mofu 地址>/api/v1，或设置 MOFU_API_URL / MOFU_API_BASE_URL';
+const MISSING_API_BASE_URL_MESSAGE = '未配置 Hachime API 地址：请先运行 hachime login --api <你的 Hachime 地址>/api/v1，或设置 MOFU_API_URL / MOFU_API_BASE_URL';
 
 function requireApiBaseUrl(value: string | undefined): string {
   if (!value) throw new Error(MISSING_API_BASE_URL_MESSAGE);
@@ -47,7 +47,7 @@ const DEFAULT_OSS_TIMEOUT_MS = 300000;
 const PRESIGN_BATCH_SIZE = 200;
 const PRESIGN_UPLOAD_CONCURRENCY = 6;
 export function resolveGithubActionRef(env: NodeJS.ProcessEnv = process.env): string {
-  return env.MOFU_GITHUB_ACTION?.trim() || 'OWNER/Mofu/packages/cli@main';
+  return env.MOFU_GITHUB_ACTION?.trim() || 'OWNER/Hachime/packages/cli@main';
 }
 
 export const HARDENED_ACTION_SHA = '9f677f76701d7dcbc425c1e85b52d35cf7249403';
@@ -136,7 +136,7 @@ export async function runReleaseWorkflow(argv: string[] = process.argv.slice(2))
       const modeArg = args.project ? pos[0] : pos.length >= 2 ? pos[1] : pos[0];
       const project = await resolveCliProject(projectArg);
       if (!modeArg) {
-        throw new Error('请指定访问策略: mofu pass [project] <on|off|offline>');
+        throw new Error('请指定访问策略: hachime pass [project] <on|off|offline>');
       }
       await runPassCommand(adminCtx, project, modeArg);
       return;
@@ -201,7 +201,7 @@ export function resolveReleaseApiBaseUrl(env: NodeJS.ProcessEnv = process.env) {
 function resolveReleaseApiBaseUrlWithConfig(
   explicitFlag: string | undefined,
   env: NodeJS.ProcessEnv,
-  config: MofuCliConfig,
+  config: HachimeCliConfig,
 ) {
   if (explicitFlag?.trim()) {
     return explicitFlag.trim().replace(/\/+$/, '');
@@ -223,7 +223,7 @@ export function resolveReleaseToken(env: NodeJS.ProcessEnv = process.env) {
 function resolveReleaseTokenWithConfig(
   explicitFlag: string | undefined,
   env: NodeJS.ProcessEnv,
-  config: MofuCliConfig,
+  config: HachimeCliConfig,
 ) {
   if (explicitFlag?.trim()) {
     return explicitFlag.trim();
@@ -241,7 +241,7 @@ function resolveReleaseTokenWithConfig(
 function resolveAdminTokenWithConfig(
   explicitFlag: string | undefined,
   env: NodeJS.ProcessEnv,
-  config: MofuCliConfig,
+  config: HachimeCliConfig,
 ) {
   if (explicitFlag?.trim()) {
     return explicitFlag.trim();
@@ -406,7 +406,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
 export function renderWorkflowTemplate(artifactDir: string) {
   const normalizedDir = artifactDir || DEFAULT_ARTIFACT_DIR;
 
-  return `name: Release via mofu
+  return `name: Release via hachime
 
 on:
   push:
@@ -418,7 +418,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mofu-release-\${{ github.repository }}
+  group: hachime-release-\${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
@@ -437,7 +437,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Reserve build in mofu
+      - name: Reserve build in hachime
         id: reserve
         uses: ${resolveGithubActionRef()}
         env:
@@ -475,7 +475,7 @@ jobs:
 async function initProject(args: ParsedArgs) {
   const artifactDir = args.dir || DEFAULT_ARTIFACT_DIR;
   const workflowDir = path.join(process.cwd(), '.github', 'workflows');
-  const workflowPath = path.join(workflowDir, 'mofu-release.yml');
+  const workflowPath = path.join(workflowDir, 'hachime-release.yml');
   const packageJsonPath = path.join(process.cwd(), 'package.json');
 
   await fs.mkdir(workflowDir, { recursive: true });
@@ -483,7 +483,7 @@ async function initProject(args: ParsedArgs) {
   await writeTemplateFile(workflowPath, renderWorkflowTemplate(artifactDir), args.force);
   const packageJsonUpdated = await ensurePackageScripts(packageJsonPath, artifactDir, args.force);
 
-  console.log('已生成 mofu-release 接入模板:');
+  console.log('已生成 hachime-release 接入模板:');
   console.log(`- ${workflowPath}`);
   if (packageJsonUpdated) {
     console.log(`- ${packageJsonPath} 已补充 release 脚本`);
@@ -539,8 +539,8 @@ export async function ensurePackageScripts(
   const scripts = packageJson.scripts || {};
   let changed = false;
   const nextReleaseScript = scripts.build
-    ? `npm run build && npx mofu-release release --dir ${artifactDir}`
-    : `npx mofu-release release --dir ${artifactDir}`;
+    ? `npm run build && npx hachime release --dir ${artifactDir}`
+    : `npx hachime release --dir ${artifactDir}`;
 
   if (!scripts.release) {
     scripts.release = nextReleaseScript;
@@ -579,7 +579,7 @@ export async function resolveCliProject(explicitProject: string): Promise<string
   }
 
   const mofuConfigRaw = await fs
-    .readFile(path.join(process.cwd(), '.mofu.json'), 'utf8')
+    .readFile(path.join(process.cwd(), '.hachime.json'), 'utf8')
     .catch(() => null);
   if (mofuConfigRaw) {
     try {
@@ -588,7 +588,7 @@ export async function resolveCliProject(explicitProject: string): Promise<string
         return parsed.project.trim();
       }
     } catch {
-      // ignore invalid .mofu.json and fall through
+      // ignore invalid .hachime.json and fall through
     }
   }
 
@@ -665,7 +665,7 @@ function runLocalNpmBuild(envOverrides: Record<string, string>): Promise<void> {
   });
 }
 
-async function deployCommand(runtime: Runtime, cliConfig: MofuCliConfig) {
+async function deployCommand(runtime: Runtime, cliConfig: HachimeCliConfig) {
   if (runtime.args.build) {
     const state = await ensureReservedBuild(runtime);
     const publicUrl = requireReservedPublicUrl(state.reservedBuild);
@@ -934,7 +934,7 @@ async function release(runtime: Runtime) {
       await uploadViaPresignedUrls(runtime, files, metadata);
     }
 
-    logStep('Step 4/4', '回写发布结果到 Mofu 服务端');
+    logStep('Step 4/4', '回写发布结果到 Hachime 服务端');
     const finalizePayload = buildFinalizePayload(buildInfo, files.length);
     await writeReleaseState({
       ...state,
@@ -1011,7 +1011,7 @@ export function buildFinalizePayload(buildInfo: BuildInfo, fileCount: number): R
 function requireReservedPublicUrl(reservedBuild: ReservedBuild) {
   const publicUrl = reservedBuild.publicUrl?.trim().replace(/\/$/, '');
   if (!publicUrl) {
-    throw new Error('Mofu 服务端 预留结果缺少服务端生成的 publicUrl，请先升级 Mofu 服务端');
+    throw new Error('Hachime 服务端 预留结果缺少服务端生成的 publicUrl，请先升级 Hachime 服务端');
   }
 
   return publicUrl;
@@ -1024,7 +1024,7 @@ export function assertReservedStorageMatches(
     Partial<Pick<OssConfig, 'endpoint' | 'internalEndpoint'>>,
 ) {
   if (!reservedBuild.ossBucket || !reservedBuild.ossRegion) {
-    throw new Error('Mofu 服务端 预留结果缺少 OSS Bucket/Region，请先升级 Mofu 服务端');
+    throw new Error('Hachime 服务端 预留结果缺少 OSS Bucket/Region，请先升级 Hachime 服务端');
   }
   if (reservedBuild.ossBucket !== ossConfig.bucket || reservedBuild.ossRegion !== ossConfig.region) {
     throw new Error(
@@ -1052,7 +1052,7 @@ export function assertReservedStorageMatches(
   );
 
   if (reservedEndpoint && configuredEndpoint && reservedEndpoint !== configuredEndpoint) {
-    throw new Error('发布存储配置不一致：OSS_ENDPOINT 与 Mofu 服务端 预留目标不同');
+    throw new Error('发布存储配置不一致：OSS_ENDPOINT 与 Hachime 服务端 预留目标不同');
   }
 }
 
@@ -1097,7 +1097,7 @@ function validateOssEndpoint(
 
 export function validateReservedBuild(value: unknown, expectedProject: string): ReservedBuild {
   if (!value || typeof value !== 'object') {
-    throw new Error('Mofu 服务端 返回了无效的预留结果');
+    throw new Error('Hachime 服务端 返回了无效的预留结果');
   }
 
   const build = value as Partial<ReservedBuild>;
@@ -1118,7 +1118,7 @@ export function validateReservedBuild(value: unknown, expectedProject: string): 
     typeof build.ossRegion !== 'string' ||
     !build.ossRegion
   ) {
-    throw new Error('Mofu 服务端 预留结果缺少必要字段或与当前项目不匹配');
+    throw new Error('Hachime 服务端 预留结果缺少必要字段或与当前项目不匹配');
   }
 
   return build as ReservedBuild;
@@ -1211,7 +1211,7 @@ async function requestPresignedUploadUrls(
 
   const data = response.data as PresignedUploadBatch | null;
   if (!data || !Array.isArray(data.urls) || data.urls.length !== files.length) {
-    throw new Error('Mofu 服务端 返回的预签名上传链接数量不匹配');
+    throw new Error('Hachime 服务端 返回的预签名上传链接数量不匹配');
   }
 
   return data;
@@ -1395,7 +1395,7 @@ async function ensureReleaseApiReachable(runtime: Runtime) {
   const response = await fetchWithRetry(resolveReadinessUrl(runtime.releaseApiBaseUrl));
 
   if (!response.ok) {
-    throw new Error(`发布预检失败: Mofu 服务端 健康检查异常 (${response.status})`);
+    throw new Error(`发布预检失败: Hachime 服务端 健康检查异常 (${response.status})`);
   }
 }
 
@@ -1426,7 +1426,7 @@ async function fetchWithRetry(url: string, init: RequestInit = {}) {
 
       const delayMs = attempt * 1500;
       console.warn(
-        `请求 Mofu 服务端 失败，${delayMs}ms 后重试 (${attempt}/${retries}): ${buildFetchErrorReason(error)}`,
+        `请求 Hachime 服务端 失败，${delayMs}ms 后重试 (${attempt}/${retries}): ${buildFetchErrorReason(error)}`,
       );
       await sleep(delayMs);
     }
@@ -1486,10 +1486,10 @@ function buildFetchErrorMessage(url: string, timeoutMs: number, error: unknown) 
   const reason = buildFetchErrorReason(error);
 
   if (code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ETIMEDOUT' || error instanceof DOMException) {
-    return `请求 Mofu 服务端 超时: ${url} (timeout=${timeoutMs}ms)。这通常是 CI 到 Mofu 服务端 的网络不稳定导致的，可尝试增大 MOFU_API_TIMEOUT_MS、提高 MOFU_API_RETRIES，或改用可从 GitHub Actions 稳定访问的 MOFU_API_BASE_URL。原始错误: ${reason}`;
+    return `请求 Hachime 服务端 超时: ${url} (timeout=${timeoutMs}ms)。这通常是 CI 到 Hachime 服务端 的网络不稳定导致的，可尝试增大 MOFU_API_TIMEOUT_MS、提高 MOFU_API_RETRIES，或改用可从 GitHub Actions 稳定访问的 MOFU_API_BASE_URL。原始错误: ${reason}`;
   }
 
-  return `请求 Mofu 服务端 失败: ${url}。${reason}`;
+  return `请求 Hachime 服务端 失败: ${url}。${reason}`;
 }
 
 function sleep(ms: number) {

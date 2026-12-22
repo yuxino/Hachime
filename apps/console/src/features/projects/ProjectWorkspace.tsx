@@ -687,7 +687,7 @@ function ActiveReleaseProgress({
         </dl>
       ) : (
         <p className="border-t border-edge/15 px-4 py-3 text-xs leading-5 text-ink/70 md:px-5">
-          GitHub 正在准备 Job 和 Step，Mofu 会自动同步。
+          GitHub 正在准备 Job 和 Step，Hachime 会自动同步。
         </p>
       )}
     </section>

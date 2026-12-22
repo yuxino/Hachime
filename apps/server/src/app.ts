@@ -120,9 +120,28 @@ function isConsoleHostRequest(req: Request): boolean {
   return false;
 }
 
-const consoleDistDir = process.env.MOFU_CONSOLE_DIST_DIR?.trim()
-  ? path.resolve(process.env.MOFU_CONSOLE_DIST_DIR.trim())
-  : null;
+function resolveConsoleDistDir(): string | null {
+  const configured = process.env.MOFU_CONSOLE_DIST_DIR?.trim();
+  const candidates = configured
+    ? [path.resolve(configured)]
+    : [
+        path.resolve(__dirname, '../../console/dist'),
+        path.resolve(__dirname, '../console-dist'),
+        path.resolve(process.cwd(), '../console/dist'),
+        path.resolve(process.cwd(), 'console-dist'),
+        path.resolve(process.cwd(), 'apps/console/dist'),
+      ];
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(path.join(candidate, 'index.html'))) {
+      return candidate;
+    }
+  }
+
+  return configured ? path.resolve(configured) : null;
+}
+
+const consoleDistDir = resolveConsoleDistDir();
 
 if (consoleDistDir && fs.existsSync(path.join(consoleDistDir, 'index.html'))) {
   const consoleStatic = express.static(consoleDistDir, { index: false });
@@ -189,7 +208,7 @@ async function startServer() {
   if (env.setupRequired) {
     const setupToken = getOrCreateRuntimeSetupToken();
     console.log('=====================================================');
-    console.log('Mofu 实例尚未初始化，已进入首次启动引导模式');
+    console.log('Hachime 实例尚未初始化，已进入首次启动引导模式');
     console.log(`请在浏览器打开 http://localhost:${env.port} 完成初始化`);
     console.log(`一次性 Setup Token: ${setupToken}`);
     console.log('=====================================================');
@@ -204,7 +223,7 @@ async function startServer() {
   }
 
   return app.listen(env.port, () => {
-    console.log(`mofu-api is running on port ${env.port}`);
+    console.log(`hachime is running on port ${env.port}`);
     console.log(`API Base URL: http://localhost:${env.port}/api/v1`);
   });
 }

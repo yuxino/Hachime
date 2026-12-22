@@ -76,7 +76,7 @@ describe('project overview latest available version', () => {
     vi.clearAllMocks();
     mocks.environment.releaseRootDomain = 'sites.example.com';
     mocks.getResolvedConfig.mockResolvedValue({
-      displayName: 'Mofu',
+      displayName: 'Hachime',
       description: null,
       routingMode: 'history',
       indexFile: 'index.html',

@@ -1,6 +1,6 @@
 # Umami reference and adaptations
 
-Mofu's visit sequence reports, mixed page/event funnels, and static event-label tracker compatibility reference and adapt Umami's event/report model and tracker interaction design. Mofu implements its own bounded MySQL storage, project authentication, session sequencing, privacy normalization and report calculations.
+Hachime's visit sequence reports, mixed page/event funnels, and static event-label tracker compatibility reference and adapt Umami's event/report model and tracker interaction design. Hachime implements its own bounded MySQL storage, project authentication, session sequencing, privacy normalization and report calculations.
 
 Upstream: https://github.com/umami-software/umami
 

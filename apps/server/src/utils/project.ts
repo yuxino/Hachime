@@ -16,7 +16,7 @@ export function resolveProjectFromHost(host?: string | null, rootDomain?: string
   // 如果没有配置根域名，自动从hostname提取根域名
   if (!normalizedRootDomain) {
     const parts = hostname.split('.');
-    // 对于类似 mofu.example.cn 这种至少3段，取最后2段作为根域名
+    // 对于类似 hachime.example.cn 这种至少3段，取最后2段作为根域名
     if (parts.length >= 3) {
       normalizedRootDomain = parts.slice(-2).join('.');
     } else if (parts.length === 2) {

@@ -4,7 +4,7 @@ import { projectTrendsFixture } from './project-trends-fixture.test-data';
 
 const complete = { overflowPageViews: 0, scopeOverflowPageViews: 0, uvComplete: true, previousUvComplete: true };
 describe('analytics period consistency', () => {
-  it('sums projects, excludes Mofu and does not sum daily visitors to get period UV', () => {
+  it('sums projects, excludes Hachime and does not sum daily visitors to get period UV', () => {
     const data = projectTrendsFixture();
     data.projects[0] = {
       ...data.projects[0],

@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 /* ---------------------------------------------------------------------------
- * Mofu 2.0 Monochrome Light / Dark Design Tokens
+ * Hachime 2.0 Monochrome Light / Dark Design Tokens
  * Linear / macOS Inset Workspace aesthetic: neutral chrome rail + floating sheet.
  * Every color below is an RGB triple used as `rgb(var(--token) / <alpha-value>)`.
  * ------------------------------------------------------------------------- */
@@ -460,7 +460,7 @@
   .analytics-overview[data-wide-counts] { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 }
 
-/* Shared selectors retain Mofu's quiet, monochrome control language. */
+/* Shared selectors retain Hachime's quiet, monochrome control language. */
 @layer components {
   .mofu-select { @apply relative min-w-0 text-sm; }
   .mofu-select-trigger { @apply flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-edge/20 bg-panel px-3 py-2.5 text-left text-sm font-medium text-ink transition-colors hover:border-edge/40; }

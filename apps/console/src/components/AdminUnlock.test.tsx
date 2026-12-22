@@ -16,8 +16,8 @@ describe('AdminUnlock', () => {
       </QueryClientProvider>,
     );
 
-    expect(markup).toContain('正在连接 Mofu 控制台');
-    expect(markup).not.toContain('解锁 Mofu 控制台');
+    expect(markup).toContain('正在连接 Hachime 控制台');
+    expect(markup).not.toContain('解锁 Hachime 控制台');
     expect(markup).not.toContain('management queries');
     expect(Child).not.toHaveBeenCalled();
   });

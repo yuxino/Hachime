@@ -14,7 +14,7 @@ function buildEnvironment(overrides: Record<string, string | undefined> = {}) {
     NODE_ENV: 'test',
     MOFU_ADMIN_TOKEN: ADMIN_TOKEN,
     MOFU_RELEASE_TOKEN: RELEASE_TOKEN,
-    MOFU_ADMIN_ORIGIN: 'https://mofu.example.com',
+    MOFU_ADMIN_ORIGIN: 'https://hachime.example.com',
     DB_HOST: '127.0.0.1',
     DB_PORT: '3306',
     DB_USER: 'mofu',
@@ -128,7 +128,7 @@ describe('loadEnvironment', () => {
     expect(() => loadEnvironment(buildEnvironment({ DB_PORT: '3306junk' }))).toThrow('DB_PORT');
     expect(() => loadEnvironment(buildEnvironment({ NODE_ENV: 'prodution' }))).toThrow('NODE_ENV');
     expect(() =>
-      loadEnvironment(buildEnvironment({ MOFU_ADMIN_ORIGIN: 'https://mofu.example.com/admin' })),
+      loadEnvironment(buildEnvironment({ MOFU_ADMIN_ORIGIN: 'https://hachime.example.com/admin' })),
     ).toThrow('origin');
   });
 

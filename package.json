@@ -1,0 +1,16 @@
+{
+  "name": "hachime",
+  "private": true,
+  "description": "Self-hosted gateway for publishing static frontend sites.",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "install:deps": "npm ci --prefix apps/console && npm ci --prefix apps/server && npm ci --prefix packages/cli",
+    "postinstall": "npm run install:deps",
+    "build": "npm run build --prefix apps/console && npm run build --prefix apps/server && npm run build --prefix packages/cli",
+    "start": "node scripts/start.mjs",
+    "test": "npm test --prefix apps/server && npm test --prefix apps/console && npm test --prefix packages/cli"
+  },
+  "license": "MIT"
+}

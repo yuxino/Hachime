@@ -112,7 +112,7 @@ describe('all-project daily trends', () => {
     expect(query).toHaveBeenCalledOnce();
   });
 
-  it('keeps explicit Mofu queries available without default exclusions', async () => {
+  it('keeps explicit Hachime queries available without default exclusions', async () => {
     const query = vi.fn().mockResolvedValue([catalog('mofu', '2026-09-01'), daily('mofu', '2026-09-07', 3)]);
     const result = await readProjectTrends({ query }, parseDashboardQuery({ project: 'mofu' }, NOW), NOW);
     expect(result.excludedProjects).toEqual([]);

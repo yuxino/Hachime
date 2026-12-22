@@ -70,7 +70,7 @@ function scope(value: unknown, from: string, to: string, label: string): JsonObj
   const range = object(result.range, label);
   assert(range.from === from && range.to === to, `${label}: unexpected date range`);
   assert(Object.keys(object(result.filters, label)).length === 0, `${label}: unexpected filtering`);
-  assert(Array.isArray(result.excludedProjects) && result.excludedProjects.includes('mofu'), `${label}: Mofu exclusion missing`);
+  assert(Array.isArray(result.excludedProjects) && result.excludedProjects.includes('mofu'), `${label}: Hachime exclusion missing`);
   return result;
 }
 

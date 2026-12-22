@@ -104,7 +104,7 @@ export function getDataDir(source: NodeJS.ProcessEnv = process.env): string {
   if (configured) {
     return resolve(configured);
   }
-  return join(homedir(), 'mofu-data');
+  return join(homedir(), 'hachime-data');
 }
 
 export function getInstanceConfigPath(source: NodeJS.ProcessEnv = process.env): string {

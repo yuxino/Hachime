@@ -181,7 +181,7 @@ export function createSetupRouter(): Router {
             storageDriver: nextEnv.storage.driver,
             publicBaseUrl: nextEnv.storage.publicBaseUrl,
           },
-          'Mofu 实例初始化成功',
+          'Hachime 实例初始化成功',
         ),
       );
     } catch (error) {
