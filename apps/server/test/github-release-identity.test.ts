@@ -8,7 +8,7 @@ const claims = (): JWTPayload => ({
   iat: time, nbf: time, exp: time + 300,
   repository_owner: 'acme-labs', repository: 'acme-labs/lumen-web', repository_id: '1234',
   ref: 'refs/heads/main', sha: 'a'.repeat(40), event_name: 'push',
-  workflow_ref: 'acme-labs/lumen-web/.github/workflows/mofu-release.yml@refs/heads/main',
+  workflow_ref: 'acme-labs/lumen-web/.github/workflows/hachime-release.yml@refs/heads/main',
   run_id: '123456789', run_attempt: '1',
 });
 let key: KeyLike;
@@ -41,8 +41,8 @@ describe('GitHub release job identity', () => {
     ['PR', { event_name: 'pull_request' }],
     ['PR target', { event_name: 'pull_request_target' }],
     ['different workflow', { workflow_ref: 'acme-labs/lumen-web/.github/workflows/deploy.yml@refs/heads/main' }],
-    ['different workflow repo', { workflow_ref: 'acme-labs/other/.github/workflows/mofu-release.yml@refs/heads/main' }],
-    ['workflow branch', { workflow_ref: 'acme-labs/lumen-web/.github/workflows/mofu-release.yml@refs/heads/dev' }],
+    ['different workflow repo', { workflow_ref: 'acme-labs/other/.github/workflows/hachime-release.yml@refs/heads/main' }],
+    ['workflow branch', { workflow_ref: 'acme-labs/lumen-web/.github/workflows/hachime-release.yml@refs/heads/dev' }],
     ['short SHA', { sha: 'abc' }],
     ['invalid SHA', { sha: 'g'.repeat(40) }],
     ['numeric repository ID', { repository_id: 1234 }],

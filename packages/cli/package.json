@@ -1,12 +1,13 @@
 {
-  "name": "mofu",
+  "name": "hachime",
   "version": "0.1.0",
   "type": "module",
   "bin": {
-    "mofu": "./dist/cli.js"
+    "hachime": "./dist/cli.js"
   },
   "scripts": {
     "build": "tsup",
+    "prepack": "npm run build",
     "check": "tsc --noEmit",
     "release": "tsx src/cli.ts",
     "test": "vitest run",
@@ -28,7 +29,7 @@
     "esbuild": "^0.28.2"
   },
   "license": "MIT",
-  "description": "Mofu CLI for deploying static sites to a self-hosted Mofu gateway",
+  "description": "Hachime CLI for deploying static sites to a self-hosted Hachime gateway",
   "files": [
     "dist",
     "action.yml",
@@ -39,11 +40,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yuxino/Mofu.git",
+    "url": "git+https://github.com/yuxino/Hachime.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://mofu.yuxino.cn",
+  "homepage": "https://hachime.yuxino.cn",
   "bugs": {
-    "url": "https://github.com/yuxino/Mofu/issues"
+    "url": "https://github.com/yuxino/Hachime/issues"
   }
 }

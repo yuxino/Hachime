@@ -25,13 +25,13 @@ function build(
 function overview(overrides: Partial<ProjectOverview> = {}): ProjectOverview {
   return {
     project: 'mofu',
-    displayName: 'Mofu',
+    displayName: 'Hachime',
     description: null,
     routingMode: 'history',
     indexFile: 'index.html',
     accessPolicy: 'public',
-    liveDomain: 'mofu.example.com',
-    liveUrl: 'https://mofu.example.com',
+    liveDomain: 'hachime.example.com',
+    liveUrl: 'https://hachime.example.com',
     iconUrl: null,
     currentVersion: null,
     currentVersionDomain: null,
@@ -49,7 +49,7 @@ function runtime(version: number, overrides: Partial<RuntimeConfig> = {}): Runti
     project: 'mofu',
     version,
     status: 'active',
-    indexUrl: 'https://mofu.example.com/index.html',
+    indexUrl: 'https://hachime.example.com/index.html',
     activatedAt: NOW,
     ...overrides,
   };
@@ -116,7 +116,7 @@ describe('deriveProjectReleaseState', () => {
     expect(state.canDispatch).toBe(false);
   });
 
-  it('explains a GitHub dispatch whose Mofu tracking record could not be saved', () => {
+  it('explains a GitHub dispatch whose Hachime tracking record could not be saved', () => {
     const state = deriveProjectReleaseState({
       overview: overview(),
       runtime: null,
@@ -126,7 +126,7 @@ describe('deriveProjectReleaseState', () => {
 
     expect(state.kind).toBe('dispatch-uncertain');
     expect(state.title).toBe('GitHub 已启动构建');
-    expect(state.description).toContain('Mofu 未能保存');
+    expect(state.description).toContain('Hachime 未能保存');
     expect(state.description).toContain('请勿重复发起');
     expect(state.canDispatch).toBe(false);
     expect(state.nextAction).toMatchObject({

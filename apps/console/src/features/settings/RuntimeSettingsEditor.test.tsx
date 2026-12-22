@@ -7,7 +7,7 @@ import { RuntimeSettingsEditor } from './RuntimeSettingsEditor';
 
 const settings: ProjectRuntimeSettings = {
   routingMode: 'history', indexFile: 'index.html', assetPrefixes: ['/assets/'],
-  accessPolicy: 'public', displayName: 'Mofu', description: null,
+  accessPolicy: 'public', displayName: 'Hachime', description: null,
 };
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 

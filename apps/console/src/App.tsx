@@ -2028,7 +2028,7 @@ function App({ adminAuthRequired = true }: AppProps) {
           trackingPersistenceFailed: true,
         });
         setError(null);
-        setNotice('GitHub 已启动构建，但 Mofu 未能保存跟踪记录。请勿重复发起。');
+        setNotice('GitHub 已启动构建，但 Hachime 未能保存跟踪记录。请勿重复发起。');
         void refreshProjectData(selectedProject);
         return;
       }
@@ -4213,7 +4213,7 @@ function App({ adminAuthRequired = true }: AppProps) {
               <div className="min-w-0">
                 <p className="truncate text-lg font-semibold text-ink">新建项目</p>
                 <p className="mt-1 text-sm text-ink/70">
-                  {githubOwner ? `在 GitHub 组织 ${githubOwner} 下创建仓库，并自动接入发布流程。` : '创建项目并接入发布流程；也可以直接用 mofu deploy 发布本地构建产物。'}
+                  {githubOwner ? `在 GitHub 组织 ${githubOwner} 下创建仓库，并自动接入发布流程。` : '创建项目并接入发布流程；也可以直接用 hachime deploy 发布本地构建产物。'}
                 </p>
               </div>
               <button
@@ -4824,7 +4824,7 @@ function BootstrapDispatchRecoveryCard({
       <div className="flex-1 border-y border-warning/20 bg-warning/[0.035] px-4 py-4 md:px-5">
         <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-ink/35">恢复提示</p>
         <p className="mt-2 text-sm font-medium leading-6 text-ink/70">
-          GitHub Actions 已启动，但 Mofu 未能保存这次运行的跟踪记录。请不要重复创建该项目。
+          GitHub Actions 已启动，但 Hachime 未能保存这次运行的跟踪记录。请不要重复创建该项目。
         </p>
         <p className="mt-1 font-mono text-xs text-warning-text">Run #{recovery.workflowRunId}</p>
       </div>

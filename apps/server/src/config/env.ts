@@ -1,9 +1,9 @@
-import { homedir } from 'node:os';
 import { isAbsolute, join, parse, resolve } from 'node:path';
 import {
   buildEnvOverlayFromPersistedConfig,
   getDataDir,
   readPersistedInstanceConfig,
+  resolveSqlitePath,
   type DatabaseDriverKind,
   type StorageDriverKind,
 } from './instance-config';
@@ -151,6 +151,22 @@ const MOFU_ENV_ALIASES: Record<string, string> = {
   MOFU_LOCAL_STORAGE_DIR: 'LOCAL_STORAGE_DIR',
 };
 
+function applyHachimeEnvAliases(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  let copy: NodeJS.ProcessEnv | null = null;
+  for (const [key, value] of Object.entries(source)) {
+    if (!key.startsWith('HACHIME_') || value === undefined || value.trim() === '') {
+      continue;
+    }
+    const legacy = `MOFU_${key.slice('HACHIME_'.length)}`;
+    if (source[legacy]?.trim()) {
+      continue;
+    }
+    copy ??= { ...source };
+    copy[legacy] = value;
+  }
+  return copy ?? source;
+}
+
 function applyMofuEnvAliases(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   let copy: NodeJS.ProcessEnv | null = null;
   for (const [alias, target] of Object.entries(MOFU_ENV_ALIASES)) {
@@ -173,7 +189,7 @@ function nodeEnvironment(value?: string): AppEnvironment['nodeEnv'] {
 
 function dataFilePath(source: NodeJS.ProcessEnv, name: string, fallbackName: string): string {
   const configured = optional(source, name);
-  if (!configured) return join(homedir(), 'mofu-data', fallbackName);
+  if (!configured) return join(getDataDir(source), fallbackName);
   if (!isAbsolute(configured) || configured.includes('\u0000')) {
     throw new Error(`${name} 必须是绝对文件路径`);
   }
@@ -230,7 +246,7 @@ export function loadEnvironment(source: NodeJS.ProcessEnv = process.env): AppEnv
   const dbType = parseDatabaseType(source.DB_TYPE);
   const storageDriver = parseStorageDriver(source.STORAGE_DRIVER);
   const dataDir = getDataDir(source);
-  const sqlitePath = optional(source, 'SQLITE_PATH') || join(dataDir, 'mofu.sqlite');
+  const sqlitePath = optional(source, 'SQLITE_PATH') || resolveSqlitePath(dataDir);
   const localRootDir = optional(source, 'LOCAL_STORAGE_DIR') || join(dataDir, 'releases');
   const adminOrigin = absoluteHttpOrigin(source, 'MOFU_ADMIN_ORIGIN');
 
@@ -243,7 +259,7 @@ export function loadEnvironment(source: NodeJS.ProcessEnv = process.env): AppEnv
           port: positiveInteger(source.DB_PORT, 3306, 'DB_PORT'),
           username: optional(source, 'DB_USER') || '',
           password: optional(source, 'DB_PASSWORD') || '',
-          name: optional(source, 'DB_NAME') || 'mofu',
+          name: optional(source, 'DB_NAME') || 'hachime',
           synchronize: true,
         }
       : {
@@ -327,12 +343,12 @@ function buildSetupPlaceholderEnvironment(source: NodeJS.ProcessEnv): AppEnviron
     scriptCategoryStorePath: join(dataDir, 'script-categories.json'),
     database: {
       type: 'sqlite',
-      sqlitePath: join(dataDir, 'mofu.sqlite'),
+      sqlitePath: resolveSqlitePath(dataDir),
       host: '127.0.0.1',
       port: 3306,
       username: '',
       password: '',
-      name: 'mofu',
+      name: 'hachime',
       synchronize: true,
     },
     storage: {
@@ -357,13 +373,13 @@ function buildSetupPlaceholderEnvironment(source: NodeJS.ProcessEnv): AppEnviron
 let cachedEnvironment: AppEnvironment | null = null;
 
 export function reloadEnvironment(rawSource: NodeJS.ProcessEnv = process.env): AppEnvironment {
-  const source = applyMofuEnvAliases(rawSource);
+  const source = applyMofuEnvAliases(applyHachimeEnvAliases(rawSource));
   const persisted = readPersistedInstanceConfig(source);
   const effectiveSource = persisted
     ? buildEnvOverlayFromPersistedConfig(persisted, source)
     : source;
 
-  const setupEnabled = booleanValue(effectiveSource.MOFU_SETUP_ENABLED, false);
+  const setupEnabled = booleanValue(effectiveSource.MOFU_SETUP_ENABLED, true);
   const hasExplicitAuth = Boolean(
     effectiveSource.MOFU_ADMIN_TOKEN?.trim() && effectiveSource.MOFU_RELEASE_TOKEN?.trim(),
   );

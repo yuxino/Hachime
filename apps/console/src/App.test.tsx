@@ -299,7 +299,7 @@ describe('App admin session controls', () => {
     const runUrl = 'https://github.com/acme-labs/mofu/actions/runs/771';
     const project: ProjectOverview = {
       project: 'mofu',
-      displayName: 'Mofu',
+      displayName: 'Hachime',
       description: null,
       routingMode: 'history',
       indexFile: 'index.html',
@@ -356,10 +356,10 @@ describe('App admin session controls', () => {
       </QueryClientProvider>,
     );
 
-    const projectAvatar = await screen.findByRole('img', { name: 'Mofu 项目图标' });
+    const projectAvatar = await screen.findByRole('img', { name: 'Hachime 项目图标' });
     expect(projectAvatar.querySelector('img')?.getAttribute('src')).toBe('https://assets.example.com/mofu.png');
-    expect(screen.getAllByRole('heading', { name: 'Mofu' })).toHaveLength(1);
-    expect(screen.getByRole('link', { name: '打开 Mofu 仓库' }).getAttribute('href')).toBe(
+    expect(screen.getAllByRole('heading', { name: 'Hachime' })).toHaveLength(1);
+    expect(screen.getByRole('link', { name: '打开 Hachime 仓库' }).getAttribute('href')).toBe(
       'https://github.com/acme-labs/mofu',
     );
 
@@ -367,7 +367,7 @@ describe('App admin session controls', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认构建' }));
 
     expect(await screen.findByText('GitHub 已启动构建')).toBeTruthy();
-    expect(screen.getByText(/Mofu 未能保存这次运行的跟踪记录/)).toBeTruthy();
+    expect(screen.getByText(/Hachime 未能保存这次运行的跟踪记录/)).toBeTruthy();
     expect(screen.queryByText('CI task persistence failed')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '在 GitHub 查看' }));
     expect(openSpy).toHaveBeenCalledWith(runUrl, '_blank', 'noopener,noreferrer');
@@ -384,7 +384,7 @@ describe('App admin session controls', () => {
   it('blocks a duplicate build for active release CI work but allows stale tasks', async () => {
     const project: ProjectOverview = {
       project: 'mofu',
-      displayName: 'Mofu',
+      displayName: 'Hachime',
       description: null,
       routingMode: 'history',
       indexFile: 'index.html',
@@ -406,7 +406,7 @@ describe('App admin session controls', () => {
       project: 'mofu',
       releaseId: null,
       version: null,
-      displayName: 'Mofu',
+      displayName: 'Hachime',
       repository: 'acme-labs/mofu',
       workflowRunId: '772',
       workflowUrl: 'https://github.com/acme-labs/mofu/actions/runs/772',
@@ -497,13 +497,13 @@ describe('App admin session controls', () => {
   it('keeps an unresolved active Run selected instead of mixing it with the production version', async () => {
     const project: ProjectOverview = {
       project: 'mofu',
-      displayName: 'Mofu',
+      displayName: 'Hachime',
       description: null,
       routingMode: 'history',
       indexFile: 'index.html',
       accessPolicy: 'public',
-      liveDomain: 'mofu.example.com',
-      liveUrl: 'https://mofu.example.com',
+      liveDomain: 'hachime.example.com',
+      liveUrl: 'https://hachime.example.com',
       iconUrl: null,
       currentVersion: 3,
       currentVersionDomain: 'mofu-v3.example.com',
@@ -528,7 +528,7 @@ describe('App admin session controls', () => {
       project: 'mofu',
       releaseId: null,
       version: null,
-      displayName: 'Mofu',
+      displayName: 'Hachime',
       repository: 'acme-labs/mofu',
       workflowRunId: '773',
       workflowUrl: 'https://github.com/acme-labs/mofu/actions/runs/773',
@@ -549,8 +549,8 @@ describe('App admin session controls', () => {
           project: 'mofu',
           version: 3,
           status: 'active',
-          indexUrl: 'https://mofu.example.com/index.html',
-          liveUrl: 'https://mofu.example.com',
+          indexUrl: 'https://hachime.example.com/index.html',
+          liveUrl: 'https://hachime.example.com',
           activatedAt: '2026-01-03T10:05:00.000Z',
         };
       }
@@ -586,13 +586,13 @@ describe('App admin session controls', () => {
   ])('$label', async ({ entry, selectedVersion }) => {
     const project: ProjectOverview = {
       project: 'mofu',
-      displayName: 'Mofu',
+      displayName: 'Hachime',
       description: null,
       routingMode: 'history',
       indexFile: 'index.html',
       accessPolicy: 'public',
-      liveDomain: 'mofu.example.com',
-      liveUrl: 'https://mofu.example.com',
+      liveDomain: 'hachime.example.com',
+      liveUrl: 'https://hachime.example.com',
       iconUrl: null,
       currentVersion: 3,
       currentVersionDomain: 'mofu-v3.example.com',
@@ -630,10 +630,10 @@ describe('App admin session controls', () => {
       project: 'mofu',
       releaseId: 3,
       version: 3,
-      displayName: 'Mofu',
-      repository: 'acme-labs/Mofu 服务端',
+      displayName: 'Hachime',
+      repository: 'acme-labs/Hachime 服务端',
       workflowRunId: '903',
-      workflowUrl: 'https://github.com/acme-labs/Mofu 服务端/actions/runs/903',
+      workflowUrl: 'https://github.com/acme-labs/Hachime 服务端/actions/runs/903',
       status: 'completed',
       conclusion: 'success',
       createdAt: '2026-01-03T10:00:00.000Z',
@@ -653,8 +653,8 @@ describe('App admin session controls', () => {
           project: 'mofu',
           version: 3,
           status: 'active',
-          indexUrl: 'https://mofu.example.com/index.html',
-          liveUrl: 'https://mofu.example.com',
+          indexUrl: 'https://hachime.example.com/index.html',
+          liveUrl: 'https://hachime.example.com',
           activatedAt: '2026-01-03T10:05:00.000Z',
         };
       }
@@ -663,7 +663,7 @@ describe('App admin session controls', () => {
       if (url.includes('/ci/tasks?project=mofu&kind=release&version=3')) data = [versionTask];
       if (url.includes('/ci/tasks?project=mofu&kind=release&version=4')) data = [{
         ...versionTask, id: 94, releaseId: 4, version: 4, workflowRunId: '904',
-        workflowUrl: 'https://github.com/acme-labs/Mofu 服务端/actions/runs/904',
+        workflowUrl: 'https://github.com/acme-labs/Hachime 服务端/actions/runs/904',
       }];
       const response = new Response(JSON.stringify({ code: 0, data }), {
         status: 200,
@@ -696,8 +696,8 @@ describe('App admin session controls', () => {
       project: 'mofu',
       version: 2,
       status: 'active',
-      indexUrl: 'https://mofu.example.com/index.html',
-      liveUrl: 'https://mofu.example.com',
+      indexUrl: 'https://hachime.example.com/index.html',
+      liveUrl: 'https://hachime.example.com',
       activatedAt: '2026-01-02T10:05:00.000Z',
     }, { updatedAt: 1 });
 
@@ -746,13 +746,13 @@ describe('App admin session controls', () => {
   it('keeps candidate rollout controls in project settings', async () => {
     const project: ProjectOverview = {
       project: 'mofu',
-      displayName: 'Mofu',
+      displayName: 'Hachime',
       description: null,
       routingMode: 'history',
       indexFile: 'index.html',
       accessPolicy: 'public',
-      liveDomain: 'mofu.example.com',
-      liveUrl: 'https://mofu.example.com',
+      liveDomain: 'hachime.example.com',
+      liveUrl: 'https://hachime.example.com',
       iconUrl: null,
       currentVersion: 11,
       currentVersionDomain: 'mofu-v11.example.com',
@@ -849,13 +849,13 @@ describe('App admin session controls', () => {
   it('keeps the settings shell visible while a newly selected section loads', async () => {
     const project: ProjectOverview = {
       project: 'mofu',
-      displayName: 'Mofu',
+      displayName: 'Hachime',
       description: null,
       routingMode: 'history',
       indexFile: 'index.html',
       accessPolicy: 'public',
-      liveDomain: 'mofu.example.com',
-      liveUrl: 'https://mofu.example.com',
+      liveDomain: 'hachime.example.com',
+      liveUrl: 'https://hachime.example.com',
       iconUrl: null,
       currentVersion: 11,
       currentVersionDomain: 'mofu-v11.example.com',
@@ -882,7 +882,7 @@ describe('App admin session controls', () => {
           indexFile: 'index.html',
           assetPrefixes: [],
           accessPolicy: 'public',
-          displayName: 'Mofu',
+          displayName: 'Hachime',
           description: null,
         };
       }
@@ -949,13 +949,13 @@ describe('App admin session controls', () => {
   }) => {
     const project: ProjectOverview = {
       project: 'mofu',
-      displayName: 'Existing Mofu',
+      displayName: 'Existing Hachime',
       description: 'Existing project description',
       routingMode: 'hash',
       indexFile: 'app.html',
       accessPolicy: 'passcode',
-      liveDomain: 'mofu.example.com',
-      liveUrl: 'https://mofu.example.com',
+      liveDomain: 'hachime.example.com',
+      liveUrl: 'https://hachime.example.com',
       iconUrl: null,
       currentVersion: 1,
       currentVersionDomain: 'mofu-v1.example.com',
@@ -993,7 +993,7 @@ describe('App admin session controls', () => {
           project: 'mofu',
           version: 1,
           status: 'active',
-          indexUrl: 'https://mofu.example.com/index.html',
+          indexUrl: 'https://hachime.example.com/index.html',
           activatedAt: '2026-08-23T00:00:00.000Z',
         };
       }
@@ -1003,7 +1003,7 @@ describe('App admin session controls', () => {
           indexFile: 'app.html',
           assetPrefixes: [],
           accessPolicy: 'passcode',
-          displayName: 'Existing Mofu',
+          displayName: 'Existing Hachime',
           description: 'Existing project description',
         };
       }
@@ -1108,7 +1108,7 @@ describe('App analytics routing', () => {
 describe('App history and draft navigation', () => {
   const runtimeSettings: ProjectRuntimeSettings = {
     routingMode: 'history', indexFile: 'index.html', assetPrefixes: ['/assets/'],
-    accessPolicy: 'public', displayName: 'Mofu', description: null,
+    accessPolicy: 'public', displayName: 'Hachime', description: null,
   };
   function project(name: string, overrides: Partial<ProjectOverview> = {}): ProjectOverview {
     return {
@@ -1195,7 +1195,7 @@ describe('App history and draft navigation', () => {
   it.each(['manual refresh', 'build completion', 'older build completion'])('refreshes visible full history after %s without dropping loaded pages', async (trigger) => {
     let builds = Array.from({ length: 26 }, (_, index) => ({ id: 26 - index, project: 'mofu', version: 26 - index, status: index === 0 || (trigger === 'older build completion' && index === 25) ? 'pending' : 'uploaded', createdAt: '2026-10-15T00:00:00Z', isCurrent: false } as ReleaseBuild));
     const fetchMock = vi.fn().mockImplementation((input: string | URL | Request) => {
-      const url = new URL(String(input), 'https://mofu.example.com');
+      const url = new URL(String(input), 'https://hachime.example.com');
       let data: unknown = [];
       if (url.pathname.endsWith('/releases/projects/overview')) data = [project('Mofu')];
       if (url.pathname.endsWith('/runtime') || url.pathname.endsWith('/rollout-policy')) data = null;

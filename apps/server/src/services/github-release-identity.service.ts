@@ -94,7 +94,8 @@ export class GitHubReleaseIdentityService {
         repository !== `${owner()}/${project}` || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(project) ||
         payload.ref !== mainRef ||
         typeof payload.event_name !== 'string' || !['push', 'workflow_dispatch'].includes(payload.event_name) ||
-        payload.workflow_ref !== `${repository}/.github/workflows/mofu-release.yml@${mainRef}` ||
+        (payload.workflow_ref !== `${repository}/.github/workflows/hachime-release.yml@${mainRef}` &&
+          payload.workflow_ref !== `${repository}/.github/workflows/mofu-release.yml@${mainRef}`) ||
         typeof payload.sha !== 'string' || !/^[0-9a-f]{40}$/.test(payload.sha) ||
         !positiveId(payload.repository_id) || !positiveId(payload.run_id) || !positiveId(payload.run_attempt) ||
         !Number.isSafeInteger(payload.iat) || !Number.isSafeInteger(payload.nbf) || !Number.isSafeInteger(payload.exp) ||

@@ -1,14 +1,14 @@
 # Architecture
 
-Mofu is a single Node.js process.
+Hachime is a single Node.js process.
 
 - `apps/server`: HTTP gateway and control plane. It resolves the project from the `Host` header, serves the active version, applies the passcode gate, injects scripts and records analytics events.
 - `apps/console`: React console and setup wizard, built to static files and served by the server.
-- `packages/cli`: the `mofu` CLI and a composite GitHub Action.
+- `packages/cli`: the `hachime` CLI and a composite GitHub Action.
 
 ## Data
 
-All persistent state lives under `MOFU_DATA_DIR` (default `/data` in Docker): the instance configuration written by the setup wizard, the SQLite database, local site files and task records. MySQL 8 can replace SQLite.
+All persistent state lives under `MOFU_DATA_DIR` (`/data` in Docker, `./data` when started with `npm start` from a source checkout): the instance configuration written by the setup wizard, the SQLite database, local site files and task records. MySQL 8 can replace SQLite. The server can also run without Docker after `apps/console` and `apps/server` are built.
 
 ## Storage drivers
 

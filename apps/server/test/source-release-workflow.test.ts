@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 
-const workflow = () => readFileSync(resolve(process.cwd(), 'scripts/templates/mofu-release.yml'), 'utf8');
+const workflow = () => readFileSync(resolve(process.cwd(), 'scripts/templates/hachime-release.yml'), 'utf8');
 const runUrl = 'https://github.com/acme-labs/mofu-api/actions/runs/123';
 type State = { state: string; workflowUrl?: string; conclusion?: string };
 function execution(states: (State | Error)[], options: { delayMs?: number; apiFailure?: boolean; invalidIdentity?: boolean } = {}) {
@@ -20,7 +20,7 @@ function execution(states: (State | Error)[], options: { delayMs?: number; apiFa
       tokenUrls.push(String(url));
       return { ok: true, json: async () => ({ value: options.invalidIdentity ? '' : 'signed-secret-token' }) };
     }
-    expect(String(url)).toBe('https://mofu.example.cn/api/v1/integrations/github-release');
+    expect(String(url)).toBe('https://hachime.example.cn/api/v1/integrations/github-release');
     expect(init.headers.Authorization).toBe('Bearer signed-secret-token');
     const body = JSON.parse(init.body!);
     expect(Object.keys(body)).toEqual(['action']);
@@ -58,7 +58,7 @@ describe('source candidate release template', () => {
     await expect(state.run()).rejects.toThrow('exit:0');
     expect(state.actions).toEqual(['start', 'start', 'status', 'status']);
     expect(state.tokenUrls).toHaveLength(4);
-    expect(state.tokenUrls.every(url => new URL(url).searchParams.get('audience') === 'https://mofu.example.cn/github-release')).toBe(true);
+    expect(state.tokenUrls.every(url => new URL(url).searchParams.get('audience') === 'https://hachime.example.cn/github-release')).toBe(true);
     const summary = state.summary.mock.calls.map(call => call[1]).join('');
     expect(summary).toContain('a'.repeat(40));
     expect(summary).toContain(runUrl);
@@ -78,7 +78,7 @@ describe('source candidate release template', () => {
   });
   it('fails visibly at the deadline even if the central job remains in progress', async () => {
     const state = execution([{ state: 'in_progress', workflowUrl: runUrl }], { delayMs: 40 * 60_000 });
-    await expect(state.run()).rejects.toThrow('Timed out waiting for Mofu');
+    await expect(state.run()).rejects.toThrow('Timed out waiting for Hachime');
     expect(state.actions).toEqual(['start']);
   });
   it('rejects missing identity and untrusted workflow links', async () => {

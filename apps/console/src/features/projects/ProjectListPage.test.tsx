@@ -9,8 +9,8 @@ afterEach(() => cleanup());
 
 function overview(overrides: Partial<ProjectOverview> = {}): ProjectOverview {
   return {
-    project: 'mofu', displayName: 'Mofu', description: null, routingMode: 'history', indexFile: 'index.html', accessPolicy: 'public',
-    liveDomain: 'old-label.example.com', liveUrl: 'https://mofu.example.com:8443/', iconUrl: null,
+    project: 'mofu', displayName: 'Hachime', description: null, routingMode: 'history', indexFile: 'index.html', accessPolicy: 'public',
+    liveDomain: 'old-label.example.com', liveUrl: 'https://hachime.example.com:8443/', iconUrl: null,
     currentVersion: 4, currentVersionDomain: 'mofu-v4.example.com', currentVersionUrl: 'https://mofu-v4.example.com/', currentStatus: 'active',
     latestAvailableVersion: 8, latestAvailableUrl: 'https://mofu-v8.example.com/', lastBuildVersion: 9, lastBuildStatus: 'failed', lastBuildAt: null,
     ...overrides,
@@ -26,14 +26,14 @@ function show(project: ProjectOverview, repositoryUrl: string | null = null) {
 describe('project list site links', () => {
   it('opens the live domain and newest completed candidate as separate destinations without entering the workspace', () => {
     const { onOpen } = show(overview());
-    const live = screen.getByRole('link', { name: '打开线上域名：Mofu（新标签页）' });
-    const latest = screen.getByRole('link', { name: '打开 Mofu · v8（新标签页）' });
-    expect(live.getAttribute('href')).toBe('https://mofu.example.com:8443/');
-    expect(live.textContent).toContain('mofu.example.com:8443');
+    const live = screen.getByRole('link', { name: '打开线上域名：Hachime（新标签页）' });
+    const latest = screen.getByRole('link', { name: '打开 Hachime · v8（新标签页）' });
+    expect(live.getAttribute('href')).toBe('https://hachime.example.com:8443/');
+    expect(live.textContent).toContain('hachime.example.com:8443');
     expect(live.textContent).not.toContain('old-label.example.com');
     expect(latest.getAttribute('href')).toBe('https://mofu-v8.example.com/');
     expect(latest.textContent).toBe('');
-    expect(latest.getAttribute('title')).toContain('打开 Mofu · v8（新标签页）');
+    expect(latest.getAttribute('title')).toContain('打开 Hachime · v8（新标签页）');
     expect(latest.closest('.mofu-project-actions')?.lastElementChild).toBe(latest);
     expect(live.closest('.mofu-project-production')?.querySelectorAll('a')).toHaveLength(1);
     expect(screen.queryByText(/打开最新版|打开线上版/)).toBeNull();
@@ -49,20 +49,20 @@ describe('project list site links', () => {
     expect(latest.getAttribute('rel')).toContain('noreferrer');
     expect(latest.getAttribute('referrerpolicy')).toBeNull();
     expect(onOpen).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '打开项目 Mofu' }));
+    fireEvent.click(screen.getByRole('button', { name: '打开项目 Hachime' }));
     expect(onOpen).toHaveBeenCalledExactlyOnceWith('mofu');
   });
 
   it('opens a first ready candidate without making a never-published live domain clickable', () => {
     show(overview({ currentVersion: null, currentStatus: null, currentVersionUrl: null }));
     expect(screen.queryByRole('link', { name: /打开线上域名/ })).toBeNull();
-    expect(screen.getByRole('link', { name: '打开 Mofu · v8（新标签页）' }).getAttribute('href')).toBe('https://mofu-v8.example.com/');
+    expect(screen.getByRole('link', { name: '打开 Hachime · v8（新标签页）' }).getAttribute('href')).toBe('https://mofu-v8.example.com/');
   });
 
   it('does not fabricate site links for an unpublished project with no available version', () => {
     show(overview({ currentVersion: null, currentStatus: null, currentVersionUrl: null, latestAvailableVersion: null, latestAvailableUrl: null }));
     expect(screen.queryByRole('link')).toBeNull();
-    expect(screen.getByRole('button', { name: '打开项目 Mofu' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '打开项目 Hachime' })).toBeTruthy();
   });
 
   it('does not render unsafe live or version addresses and does not silently fall back to an older version', () => {

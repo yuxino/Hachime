@@ -158,7 +158,7 @@ export function deriveProjectReleaseState({
       return createState({
         kind: 'dispatch-uncertain',
         title: 'GitHub 已启动构建',
-        description: 'Mofu 未能保存这次运行的跟踪记录。请勿重复发起，可前往 GitHub 查看实际进度。',
+        description: 'Hachime 未能保存这次运行的跟踪记录。请勿重复发起，可前往 GitHub 查看实际进度。',
         production,
         latestDelivery,
         pendingBuilds,

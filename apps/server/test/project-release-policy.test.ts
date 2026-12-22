@@ -435,7 +435,7 @@ describe('project release policy service', () => {
     const result = await new ProjectReleasePolicyService().evaluateProjectPolicy('mofu', {
       headers: { 'X-Preview': 'yes' },
       path: '/preview',
-      domain: 'mofu.example.com',
+      domain: 'hachime.example.com',
       ip: '203.0.113.10',
       device: 'desktop',
     });
@@ -488,7 +488,7 @@ describe('project release policy admin routes', () => {
       NODE_ENV: 'test',
       MOFU_ADMIN_TOKEN: ADMIN_TOKEN,
       MOFU_RELEASE_TOKEN: RELEASE_TOKEN,
-      MOFU_ADMIN_ORIGIN: 'https://mofu.example.com',
+      MOFU_ADMIN_ORIGIN: 'https://hachime.example.com',
       DB_HOST: '127.0.0.1',
       DB_PORT: '3306',
       DB_USER: 'mofu',
@@ -561,7 +561,7 @@ describe('project release policy admin routes', () => {
     const serviceSpy = vi.spyOn(projectReleasePolicyService, serviceMethod)
       .mockResolvedValue(result as never);
     const body = serviceMethod === 'evaluateProjectPolicy'
-      ? { path: '/', domain: 'mofu.example.com' }
+      ? { path: '/', domain: 'hachime.example.com' }
       : serviceMethod === 'updateProjectPolicy'
         ? {
             expectedRevision: 3,

@@ -4,7 +4,7 @@ import { loadEnvironment } from '../src/config/env';
 const environment = {
   NODE_ENV: 'production', MOFU_ADMIN_TOKEN: 'test-admin-token',
   MOFU_RELEASE_TOKEN: 'test-release-token-of-at-least-32-characters',
-  MOFU_ADMIN_ORIGIN: 'https://mofu.example.com',
+  MOFU_ADMIN_ORIGIN: 'https://hachime.example.com',
   DB_HOST: 'localhost', DB_USER: 'test', DB_PASSWORD: 'test', DB_NAME: 'test',
   OSS_REGION: 'test', OSS_BUCKET: 'test', OSS_ACCESS_KEY_ID: 'test', OSS_ACCESS_KEY_SECRET: 'test',
   RELEASE_PUBLIC_BASE_URL: 'https://cdn.example.com', AUTH_GATE_ENABLED: 'false',

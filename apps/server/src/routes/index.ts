@@ -1543,7 +1543,7 @@ router.put('/releases/projects/:project/runtime-settings', async (req, res, next
       if (req.body.accessPolicy === 'offline' && req.params.project.trim().toLowerCase() === 'mofu') {
         return res.status(400).json({
           code: 400,
-          message: 'Mofu 控制台不支持设为已下线',
+          message: 'Hachime 控制台不支持设为已下线',
           data: null,
         });
       }

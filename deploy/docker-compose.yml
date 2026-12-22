@@ -1,8 +1,8 @@
 services:
-  mofu:
+  hachime:
     build: ..
-    image: mofu:latest
-    container_name: mofu
+    image: hachime:latest
+    container_name: hachime
     restart: unless-stopped
     ports:
       - "2003:2003"
@@ -11,10 +11,10 @@ services:
       PORT: "2003"
       MOFU_SETUP_ENABLED: "true"
       MOFU_DATA_DIR: /data
-      # Optional fixed one-time setup token. When empty, the first start prints one in: docker logs mofu
+      # Optional fixed one-time setup token. When empty, the first start prints one in: docker logs hachime
       # MOFU_SETUP_TOKEN: "replace-with-your-setup-token"
     volumes:
-      - mofu-data:/data
+      - hachime-data:/data
 
 volumes:
-  mofu-data:
+  hachime-data:

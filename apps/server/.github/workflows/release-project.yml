@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       project:
-        description: Mofu project slug
+        description: Hachime project slug
         required: true
         type: string
       source_sha:
@@ -177,9 +177,9 @@ jobs:
         shell: bash
         run: echo "run_attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
-      - name: Reserve build in Mofu
+      - name: Reserve build in Hachime
         id: reserve
-        uses: acme-labs/mofu-release@9f677f76701d7dcbc425c1e85b52d35cf7249403
+        uses: acme-labs/hachime-release@9f677f76701d7dcbc425c1e85b52d35cf7249403
         env:
           MOFU_API_BASE_URL: https://mofu-api.example.cn/api/v1
           MOFU_API_TIMEOUT_MS: '30000'
@@ -459,7 +459,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           artifact-ids: ${{ needs.reserve.outputs.state_artifact_id }}
-          path: .mofu-release-reserve-state
+          path: .hachime-release-reserve-state
           merge-multiple: true
 
       - name: Validate reserved release state
@@ -479,7 +479,7 @@ jobs:
           const fs = require('node:fs');
           const path = require('node:path');
 
-          const stateDir = path.resolve('.mofu-release-reserve-state');
+          const stateDir = path.resolve('.hachime-release-reserve-state');
           const entries = fs.readdirSync(stateDir);
           if (entries.length !== 1 || entries[0] !== '.release-build.json') {
             throw new Error('Reserved release state artifact has unexpected contents');
@@ -583,7 +583,7 @@ jobs:
 
       - name: Release artifact
         id: release
-        uses: acme-labs/mofu-release@9f677f76701d7dcbc425c1e85b52d35cf7249403
+        uses: acme-labs/hachime-release@9f677f76701d7dcbc425c1e85b52d35cf7249403
         env:
           MOFU_API_BASE_URL: https://mofu-api.example.cn/api/v1
           MOFU_API_TIMEOUT_MS: '30000'
@@ -642,7 +642,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           artifact-ids: ${{ needs.release.outputs.failure_state_artifact_id }}
-          path: .mofu-release-final-state
+          path: .hachime-release-final-state
           merge-multiple: true
 
       - name: Download reserved release state
@@ -652,7 +652,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           artifact-ids: ${{ needs.reserve.outputs.state_artifact_id }}
-          path: .mofu-release-reserve-state
+          path: .hachime-release-reserve-state
           merge-multiple: true
 
       - name: Select and validate failure state
@@ -672,8 +672,8 @@ jobs:
           const fs = require('node:fs');
           const path = require('node:path');
 
-          const finalState = path.resolve('.mofu-release-final-state', '.release-build.json');
-          const reserveState = path.resolve('.mofu-release-reserve-state', '.release-build.json');
+          const finalState = path.resolve('.hachime-release-final-state', '.release-build.json');
+          const reserveState = path.resolve('.hachime-release-reserve-state', '.release-build.json');
           const finalExists = fs.existsSync(finalState);
           if (process.env.FINAL_STATE_EXPECTED === 'true' && !finalExists) {
             throw new Error(
@@ -746,7 +746,7 @@ jobs:
           EOF
 
       - name: Report release failure
-        uses: acme-labs/mofu-release@9f677f76701d7dcbc425c1e85b52d35cf7249403
+        uses: acme-labs/hachime-release@9f677f76701d7dcbc425c1e85b52d35cf7249403
         env:
           MOFU_API_BASE_URL: https://mofu-api.example.cn/api/v1
           MOFU_API_TIMEOUT_MS: '30000'

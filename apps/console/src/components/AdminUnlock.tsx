@@ -171,7 +171,7 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
           </div>
           <div className="flex items-center gap-2.5 text-sm text-ink-secondary">
             <Loader2 className="h-4 w-4 animate-spin text-ink" />
-            正在连接 Mofu 控制台...
+            正在连接 Hachime 控制台...
           </div>
         </div>
       </main>
@@ -190,9 +190,9 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
             <img src={mofuAvatar} alt="" width={74} height={74} className="h-[74px] w-[74px] object-contain" />
           </div>
           <p className="mt-4 font-mono text-[11px] font-medium uppercase tracking-[0.2em] text-ink-tertiary">
-            mofu workspace
+            hachime workspace
           </p>
-          <p className="mt-1.5 text-[26px] font-semibold tracking-[-0.035em] text-ink">解锁 Mofu 控制台</p>
+          <p className="mt-1.5 text-[26px] font-semibold tracking-[-0.035em] text-ink">解锁 Hachime 控制台</p>
           <p className="mt-2 max-w-[320px] text-[13px] leading-5 text-ink-secondary">
             密钥只保存在当前标签页的会话中，关闭标签页后会自动清除。
           </p>
@@ -240,7 +240,7 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
                     autoFocus
                     spellCheck={false}
                     className="mofu-input min-h-11 py-3 pl-10 pr-12 font-mono text-[13px]"
-                    placeholder="输入 MOFU_ADMIN_TOKEN"
+                    placeholder="输入管理员密钥"
                     aria-describedby={error ? 'admin-token-error' : undefined}
                   />
                   <button

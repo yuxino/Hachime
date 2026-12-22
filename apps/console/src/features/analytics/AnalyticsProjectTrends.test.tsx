@@ -279,7 +279,7 @@ describe('project comparison workspace', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试项目趋势' }));
     expect(retry).toHaveBeenCalledOnce();
   });
-  it('does not fabricate rows during loading and excludes Mofu even if present in the response', () => {
+  it('does not fabricate rows during loading and excludes Hachime even if present in the response', () => {
     show({ data: undefined, isLoading: true });
     expect(screen.queryByRole('list', { name: '项目表现概览' })).toBeNull();
     cleanup();
@@ -287,7 +287,7 @@ describe('project comparison workspace', () => {
     data.projects.unshift({
       ...data.projects[0],
       project: 'mofu',
-      displayName: 'Mofu',
+      displayName: 'Hachime',
       pageViews: 100000,
       uniqueVisitors: 100000,
     });

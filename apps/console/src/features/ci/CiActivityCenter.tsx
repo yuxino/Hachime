@@ -599,7 +599,7 @@ function TaskCard({
           </ol>
         ) : (
           <p className="mt-4 border border-dashed border-edge/20 px-3 py-4 text-sm leading-6 text-ink/45">
-            GitHub 尚未返回 Job 和 Step，Mofu 会继续同步。
+            GitHub 尚未返回 Job 和 Step，Hachime 会继续同步。
           </p>
         )}
 
@@ -860,7 +860,7 @@ function LogPanel({
         </div>
       ) : logs.available === false ? (
         <p className="px-3 py-4 text-xs leading-5 text-ink/40">
-          GitHub 正在生成日志，Mofu 会自动刷新。
+          GitHub 正在生成日志，Hachime 会自动刷新。
         </p>
       ) : allLines.length === 0 ? (
         <p className="px-3 py-4 text-xs leading-5 text-ink/40">
@@ -873,7 +873,7 @@ function LogPanel({
             <p className="border-t border-edge/10 px-3 py-2 text-[10px] text-warning-text">
               {logs.source === 'runner'
                 ? '实时日志较长，当前显示最近一段；任务完成后可读取 GitHub 完整日志。'
-                : '日志超过 1 MiB，Mofu 仅显示已读取部分；完整内容仍可在 GitHub 查看。'}
+                : '日志超过 1 MiB，Hachime 仅显示已读取部分；完整内容仍可在 GitHub 查看。'}
             </p>
           ) : null}
         </>

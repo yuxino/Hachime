@@ -8,7 +8,7 @@ describe('click target privacy', () => {
   it.each([
     ['https://user:password@GitHub.COM:8443/acme-labs/lumen/releases/download/v1.3.0/Lumen_1.3.0_aarch64.dmg?token=secret#fragment', 'https://github.com/acme-labs/lumen/releases/download/v1.3.0/Lumen_1.3.0_aarch64.dmg'],
     ['http://cdn.example/apps/Atlas_1.0.0_x64-setup.exe', 'http://cdn.example/apps/Atlas_1.0.0_x64-setup.exe'],
-    ['https://example.com/users/alice/download/Mofu_1.0.0.zip', 'https://example.com/users/alice/download/Mofu_1.0.0.zip'],
+    ['https://example.com/users/alice/download/Hachime_1.0.0.zip', 'https://example.com/users/alice/download/Hachime_1.0.0.zip'],
     ['https://example.com/profiles/alice%40example.com/report.pdf', 'https://example.com/profiles/alice%40example.com/report.pdf'],
     ['https://example.com/token/superSecretToken/file', 'https://example.com/token/superSecretToken/file'],
     ['https://example.com/download/0123456789abcdef0123456789abcdef.zip', 'https://example.com/download/0123456789abcdef0123456789abcdef.zip'],

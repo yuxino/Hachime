@@ -246,7 +246,7 @@ describe('CiActivityCenter', () => {
       id: 52,
       kind: 'release',
       project: 'mofu',
-      displayName: 'Mofu',
+      displayName: 'Hachime',
       repository: 'acme-labs/mofu',
       workflowRunId: '107',
       releaseId: 207,
@@ -259,7 +259,7 @@ describe('CiActivityCenter', () => {
     fireEvent.click(screen.getByRole('button', { name: '打开 CI 活动' }));
 
     const whaleGroup = screen.getByRole('region', { name: 'Whale CI 活动' });
-    const mofuGroup = screen.getByRole('region', { name: 'Mofu CI 活动' });
+    const mofuGroup = screen.getByRole('region', { name: 'Hachime CI 活动' });
     expect(within(whaleGroup).getByText('版本 v1')).toBeTruthy();
     expect(within(mofuGroup).getByText('版本 v7')).toBeTruthy();
   });
@@ -270,7 +270,7 @@ describe('CiActivityCenter', () => {
         id: 61,
         kind: 'release',
         project: 'mofu',
-        displayName: 'Mofu',
+        displayName: 'Hachime',
         repository: 'acme-labs/mofu',
         releaseId: 301,
         version: 7,
@@ -281,7 +281,7 @@ describe('CiActivityCenter', () => {
         id: 62,
         kind: 'release',
         project: 'mofu',
-        displayName: 'Mofu',
+        displayName: 'Hachime',
         repository: 'acme-labs/mofu',
         workflowRunId: '992',
         releaseId: 302,
@@ -307,7 +307,7 @@ describe('CiActivityCenter', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: '打开 CI 活动' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Mofu · v7 CI' });
+    const dialog = screen.getByRole('dialog', { name: 'Hachime · v7 CI' });
     expect(within(dialog).getByText('版本 v7')).toBeTruthy();
     expect(within(dialog).queryByText('版本 v8')).toBeNull();
     expect(within(dialog).queryByRole('region', { name: 'Whale CI 活动' })).toBeNull();
@@ -318,7 +318,7 @@ describe('CiActivityCenter', () => {
       id: 71,
       kind: 'release',
       project: 'mofu',
-      displayName: 'Mofu',
+      displayName: 'Hachime',
       repository: 'acme-labs/mofu',
       releaseId: 401,
       version: 7,
@@ -330,7 +330,7 @@ describe('CiActivityCenter', () => {
       id: 72,
       kind: 'release',
       project: 'mofu',
-      displayName: 'Mofu',
+      displayName: 'Hachime',
       repository: 'acme-labs/mofu',
       workflowRunId: '1072',
       releaseId: 402,
@@ -376,7 +376,7 @@ describe('CiActivityCenter', () => {
     fireEvent.click(screen.getByRole('button', { name: '聚焦 Run' }));
 
     expect(screen.getByText('版本 v8').closest('details')?.open).toBe(true);
-    expect(screen.getByRole('dialog', { name: 'Mofu · 版本 v8' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Hachime · 版本 v8' })).toBeTruthy();
   });
 
   it('keeps every visible task summary inside the keyboard focus trap', () => {

@@ -124,7 +124,7 @@ describe.skipIf(!enabled)('all-project trends on disposable MySQL', () => {
     expect(earlier.projects[0]).toMatchObject({ pageViews: 0, firstRecordedDate: '2026-09-07' });
   });
 
-  it('uses the same default exclusion for totals, daily, rankings and coverage, without deleting Mofu data', async () => {
+  it('uses the same default exclusion for totals, daily, rankings and coverage, without deleting Hachime data', async () => {
     const query = vi.fn(async (sql: string, parameters?: unknown[]) => { const [rows] = await connection.query(rewrite(sql), parameters); return rows as TrendRows; });
     const filters = parseDashboardQuery({ from: '2026-09-07', to: '2026-09-07' }, NOW);
     const trends = await readProjectTrends({ query }, filters, NOW);
@@ -154,7 +154,7 @@ describe.skipIf(!enabled)('all-project trends on disposable MySQL', () => {
     expect(Number((stored as { pageViews: string }[])[0].pageViews)).toBe(159);
   });
 
-  it('deduplicates dimension and hourly UV across days, buckets and projects without including Mofu', async () => {
+  it('deduplicates dimension and hourly UV across days, buckets and projects without including Hachime', async () => {
     const query = vi.fn(async (sql: string, parameters?: unknown[]) => { const [rows] = await connection.query(rewrite(sql), parameters); return rows as TrendRows; });
     const all = await readDashboard({ query }, parseDashboardQuery({ from: '2026-09-06', to: '2026-09-07', breakdownMetric: 'uv' }, NOW), NOW);
     expect(query).toHaveBeenCalledOnce();

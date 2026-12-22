@@ -1,9 +1,9 @@
 import express from 'express';
 import request from 'supertest';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadEnvironment } from '../src/config/env';
+import { getDataDir } from '../src/config/instance-config';
 import { createControlPlaneAuth } from '../src/middleware/control-plane-auth';
 
 const ADMIN_TOKEN = `admin-${'a'.repeat(40)}`;
@@ -14,7 +14,7 @@ function buildEnvironment(overrides: Record<string, string | undefined> = {}) {
     NODE_ENV: 'test',
     MOFU_ADMIN_TOKEN: ADMIN_TOKEN,
     MOFU_RELEASE_TOKEN: RELEASE_TOKEN,
-    MOFU_ADMIN_ORIGIN: 'https://mofu.example.com',
+    MOFU_ADMIN_ORIGIN: 'https://hachime.example.com',
     DB_HOST: '127.0.0.1',
     DB_PORT: '3306',
     DB_USER: 'mofu',
@@ -128,7 +128,7 @@ describe('loadEnvironment', () => {
     expect(() => loadEnvironment(buildEnvironment({ DB_PORT: '3306junk' }))).toThrow('DB_PORT');
     expect(() => loadEnvironment(buildEnvironment({ NODE_ENV: 'prodution' }))).toThrow('NODE_ENV');
     expect(() =>
-      loadEnvironment(buildEnvironment({ MOFU_ADMIN_ORIGIN: 'https://mofu.example.com/admin' })),
+      loadEnvironment(buildEnvironment({ MOFU_ADMIN_ORIGIN: 'https://hachime.example.com/admin' })),
     ).toThrow('origin');
   });
 
@@ -152,7 +152,7 @@ describe('loadEnvironment', () => {
 
   it('uses an absolute local CI task store path and accepts an explicit absolute override', () => {
     expect(loadEnvironment(buildEnvironment()).ciTaskStorePath).toBe(
-      join(homedir(), 'mofu-data', 'ci-tasks.json'),
+      join(getDataDir(), 'ci-tasks.json'),
     );
     expect(loadEnvironment(buildEnvironment({
       CI_TASK_STORE_PATH: '/srv/mofu-data/custom-ci-tasks.json',
@@ -164,7 +164,7 @@ describe('loadEnvironment', () => {
       CI_TASK_STORE_PATH: '/',
     }))).toThrow('CI_TASK_STORE_PATH');
     expect(loadEnvironment(buildEnvironment()).scriptCategoryStorePath).toBe(
-      join(homedir(), 'mofu-data', 'script-categories.json'),
+      join(getDataDir(), 'script-categories.json'),
     );
     expect(loadEnvironment(buildEnvironment({
       SCRIPT_CATEGORY_STORE_PATH: '/srv/mofu-data/script-categories.json',

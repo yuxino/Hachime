@@ -335,7 +335,7 @@ describe('tracker anonymous visits and static events', () => {
     expect(state.payloads()[0].sessionId).toBe(state.payloads()[1].sessionId);
     expect(state.payloads()[1].sequence).toBe(2);
   });
-  it('tracks Mofu/Umami labels and generic clicks once with sanitized targets and no DOM text', () => {
+  it('tracks Hachime/Umami labels and generic clicks once with sanitized targets and no DOM text', () => {
     const state = browser();
     const click = (attributes: Record<string, string>, tagged = false) => {
       const element = { getAttribute: (name: string) => attributes[name] ?? null, hasAttribute: (name: string) => name in attributes };
@@ -354,9 +354,9 @@ describe('tracker anonymous visits and static events', () => {
   it('keeps old named custom events compatible and removes private custom click URLs', () => {
     const state = browser();
     state.window.mofuAnalytics.track('download');
-    state.window.mofuAnalytics.track('download', 'https://user:password@cdn.example:8443/apps/Mofu_1.0.0.dmg?token=private#secret');
+    state.window.mofuAnalytics.track('download', 'https://user:password@cdn.example:8443/apps/Hachime_1.0.0.dmg?token=private#secret');
     state.window.mofuAnalytics.track('outbound', 'http://192.168.1.20/private');
-    expect(state.payloads().map(payload => payload.target)).toEqual([undefined, undefined, 'https://cdn.example/apps/Mofu_1.0.0.dmg', undefined]);
+    expect(state.payloads().map(payload => payload.target)).toEqual([undefined, undefined, 'https://cdn.example/apps/Hachime_1.0.0.dmg', undefined]);
     state.navigator.globalPrivacyControl = true;
     state.window.mofuAnalytics.track('download', 'https://cdn.example/app.dmg');
     expect(state.fetch).toHaveBeenCalledTimes(4);

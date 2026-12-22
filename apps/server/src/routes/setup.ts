@@ -134,7 +134,7 @@ export function createSetupRouter(): Router {
                 port: Number(rawDb.port || 3306),
                 username: trimOptional(rawDb.username) || '',
                 password: trimOptional(rawDb.password) || '',
-                name: trimOptional(rawDb.name) || 'mofu',
+                name: trimOptional(rawDb.name) || 'hachime',
               }
             : {
                 type: 'sqlite',
@@ -181,7 +181,7 @@ export function createSetupRouter(): Router {
             storageDriver: nextEnv.storage.driver,
             publicBaseUrl: nextEnv.storage.publicBaseUrl,
           },
-          'Mofu 实例初始化成功',
+          'Hachime 实例初始化成功',
         ),
       );
     } catch (error) {

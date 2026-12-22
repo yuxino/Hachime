@@ -20,7 +20,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(browserVisitorId).mockResolvedValue(identity);
   vi.mocked(getAnalyticsBrowserContext).mockResolvedValue(evidence);
-  vi.stubGlobal('location', { hostname: 'mofu.example.com', protocol: 'https:' });
+  vi.stubGlobal('location', { hostname: 'hachime.example.com', protocol: 'https:' });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 describe('browser verification and collection controls', () => {

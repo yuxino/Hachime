@@ -100,11 +100,25 @@ export const STORAGE_PROVIDER_PRESETS: StorageProviderPreset[] = [
 ];
 
 export function getDataDir(source: NodeJS.ProcessEnv = process.env): string {
-  const configured = source.MOFU_DATA_DIR?.trim();
+  const configured = source.MOFU_DATA_DIR?.trim() || source.HACHIME_DATA_DIR?.trim();
   if (configured) {
     return resolve(configured);
   }
-  return join(homedir(), 'mofu-data');
+  const nextDir = join(homedir(), 'hachime-data');
+  const legacyDir = join(homedir(), 'mofu-data');
+  if (!fs.existsSync(nextDir) && fs.existsSync(legacyDir)) {
+    return legacyDir;
+  }
+  return nextDir;
+}
+
+export function resolveSqlitePath(dataDir: string): string {
+  const nextPath = join(dataDir, 'hachime.sqlite');
+  const legacyPath = join(dataDir, 'mofu.sqlite');
+  if (!fs.existsSync(nextPath) && fs.existsSync(legacyPath)) {
+    return legacyPath;
+  }
+  return nextPath;
 }
 
 export function getInstanceConfigPath(source: NodeJS.ProcessEnv = process.env): string {
@@ -165,7 +179,7 @@ export function buildEnvOverlayFromPersistedConfig(
     (driver === 'local' ? `${defaultOrigin.replace(/\/+$/, '')}/__local-releases` : '');
 
   const dbType: DatabaseDriverKind = config.database?.type || 'sqlite';
-  const sqlitePath = config.database?.sqlitePath?.trim() || join(dataDir, 'mofu.sqlite');
+  const sqlitePath = config.database?.sqlitePath?.trim() || resolveSqlitePath(dataDir);
 
   const overlay: NodeJS.ProcessEnv = {
     ...baseEnv,

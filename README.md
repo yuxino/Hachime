@@ -1,83 +1,99 @@
-# Mofu
+<div align="center">
+  <img src="docs/images/logo.png" width="112" alt="Hachime">
+  <h1>Hachime</h1>
+  <p>自托管的前端静态站点发布网关。</p>
+  <p>
+    <a href="https://github.com/yuxino/Hachime/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/yuxino/Hachime/ci.yml?style=flat&amp;logo=githubactions&amp;logoColor=white&amp;branch=main&amp;event=push&amp;label=CI" alt="main 分支 CI 状态"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/yuxino/Hachime?style=flat&amp;logo=opensourceinitiative&amp;logoColor=white" alt="MIT 许可证"></a>
+    <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-%3E%3D22.12-555?style=flat&amp;logo=nodedotjs&amp;logoColor=white" alt="Node.js 22.12+"></a>
+  </p>
+  <p><a href="https://hachime.yuxino.cn"><strong>官网</strong></a> · <a href="docs/deployment.zh-CN.md">部署说明</a> · <a href="https://github.com/yuxino/Hachime/issues">问题反馈</a></p>
+  <p><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
+</div>
 
-[简体中文](README.zh-CN.md)
+Hachime 在同一进程里提供发布网关、Web 控制台和首次启动引导页。`hachime` 命令行与 GitHub Actions 上传构建产物时不需要存储密钥。可以用 Node.js 直接运行，也可以用 Docker。
 
-Website: https://mofu.yuxino.cn
+![首次启动引导页](docs/images/setup-wizard.png)
 
-Mofu is a self-hosted gateway for publishing static frontend sites. One container (about 50–60 MiB of memory) serves the gateway, a web console and a first-start setup wizard. The `mofu` CLI and GitHub Actions upload builds without storage credentials.
+## 快速开始
 
-![Setup wizard](docs/images/setup-wizard.png)
-
-## Quick start
+需要 Node.js 22.12 或更高版本。SQLite 依赖 `better-sqlite3`，Linux 上请先安装 `python3`、`make` 和 `g++`。
 
 ```bash
-git clone https://github.com/yuxino/Mofu.git mofu
-cd mofu/deploy
-docker compose up -d
-docker logs mofu   # prints the one-time Setup Token
+git clone https://github.com/yuxino/Hachime.git
+cd Hachime
+npm install
+npm run build
+npm start
 ```
 
-1. Open `http://localhost:2003` and finish setup with the Setup Token. Choose SQLite and Local Disk for a zero-configuration start.
-2. Copy the Admin Token, Release Token and `mofu login` command shown once at the end.
-3. Deploy a built site:
+首次启动会在终端打印一次性 Setup Token。打开 `http://localhost:2003`，填入该 Token 完成初始化。选择 SQLite 与本地磁盘即可零配置启动。数据默认写在仓库下的 `data/` 目录。
+
+初始化结束时会只展示一次 Admin Token、Release Token 和登录命令，请立即保存。npm 上已公开 `hachime@0.1.0`，但该版本安装后的命令仍是 `mofu`，主页和仓库地址也还是旧的。在发布新版本之前，请用本仓库构建出的命令行：
 
 ```bash
-npx mofu login --api http://localhost:2003/api/v1 --release-token <release-token> --admin-token <admin-token>
+node packages/cli/dist/cli.js login --api http://localhost:2003/api/v1 --release-token <release-token> --admin-token <admin-token>
 cd your-site
-npx mofu deploy dist --project demo-site
+node /path/to/Hachime/packages/cli/dist/cli.js deploy dist --project demo-site
 ```
 
-## Features
+也可以继续用 Docker：
 
-- CLI and GitHub Actions deploys through presigned uploads, so storage keys never leave the server.
-- Immutable versions with per-version preview addresses, instant switching, staged rollout and rollback.
-- Project subdomains under a root domain, plus custom domain bindings.
-- Built-in monochrome passcode gate. A custom `auth` project overrides the built-in page.
-- Script injection and lightweight visit analytics.
+```bash
+git clone https://github.com/yuxino/Hachime.git hachime
+cd hachime/deploy
+docker compose up -d
+docker logs hachime   # 输出一次性 Setup Token
+```
 
-![Projects](docs/images/projects.png)
+## 功能
 
-![Versions](docs/images/versions.png)
+- 命令行与 GitHub Actions 通过预签名地址上传，存储密钥始终留在服务端。
+- 版本不可变，每个版本有独立预览地址，支持即时切换、灰度发布与回滚。
+- 基于根域名的项目子域名，以及自定义域名绑定。
+- 内置黑白口令门禁页；部署名为 `auth` 的项目可覆盖内置页面。
+- 脚本注入与轻量访问统计。
 
-## Storage and databases
+![项目列表](docs/images/projects.png)
 
-| Database | Local Disk | Aliyun OSS | Tencent COS | Cloudflare R2 | S3 compatible |
+![版本发布与回滚](docs/images/versions.png)
+
+## 存储与数据库
+
+| 数据库 | 本地磁盘 | 阿里云 OSS | 腾讯云 COS | Cloudflare R2 | S3 兼容 |
 | --- | --- | --- | --- | --- | --- |
-| SQLite | yes | yes | yes | yes | yes |
-| MySQL 8 | yes | yes | yes | yes | yes |
+| SQLite | 支持 | 支持 | 支持 | 支持 | 支持 |
+| MySQL 8 | 支持 | 支持 | 支持 | 支持 | 支持 |
 
-SQLite with Local Disk needs no external service. See [docs/deployment.md](docs/deployment.md).
+SQLite 加本地磁盘不依赖任何外部服务。详见 [部署说明](docs/deployment.zh-CN.md)。
 
-## HTTPS and wildcard domains
+## HTTPS 与泛域名
 
-Put Mofu behind a reverse proxy that forwards the original `Host` header. Templates: [deploy/Caddyfile.example](deploy/Caddyfile.example) and [deploy/nginx.example.conf](deploy/nginx.example.conf).
+在 Hachime 前放置反向代理，并透传原始 `Host` 请求头。模板见 [deploy/Caddyfile.example](deploy/Caddyfile.example) 与 [deploy/nginx.example.conf](deploy/nginx.example.conf)。
 
-## CLI
+## 命令行
 
 ```text
-mofu login       save the server address and tokens in ~/.mofu/config.json
-mofu deploy      upload a build directory
-mofu ls          list projects
-mofu versions    list versions of a project
-mofu rollback    switch back to an earlier version
-mofu pass        turn the passcode gate on or off
-mofu rm          delete a project and its files
-mofu init        write a GitHub Actions workflow
+hachime login       保存服务端地址与令牌到 ~/.hachime/config.json
+hachime deploy      上传构建目录
+hachime ls          查看项目列表
+hachime versions    查看项目的历史版本
+hachime rollback    切回较早的版本
+hachime pass        开启或关闭口令门禁
+hachime rm          删除项目及其文件
+hachime init        生成 GitHub Actions 工作流
 ```
 
-![CLI](docs/images/cli.png)
+![命令行输出](docs/images/cli.png)
 
-## Extending
+## 文档
 
-- Custom gate page: deploy a project named `auth`.
-- Storage drivers: `apps/server/src/services`.
-- GitHub Actions: `mofu init`, or the composite action in `packages/cli/action.yml`.
-- Architecture notes: [docs/architecture.md](docs/architecture.md).
+- 自定义门禁页：部署名为 `auth` 的项目。
+- 存储驱动：`apps/server/src/services`。
+- GitHub Actions：使用 `hachime init`，或 `packages/cli/action.yml` 中的组合 Action。
+- 架构说明：[docs/architecture.md](docs/architecture.md)。
+- 安全说明：[SECURITY.md](SECURITY.md)。
 
-## Security
+---
 
-See [SECURITY.md](SECURITY.md).
-
-## License
-
-[MIT](LICENSE)
+<p align="center"><a href="LICENSE">MIT</a> © 2026 yuxino</p>

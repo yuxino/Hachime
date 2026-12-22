@@ -1,24 +1,31 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { MofuCliConfig } from './types.js';
+import type { HachimeCliConfig } from './types.js';
+
+export function readEnvValue(env: NodeJS.ProcessEnv, name: string): string {
+  return env[`HACHIME_${name}`]?.trim() || env[`MOFU_${name}`]?.trim() || '';
+}
 
 export function getCliConfigPath(env: NodeJS.ProcessEnv = process.env): string {
-  const customPath = env.MOFU_CONFIG_PATH?.trim();
+  const customPath = readEnvValue(env, 'CONFIG_PATH');
   if (customPath) {
     return path.resolve(customPath);
   }
-  return path.join(os.homedir(), '.mofu', 'config.json');
+  return path.join(os.homedir(), '.hachime', 'config.json');
 }
 
-export async function readCliConfig(env: NodeJS.ProcessEnv = process.env): Promise<MofuCliConfig> {
+export async function readCliConfig(env: NodeJS.ProcessEnv = process.env): Promise<HachimeCliConfig> {
   const configPath = getCliConfigPath(env);
-  const raw = await fs.readFile(configPath, 'utf8').catch(() => null);
+  let raw = await fs.readFile(configPath, 'utf8').catch(() => null);
+  if (!raw && !readEnvValue(env, 'CONFIG_PATH')) {
+    raw = await fs.readFile(path.join(os.homedir(), '.mofu', 'config.json'), 'utf8').catch(() => null);
+  }
   if (!raw) {
     return {};
   }
   try {
-    const parsed = JSON.parse(raw) as MofuCliConfig;
+    const parsed = JSON.parse(raw) as HachimeCliConfig;
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
@@ -26,12 +33,12 @@ export async function readCliConfig(env: NodeJS.ProcessEnv = process.env): Promi
 }
 
 export async function writeCliConfig(
-  next: MofuCliConfig,
+  next: HachimeCliConfig,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string> {
   const configPath = getCliConfigPath(env);
   await fs.mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
-  const cleaned: MofuCliConfig = {};
+  const cleaned: HachimeCliConfig = {};
   if (next.apiBaseUrl?.trim()) cleaned.apiBaseUrl = next.apiBaseUrl.trim().replace(/\/+$/, '');
   if (next.releaseToken?.trim()) cleaned.releaseToken = next.releaseToken.trim();
   if (next.adminToken?.trim()) cleaned.adminToken = next.adminToken.trim();

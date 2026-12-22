@@ -100,7 +100,7 @@ describe('analytics dashboard ranges and filters', () => {
     expect(result.hours[0]).toEqual({ hour: 0, pageViews: 0, uniqueVisitors: 0, identifiedPageViews: 0, uvComplete: true });
     expect(database.query).toHaveBeenCalledOnce();
   });
-  it('excludes Mofu in the shared default SQL scope but allows an explicit project query', async () => {
+  it('excludes Hachime in the shared default SQL scope but allows an explicit project query', async () => {
     const database = { query: vi.fn().mockResolvedValue([]) };
     const result = await readDashboard(database, parseDashboardQuery({ path: '/docs' }, NOW), NOW);
     expect(result.excludedProjects).toEqual(['mofu']);

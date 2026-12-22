@@ -10,7 +10,7 @@ describe('health endpoints', () => {
 
     const response = await request(app).get('/livez').expect(200);
     expect(response.body.status).toBe('ok');
-    expect(response.body.service).toBe('mofu-api');
+    expect(response.body.service).toBe('hachime');
   });
 
   it('reports readiness only when the database check succeeds', async () => {

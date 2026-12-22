@@ -112,7 +112,7 @@ describe('AdminUnlock in StrictMode', () => {
     ));
 
     expect(await screen.findByText('lock hidden')).toBeTruthy();
-    expect(screen.queryByText('解锁 Mofu 控制台')).toBeNull();
+    expect(screen.queryByText('解锁 Hachime 控制台')).toBeNull();
     const requestInit = fetchMock.mock.calls.at(-1)?.[1] as RequestInit;
     expect(new Headers(requestInit.headers).get('Authorization')).toBeNull();
     expect(requestInit.cache).toBe('no-store');
@@ -141,7 +141,7 @@ describe('AdminUnlock in StrictMode', () => {
 
     renderGate(<div>management queries</div>);
 
-    expect(await screen.findByText('解锁 Mofu 控制台')).toBeTruthy();
+    expect(await screen.findByText('解锁 Hachime 控制台')).toBeTruthy();
     expect(screen.queryByText('management queries')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -154,7 +154,7 @@ describe('AdminUnlock in StrictMode', () => {
 
     renderGate(<div>management queries</div>);
 
-    expect(await screen.findByText('解锁 Mofu 控制台')).toBeTruthy();
+    expect(await screen.findByText('解锁 Hachime 控制台')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('管理员密钥无效');
     expect(window.sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY)).toBeNull();
   });
@@ -191,7 +191,7 @@ describe('AdminUnlock in StrictMode', () => {
       expect(screen.getByText('management queries')).toBeTruthy();
     });
     expect(adminSessionCalls).toBe(2);
-    expect(screen.queryByText('解锁 Mofu 控制台')).toBeNull();
+    expect(screen.queryByText('解锁 Hachime 控制台')).toBeNull();
   });
 
   it('locks an open console when the 401 recheck confirms admin auth is required', async () => {
@@ -224,7 +224,7 @@ describe('AdminUnlock in StrictMode', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText('解锁 Mofu 控制台')).toBeTruthy();
+      expect(screen.getByText('解锁 Hachime 控制台')).toBeTruthy();
     });
     expect(adminSessionCalls).toBe(2);
     expect(screen.queryByText('management queries')).toBeNull();
@@ -250,7 +250,7 @@ describe('AdminUnlock in StrictMode', () => {
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
     if (status === 401) {
       expect(window.sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY)).toBeNull();
-      expect(await screen.findByText('解锁 Mofu 控制台')).toBeTruthy();
+      expect(await screen.findByText('解锁 Hachime 控制台')).toBeTruthy();
     } else {
       expect(window.sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY)).toBe('valid-token');
       expect(await screen.findByText(/当前凭据没有访问该资源的权限/)).toBeTruthy();

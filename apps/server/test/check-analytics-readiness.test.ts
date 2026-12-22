@@ -58,7 +58,7 @@ describe('read-only analytics activation readiness', () => {
 
   it.each([
     ['dashboard exclusion', (data: ReturnType<typeof fixture>) => { data.dashboard.excludedProjects = []; }],
-    ['Mofu returned', (data: ReturnType<typeof fixture>) => { data.trends.projects[0].project = 'mofu'; }],
+    ['Hachime returned', (data: ReturnType<typeof fixture>) => { data.trends.projects[0].project = 'mofu'; }],
     ['missing UV field', (data: ReturnType<typeof fixture>) => { delete (data.dashboard.metrics as Partial<typeof data.dashboard.metrics>).uniqueVisitors; }],
     ['fabricated historical zero UV', (data: ReturnType<typeof fixture>) => { data.trends.projects[1].uniqueVisitors = 0; }],
     ['missing coverage field', (data: ReturnType<typeof fixture>) => { delete (data.trends.coverage as Partial<typeof data.trends.coverage>).previousUvComplete; }],

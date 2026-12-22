@@ -989,7 +989,7 @@ describe('ci task service', () => {
   });
 
   it('resolves an old terminal task by exact project and version before applying limits', async () => {
-    const oldMofuTask = task({
+    const oldHachimeTask = task({
       id: 1,
       status: 'completed',
       conclusion: 'success',
@@ -1004,7 +1004,7 @@ describe('ci task service', () => {
       conclusion: 'success',
       createdAt: new Date(NOW.getTime() - index * 1_000),
     }));
-    const repository = createRepository([...otherTasks, oldMofuTask]);
+    const repository = createRepository([...otherTasks, oldHachimeTask]);
     const resolveReleaseForVersion = vi.fn(async () => ({
       releaseId: 88,
       version: 7,
