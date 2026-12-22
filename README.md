@@ -6,14 +6,28 @@
     <a href="https://github.com/yuxino/Hachime/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/yuxino/Hachime/ci.yml?style=flat&amp;logo=githubactions&amp;logoColor=white&amp;branch=main&amp;event=push&amp;label=CI" alt="main 分支 CI 状态"></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/yuxino/Hachime?style=flat&amp;logo=opensourceinitiative&amp;logoColor=white" alt="MIT 许可证"></a>
     <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-%3E%3D22.12-555?style=flat&amp;logo=nodedotjs&amp;logoColor=white" alt="Node.js 22.12+"></a>
+    <a href="https://www.npmjs.com/package/hachime"><img src="https://img.shields.io/npm/v/hachime?style=flat&amp;logo=npm&amp;logoColor=white&amp;label=cli" alt="npm 上的 hachime CLI"></a>
   </p>
   <p><a href="https://hachime.yuxino.cn"><strong>官网</strong></a> · <a href="docs/deployment.zh-CN.md">部署说明</a> · <a href="https://github.com/yuxino/Hachime/issues">问题反馈</a></p>
   <p><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 </div>
 
-Hachime 在同一进程里提供发布网关、Web 控制台和首次启动引导页。`hachime` 命令行与 GitHub Actions 上传构建产物时不需要存储密钥。可以用 Node.js 直接运行，也可以用 Docker。
+Hachime 在同一进程里提供发布网关、Web 控制台和首次启动引导页。把构建好的静态站点交给它之后，可以切换版本、绑定域名、加口令、注入脚本，并查看访问情况。`hachime` 命令行和 GitHub Actions 上传产物时不需要存储密钥。可以用 Node.js 直接运行，也可以用 Docker。
 
 ![首次启动引导页](docs/images/setup-wizard.png)
+
+## 功能
+
+- 命令行与 GitHub Actions 通过预签名地址上传，存储密钥始终留在服务端。
+- 版本不可变。每个版本有独立预览地址，支持即时切换、灰度发布与回滚。
+- 基于根域名的项目子域名，以及自定义域名绑定。
+- 内置黑白口令门禁页。部署名为 `auth` 的项目可覆盖内置页面。
+- 共享脚本库：脚本写一次，按项目启用后由服务端注入到已托管页面，不必重新构建站点。
+- 轻量访问统计。开启后，托管页面会自动带上同源采集脚本。
+
+![项目列表](docs/images/projects.png)
+
+![版本发布与回滚](docs/images/versions.png)
 
 ## 快速开始
 
@@ -29,34 +43,42 @@ npm start
 
 首次启动会在终端打印一次性 Setup Token。打开 `http://localhost:2003`，填入该 Token 完成初始化。选择 SQLite 与本地磁盘即可零配置启动。数据默认写在仓库下的 `data/` 目录。
 
-初始化结束时会只展示一次 Admin Token、Release Token 和登录命令，请立即保存。npm 上已公开 `hachime@0.1.0`，但该版本安装后的命令仍是 `mofu`，主页和仓库地址也还是旧的。在发布新版本之前，请用本仓库构建出的命令行：
+初始化结束时会只展示一次管理员密钥、发布密钥和登录命令，请立即保存。
 
-```bash
-node packages/cli/dist/cli.js login --api http://localhost:2003/api/v1 --release-token <release-token> --admin-token <admin-token>
-cd your-site
-node /path/to/Hachime/packages/cli/dist/cli.js deploy dist --project demo-site
-```
-
-也可以继续用 Docker：
+也可以用 Docker：
 
 ```bash
 git clone https://github.com/yuxino/Hachime.git hachime
 cd hachime/deploy
 docker compose up -d
-docker logs hachime   # 输出一次性 Setup Token
+docker logs hachime
 ```
 
-## 功能
+`docker logs hachime` 会输出一次性 Setup Token。打开 `http://localhost:2003` 完成同样的初始化。
 
-- 命令行与 GitHub Actions 通过预签名地址上传，存储密钥始终留在服务端。
-- 版本不可变，每个版本有独立预览地址，支持即时切换、灰度发布与回滚。
-- 基于根域名的项目子域名，以及自定义域名绑定。
-- 内置黑白口令门禁页；部署名为 `auth` 的项目可覆盖内置页面。
-- 脚本注入与轻量访问统计。
+## 发布站点
 
-![项目列表](docs/images/projects.png)
+命令行需要 Node.js 20 或更高版本。npm 上的当前版本是 `hachime@0.1.1`，安装后的命令是 `hachime`。
 
-![版本发布与回滚](docs/images/versions.png)
+```bash
+npm install -g hachime
+hachime login --api http://localhost:2003/api/v1 --release-token <release-token> --admin-token <admin-token>
+cd your-site
+hachime deploy dist --project demo-site
+```
+
+也可以不安装，直接运行 `npx hachime`。从本仓库构建时，把上面的 `hachime` 换成 `node packages/cli/dist/cli.js`。
+
+## 脚本
+
+控制台的「脚本」页保存共享脚本。新建后默认关闭，再选择要生效的项目。服务端在返回 HTML 时，把该项目已启用的脚本插入页面，位置可以是 `head` 开头或末尾、`body` 开头或末尾。
+
+- 同一份脚本可以投放到多个项目。项目可以沿用默认启停和注入位置，也可以单独覆盖。
+- 脚本里可以用 `{{variable}}` 声明参数，各项目分别填写自己的值。
+- 修改共享脚本内容会影响所有使用它的项目；项目上的启停、位置和参数修改会立即生效。
+- 仓库里的 [`apps/server/scripts/library/version-update.html`](apps/server/scripts/library/version-update.html) 是一份示例：页面发现线上版本变化后，提示访客刷新。它不会自动安装，需要加入脚本库并在项目上启用。
+
+访问统计使用单独的采集脚本，和脚本库里的条目分开配置。
 
 ## 存储与数据库
 
@@ -65,7 +87,7 @@ docker logs hachime   # 输出一次性 Setup Token
 | SQLite | 支持 | 支持 | 支持 | 支持 | 支持 |
 | MySQL 8 | 支持 | 支持 | 支持 | 支持 | 支持 |
 
-SQLite 加本地磁盘不依赖任何外部服务。详见 [部署说明](docs/deployment.zh-CN.md)。
+SQLite 加本地磁盘不依赖任何外部服务。MySQL、对象存储、HTTPS 和泛域名见 [部署说明](docs/deployment.zh-CN.md)。
 
 ## HTTPS 与泛域名
 
@@ -88,11 +110,12 @@ hachime init        生成 GitHub Actions 工作流
 
 ## 文档
 
-- 自定义门禁页：部署名为 `auth` 的项目。
-- 存储驱动：`apps/server/src/services`。
-- GitHub Actions：使用 `hachime init`，或 `packages/cli/action.yml` 中的组合 Action。
-- 架构说明：[docs/architecture.md](docs/architecture.md)。
-- 安全说明：[SECURITY.md](SECURITY.md)。
+- 部署、MySQL 与对象存储：[docs/deployment.zh-CN.md](docs/deployment.zh-CN.md)
+- 自定义门禁页：部署名为 `auth` 的项目
+- 页面更新提示示例：[apps/server/scripts/library/version-update.html](apps/server/scripts/library/version-update.html)
+- GitHub Actions：使用 `hachime init`，或 `packages/cli/action.yml` 中的组合 Action
+- 架构说明：[docs/architecture.md](docs/architecture.md)
+- 安全说明：[SECURITY.md](SECURITY.md)
 
 ---
 
