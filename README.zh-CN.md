@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-<!-- 官网：待审阅后补充链接。 -->
+官网：https://mofu.yuxino.cn
 
 Mofu 是一个自托管的前端静态站点发布网关。单个容器（内存约 50–60 MiB）同时提供网关、Web 控制台和首次启动引导页。`mofu` 命令行与 GitHub Actions 上传构建产物时不需要存储密钥。
 
@@ -11,7 +11,7 @@ Mofu 是一个自托管的前端静态站点发布网关。单个容器（内存
 ## 快速开始
 
 ```bash
-git clone <本仓库地址> mofu
+git clone https://github.com/yuxino/Mofu.git mofu
 cd mofu/deploy
 docker compose up -d
 docker logs mofu   # 输出一次性 Setup Token

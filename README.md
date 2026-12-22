@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-<!-- Website: link to be added after review. -->
+Website: https://mofu.yuxino.cn
 
 Mofu is a self-hosted gateway for publishing static frontend sites. One container (about 50–60 MiB of memory) serves the gateway, a web console and a first-start setup wizard. The `mofu` CLI and GitHub Actions upload builds without storage credentials.
 
@@ -11,7 +11,7 @@ Mofu is a self-hosted gateway for publishing static frontend sites. One containe
 ## Quick start
 
 ```bash
-git clone <this repository> mofu
+git clone https://github.com/yuxino/Mofu.git mofu
 cd mofu/deploy
 docker compose up -d
 docker logs mofu   # prints the one-time Setup Token
