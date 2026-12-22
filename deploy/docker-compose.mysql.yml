@@ -1,0 +1,41 @@
+# Optional: Mofu with a companion MySQL 8 database.
+# Choose "MySQL 8" in the setup wizard and use host "mysql".
+services:
+  mofu:
+    build: ..
+    image: mofu:latest
+    container_name: mofu
+    restart: unless-stopped
+    ports:
+      - "2003:2003"
+    environment:
+      NODE_ENV: production
+      PORT: "2003"
+      MOFU_SETUP_ENABLED: "true"
+      MOFU_DATA_DIR: /data
+    volumes:
+      - mofu-data:/data
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  mysql:
+    image: mysql:8.0
+    container_name: mofu-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: mofu
+      MYSQL_USER: mofu
+      MYSQL_PASSWORD: ${MOFU_MYSQL_PASSWORD:-change-me}
+      MYSQL_ROOT_PASSWORD: ${MOFU_MYSQL_ROOT_PASSWORD:-change-me-root}
+    volumes:
+      - mofu-mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  mofu-data:
+  mofu-mysql:

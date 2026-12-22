@@ -1,0 +1,121 @@
+name: Migrate Analytics Schema
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Check the analytics schema or apply the reviewed additive migration
+        required: true
+        default: check
+        type: choice
+        options:
+          - check
+          - apply
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mofu-api-production
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout reviewed migration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '20'
+          cache: npm
+      - name: Require successful MySQL CI for the same source
+        if: inputs.mode == 'apply'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MIGRATION_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          node <<'NODE'
+          async function verify() {
+            const sha = process.env.MIGRATION_SOURCE_SHA;
+            if (sha?.length !== 40 || !/^[0-9a-f]{40}$/.test(sha)) throw new Error('Invalid migration source.');
+            const query = new URLSearchParams({ branch: 'main', head_sha: sha, per_page: '100' });
+            const url = `${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?${query}`;
+            const response = await fetch(url, {
+              headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, 'X-GitHub-Api-Version': '2022-11-28' },
+              signal: AbortSignal.timeout(30_000),
+            });
+            if (!response.ok) throw new Error(`CI verification failed with HTTP ${response.status}.`);
+            const body = await response.json();
+            const run = body.workflow_runs?.find(run => run.head_sha === sha && run.head_branch === 'main' && ['push', 'workflow_dispatch'].includes(run.event));
+            if (!run || run.status !== 'completed' || run.conclusion !== 'success') throw new Error('The latest CI run for this source must pass, including MySQL integration tests.');
+            console.log(`Verified CI run ${run.id} for source ${sha}.`);
+          }
+          verify().catch(error => { console.error(error.message); process.exitCode = 1; });
+          NODE
+      - name: Install dependencies
+        run: npm ci
+      - name: Verify and build migration
+        run: |
+          npm run lint
+          npm run build
+          npx vitest run test/analytics-visitors.test.ts test/analytics-dashboard.test.ts
+      - name: Stage isolated migration artifacts
+        uses: appleboy/scp-action@917f8b81dfc1ccd331fef9e2d61bdc6c8be94634
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: root
+          password: ${{ secrets.SERVER_PASSWORD }}
+          source: dist/,package.json,package-lock.json
+          target: ~/mofu-api-migrations/${{ github.run_id }}-${{ github.run_attempt }}
+          strip_components: 0
+      - name: Run explicit schema operation without restarting the service
+        uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262
+        env:
+          ANALYTICS_MIGRATION_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          ANALYTICS_MIGRATION_MODE: ${{ inputs.mode }}
+          ANALYTICS_MIGRATION_SHA: ${{ github.sha }}
+          DB_HOST: ${{ vars.DB_HOST }}
+          DB_PORT: ${{ vars.DB_PORT }}
+          DB_USER: ${{ vars.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_NAME: ${{ vars.DB_NAME }}
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: root
+          password: ${{ secrets.SERVER_PASSWORD }}
+          envs: ANALYTICS_MIGRATION_ID,ANALYTICS_MIGRATION_MODE,ANALYTICS_MIGRATION_SHA,DB_HOST,DB_PORT,DB_USER,DB_PASSWORD,DB_NAME
+          script: |
+            set -eu
+            case "$ANALYTICS_MIGRATION_ID" in *[!0-9-]*|'') exit 1 ;; esac
+            case "$ANALYTICS_MIGRATION_MODE" in check|apply) ;; *) exit 1 ;; esac
+            case "$ANALYTICS_MIGRATION_SHA" in *[!0-9a-f]*|'') exit 1 ;; esac
+            [ "${#ANALYTICS_MIGRATION_SHA}" -eq 40 ] || exit 1
+            migration_dir="$HOME/mofu-api-migrations/$ANALYTICS_MIGRATION_ID"
+            if [ -L "$HOME/mofu-api-migrations" ] || [ -L "$migration_dir" ] || [ ! -d "$migration_dir" ]; then
+              echo 'Isolated migration directory is missing or is a symbolic link.' >&2
+              exit 1
+            fi
+            cd "$migration_dir"
+            if [ -L dist ] || [ -L dist/scripts ] || [ -L dist/migrations ]; then
+              echo 'Reviewed analytics migration directories must be real directories.' >&2
+              exit 1
+            fi
+            for artifact in package.json package-lock.json dist/scripts/migrate-analytics.js dist/migrations/analytics.js dist/migrations/analytics-dashboard.js dist/migrations/analytics-visitors.js dist/migrations/analytics-behavior.js dist/migrations/analytics-telemetry.js; do
+              if [ ! -f "$artifact" ] || [ -L "$artifact" ]; then
+                echo 'Reviewed analytics migration artifact is missing or is a symbolic link.' >&2
+                exit 1
+              fi
+            done
+            node -e 'if (Number(process.versions.node.split(".")[0]) < 20) { console.error("Migration requires Node.js 20 or newer."); process.exit(1); }'
+            npm ci --omit=dev --ignore-scripts
+            node -e 'require("mysql2/promise")'
+            node dist/scripts/migrate-analytics.js "--$ANALYTICS_MIGRATION_MODE"
+            node dist/scripts/migrate-analytics.js --check
+            echo "Analytics schema verified for source $ANALYTICS_MIGRATION_SHA. Existing counters preserved."

@@ -1,0 +1,125 @@
+export type CliCommand =
+  | 'release'
+  | 'deploy'
+  | 'reserve'
+  | 'fail-pending'
+  | 'init'
+  | 'login'
+  | 'ls'
+  | 'versions'
+  | 'rollback'
+  | 'pass'
+  | 'rm'
+  | 'help';
+
+export type AccessPolicyFlag = 'on' | 'off' | 'offline' | '';
+
+export type ParsedArgs = {
+  command: CliCommand;
+  project: string;
+  dir: string;
+  noIndexCheck: boolean;
+  force: boolean;
+  build?: boolean;
+  pass?: AccessPolicyFlag;
+  api?: string;
+  releaseToken?: string;
+  adminToken?: string;
+  positionals?: string[];
+};
+
+export type GitHubContext = {
+  repository: string | null;
+  sha: string | null;
+  ref: string | null;
+  refName: string | null;
+  actor: string | null;
+  workflow: string | null;
+  runId: string | null;
+  runNumber: string | null;
+  runAttempt: string | null;
+  runUrl: string | null;
+};
+
+export type DeploySource = 'github' | 'cli';
+
+export type BuildInfo = {
+  project: string;
+  artifactDir: string;
+  nodeVersion: string;
+  createdAt: string;
+  gitBranch: string | null;
+  gitCommit: string | null;
+  deploySource?: DeploySource;
+  sourceRepository?: string;
+  github: GitHubContext;
+};
+
+export type SourceMetadata = {
+  repository: string;
+  ref: string;
+  sha: string;
+};
+
+export type OssConfig = {
+  region: string;
+  accessKeyId: string;
+  accessKeySecret: string;
+  bucket: string;
+  endpoint: string | null;
+  internalEndpoint: string | null;
+  timeout: number;
+};
+
+export type ReservedBuild = {
+  id: string | number;
+  version: string | number;
+  ossPrefix: string;
+  project: string;
+  publicUrl: string;
+  ossBucket: string;
+  ossRegion: string;
+  ossEndpoint?: string | null;
+  liveDomain?: string | null;
+  liveUrl?: string | null;
+  versionDomain?: string | null;
+  versionUrl?: string | null;
+  status?: 'pending' | 'uploaded' | 'active' | 'failed';
+  isCurrent?: boolean;
+};
+
+export type PresignedUploadItem = {
+  path: string;
+  objectKey: string;
+  url: string;
+  headers: Record<string, string>;
+};
+
+export type PresignedUploadBatch = {
+  buildId: number;
+  project: string;
+  version: number;
+  ossPrefix: string;
+  expiresIn: number;
+  urls: PresignedUploadItem[];
+};
+
+export type ReleaseFinalizePayload = {
+  buildInfo: BuildInfo & {
+    fileCount: number;
+  };
+};
+
+export type ReleaseState = {
+  project: string;
+  reservedBuild: ReservedBuild;
+  buildInfo: BuildInfo;
+  phase?: 'reserved' | 'finalize-attempted';
+  finalizePayload?: ReleaseFinalizePayload;
+};
+
+export type MofuCliConfig = {
+  apiBaseUrl?: string;
+  releaseToken?: string;
+  adminToken?: string;
+};

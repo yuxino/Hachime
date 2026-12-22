@@ -1,0 +1,50 @@
+{
+  "name": "@mofu/server",
+  "version": "1.0.0",
+  "description": "Mofu gateway and control plane",
+  "main": "dist/app.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/app.js",
+    "dev": "ts-node src/app.ts",
+    "watch": "tsc --watch",
+    "lint": "tsc --noEmit",
+    "test": "vitest run",
+    "migrate:analytics:check": "node dist/scripts/migrate-analytics.js --check",
+    "migrate:analytics": "node dist/scripts/migrate-analytics.js --apply",
+    "migrate:release-request-key:check": "node dist/scripts/migrate-release-request-key.js --check",
+    "migrate:release-request-key": "node dist/scripts/migrate-release-request-key.js --apply",
+    "migrate:project-release-policy:check": "node dist/scripts/migrate-project-release-policy.js --check",
+    "migrate:project-release-policy": "node dist/scripts/migrate-project-release-policy.js --apply",
+    "migrate:script-state-model": "node scripts/migrate-script-state-model.mjs --apply",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1194.0",
+    "@aws-sdk/s3-request-presigner": "^3.1194.0",
+    "ali-oss": "^6.20.0",
+    "axios": "^1.13.2",
+    "better-sqlite3": "^12.11.1",
+    "cheerio": "^1.2.0",
+    "express": "^4.18.2",
+    "jose": "5.10.0",
+    "mysql2": "^3.6.5",
+    "reflect-metadata": "^0.1.13",
+    "typeorm": "^0.3.17"
+  },
+  "devDependencies": {
+    "@types/ali-oss": "^6.16.11",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.10.0",
+    "@types/supertest": "^6.0.3",
+    "supertest": "^7.1.4",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.3.3",
+    "vitest": "^3.2.4"
+  },
+  "private": true
+}

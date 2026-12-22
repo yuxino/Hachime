@@ -1,0 +1,1636 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import process from 'node:process';
+import { execFile, spawn } from 'node:child_process';
+import { createInterface } from 'node:readline/promises';
+import { promisify } from 'node:util';
+import OSS from 'ali-oss';
+import {
+  getMissingTokenHint,
+  printCliHelp,
+  runListProjectsCommand,
+  runListVersionsCommand,
+  runLoginCommand,
+  runPassCommand,
+  runRemoveProjectCommand,
+  runRollbackCommand,
+} from './commands.js';
+import { readCliConfig } from './config.js';
+import type {
+  AccessPolicyFlag,
+  BuildInfo,
+  CliCommand,
+  DeploySource,
+  GitHubContext,
+  MofuCliConfig,
+  OssConfig,
+  ParsedArgs,
+  PresignedUploadBatch,
+  PresignedUploadItem,
+  ReleaseFinalizePayload,
+  ReleaseState,
+  ReservedBuild,
+  SourceMetadata,
+} from './types.js';
+
+const execFileAsync = promisify(execFile);
+const DEFAULT_ARTIFACT_DIR = 'dist';
+const DEFAULT_MOFU_API_TIMEOUT_MS = 20000;
+const DEFAULT_MOFU_API_RETRIES = 3;
+const MISSING_API_BASE_URL_MESSAGE = '未配置 Mofu API 地址：请先运行 mofu login --api <你的 Mofu 地址>/api/v1，或设置 MOFU_API_URL / MOFU_API_BASE_URL';
+
+function requireApiBaseUrl(value: string | undefined): string {
+  if (!value) throw new Error(MISSING_API_BASE_URL_MESSAGE);
+  return value;
+}
+const DEFAULT_OSS_TIMEOUT_MS = 300000;
+const PRESIGN_BATCH_SIZE = 200;
+const PRESIGN_UPLOAD_CONCURRENCY = 6;
+export function resolveGithubActionRef(env: NodeJS.ProcessEnv = process.env): string {
+  return env.MOFU_GITHUB_ACTION?.trim() || 'OWNER/Mofu/packages/cli@main';
+}
+
+export const HARDENED_ACTION_SHA = '9f677f76701d7dcbc425c1e85b52d35cf7249403';
+
+const VALID_COMMANDS = new Set<CliCommand>([
+  'release',
+  'deploy',
+  'reserve',
+  'fail-pending',
+  'init',
+  'login',
+  'ls',
+  'versions',
+  'rollback',
+  'pass',
+  'rm',
+  'help',
+]);
+
+type Runtime = {
+  args: ParsedArgs;
+  artifactDir: string;
+  project: string;
+  ossConfig: OssConfig | null;
+  releaseApiBaseUrl: string;
+  releaseToken: string;
+  reservedBuild: ReservedBuild | null;
+};
+
+function getReleaseStateFile() {
+  return path.join(process.cwd(), '.release-build.json');
+}
+
+export async function runReleaseWorkflow(argv: string[] = process.argv.slice(2)) {
+  const args = parseArgs(argv);
+  if (args.command === 'help') {
+    printCliHelp();
+    return;
+  }
+  if (args.command === 'init') {
+    await initProject(args);
+    return;
+  }
+  if (args.command === 'login') {
+    await runLoginCommand(args, '');
+    return;
+  }
+
+  const cliConfig = await readCliConfig();
+  const apiBaseUrl = resolveReleaseApiBaseUrlWithConfig(args.api, process.env, cliConfig);
+
+  if (
+    args.command === 'ls' ||
+    args.command === 'versions' ||
+    args.command === 'rollback' ||
+    args.command === 'pass' ||
+    args.command === 'rm'
+  ) {
+    const adminToken = resolveAdminTokenWithConfig(args.adminToken, process.env, cliConfig);
+    const adminCtx = {
+      apiBaseUrl,
+      adminToken,
+      request: requestAdminJson,
+    };
+
+    if (args.command === 'ls') {
+      await runListProjectsCommand(adminCtx);
+      return;
+    }
+
+    const pos = args.positionals || [];
+    if (args.command === 'versions') {
+      const project = await resolveCliProject(args.project || pos[0] || '');
+      await runListVersionsCommand(adminCtx, project);
+      return;
+    }
+    if (args.command === 'rollback') {
+      const projectArg = args.project || pos[0] || '';
+      const versionArg = args.project ? pos[0] : pos[1];
+      const project = await resolveCliProject(projectArg);
+      await runRollbackCommand(adminCtx, project, versionArg);
+      return;
+    }
+    if (args.command === 'pass') {
+      const projectArg = args.project || (pos.length >= 2 ? pos[0] : '');
+      const modeArg = args.project ? pos[0] : pos.length >= 2 ? pos[1] : pos[0];
+      const project = await resolveCliProject(projectArg);
+      if (!modeArg) {
+        throw new Error('请指定访问策略: mofu pass [project] <on|off|offline>');
+      }
+      await runPassCommand(adminCtx, project, modeArg);
+      return;
+    }
+    if (args.command === 'rm') {
+      const project = await resolveCliProject(args.project || pos[0] || '');
+      await runRemoveProjectCommand(adminCtx, project, args.force);
+      return;
+    }
+  }
+
+  const isDeploy = args.command === 'deploy';
+  const rawDir = args.dir || (isDeploy ? args.positionals?.[0] || '' : '');
+  const artifactDir = isDeploy
+    ? await resolveDeployArtifactDir(rawDir)
+    : path.resolve(process.cwd(), rawDir || DEFAULT_ARTIFACT_DIR);
+  const project = isDeploy
+    ? await resolveCliProject(args.project)
+    : await resolveProject(args.project);
+
+  const releaseToken = resolveReleaseTokenWithConfig(args.releaseToken, process.env, cliConfig);
+  const ossConfig =
+    args.command === 'release' || args.command === 'deploy'
+      ? resolveOptionalOssConfig(process.env)
+      : null;
+
+  const runtime: Runtime = {
+    args,
+    artifactDir,
+    project,
+    ossConfig,
+    releaseApiBaseUrl: apiBaseUrl,
+    releaseToken,
+    reservedBuild: null,
+  };
+
+  switch (args.command) {
+    case 'reserve':
+      await reserveOnly(runtime);
+      return;
+    case 'fail-pending':
+      await failPending(runtime);
+      return;
+    case 'deploy':
+      await deployCommand(runtime, cliConfig);
+      return;
+    case 'release':
+      await release(runtime);
+      return;
+  }
+}
+
+export function resolveReleaseApiBaseUrl(env: NodeJS.ProcessEnv = process.env) {
+  const explicitBaseUrl = env.MOFU_API_URL?.trim() || env.MOFU_API_BASE_URL?.trim() || env.RELEASE_API_BASE_URL?.trim();
+  if (explicitBaseUrl) {
+    return explicitBaseUrl.replace(/\/$/, '');
+  }
+
+  return requireApiBaseUrl(undefined);
+}
+
+function resolveReleaseApiBaseUrlWithConfig(
+  explicitFlag: string | undefined,
+  env: NodeJS.ProcessEnv,
+  config: MofuCliConfig,
+) {
+  if (explicitFlag?.trim()) {
+    return explicitFlag.trim().replace(/\/+$/, '');
+  }
+  const envUrl = env.MOFU_API_URL?.trim() || env.MOFU_API_BASE_URL?.trim() || env.RELEASE_API_BASE_URL?.trim();
+  if (envUrl) {
+    return envUrl.replace(/\/+$/, '');
+  }
+  if (config.apiBaseUrl?.trim()) {
+    return config.apiBaseUrl.trim().replace(/\/+$/, '');
+  }
+  return requireApiBaseUrl(undefined);
+}
+
+export function resolveReleaseToken(env: NodeJS.ProcessEnv = process.env) {
+  return requireEnvironmentValue(env, 'MOFU_RELEASE_TOKEN');
+}
+
+function resolveReleaseTokenWithConfig(
+  explicitFlag: string | undefined,
+  env: NodeJS.ProcessEnv,
+  config: MofuCliConfig,
+) {
+  if (explicitFlag?.trim()) {
+    return explicitFlag.trim();
+  }
+  const envToken = env.MOFU_RELEASE_TOKEN?.trim();
+  if (envToken) {
+    return envToken;
+  }
+  if (config.releaseToken?.trim()) {
+    return config.releaseToken.trim();
+  }
+  throw new Error(getMissingTokenHint('release', env));
+}
+
+function resolveAdminTokenWithConfig(
+  explicitFlag: string | undefined,
+  env: NodeJS.ProcessEnv,
+  config: MofuCliConfig,
+) {
+  if (explicitFlag?.trim()) {
+    return explicitFlag.trim();
+  }
+  const envToken = env.MOFU_ADMIN_TOKEN?.trim();
+  if (envToken) {
+    return envToken;
+  }
+  if (config.adminToken?.trim()) {
+    return config.adminToken.trim();
+  }
+  throw new Error(getMissingTokenHint('admin', env));
+}
+
+export function resolveOptionalOssConfig(env: NodeJS.ProcessEnv = process.env): OssConfig | null {
+  const hasAnyOssEnv = Boolean(
+    env.OSS_REGION?.trim() ||
+      env.OSS_BUCKET?.trim() ||
+      env.OSS_ACCESS_KEY_ID?.trim() ||
+      env.OSS_ACCESS_KEY_SECRET?.trim(),
+  );
+  if (!hasAnyOssEnv) {
+    return null;
+  }
+  return resolveOssConfig(env);
+}
+
+export function resolveOssConfig(env: NodeJS.ProcessEnv = process.env): OssConfig {
+  return {
+    region: requireEnvironmentValue(env, 'OSS_REGION'),
+    bucket: requireEnvironmentValue(env, 'OSS_BUCKET'),
+    accessKeyId: requireEnvironmentValue(env, 'OSS_ACCESS_KEY_ID'),
+    accessKeySecret: requireEnvironmentValue(env, 'OSS_ACCESS_KEY_SECRET'),
+    endpoint: normalizeOptionalUrl(env.OSS_ENDPOINT),
+    internalEndpoint: normalizeOptionalUrl(env.OSS_INTERNAL_ENDPOINT),
+    timeout: readPositiveInteger(env.OSS_TIMEOUT_MS, DEFAULT_OSS_TIMEOUT_MS),
+  };
+}
+
+export function resolveReadinessUrl(releaseApiBaseUrl: string) {
+  const apiOrigin = releaseApiBaseUrl.replace(/\/$/, '').replace(/\/api\/v1$/, '');
+  return `${apiOrigin}/readyz`;
+}
+
+function requireEnvironmentValue(env: NodeJS.ProcessEnv, name: string) {
+  const value = env[name]?.trim();
+  if (!value) {
+    throw new Error(`缺少发布配置环境变量 ${name}`);
+  }
+
+  return value;
+}
+
+function normalizeOptionalUrl(value?: string) {
+  const normalized = value?.trim().replace(/\/$/, '');
+  return normalized || null;
+}
+
+export function parseArgs(argv: string[]): ParsedArgs {
+  const args: ParsedArgs = {
+    command: 'release',
+    project: '',
+    dir: '',
+    noIndexCheck: false,
+    force: false,
+  };
+
+  if (argv.includes('--help') || argv.includes('-h')) {
+    args.command = 'help';
+    return args;
+  }
+
+  let nextArgv = argv;
+  if (nextArgv[0] && !nextArgv[0].startsWith('--')) {
+    const command = nextArgv[0] as CliCommand;
+    if (VALID_COMMANDS.has(command)) {
+      args.command = command;
+    } else {
+      throw new Error(`未知命令: ${command}`);
+    }
+    nextArgv = nextArgv.slice(1);
+  }
+
+  const positionals: string[] = [];
+
+  for (let index = 0; index < nextArgv.length; index += 1) {
+    const current = nextArgv[index];
+
+    if (current === '--project' || current === '--name' || current === '-p') {
+      args.project = nextArgv[index + 1] || '';
+      index += 1;
+      continue;
+    }
+
+    if (current === '--dir' || current === '-d') {
+      args.dir = nextArgv[index + 1] || '';
+      index += 1;
+      continue;
+    }
+
+    if (current === '--no-index-check') {
+      args.noIndexCheck = true;
+      continue;
+    }
+
+    if (current === '--force' || current === '-f') {
+      args.force = true;
+      continue;
+    }
+
+    if (current === '--build' || current === '-b') {
+      args.build = true;
+      continue;
+    }
+
+    if (current === '--pass') {
+      const value = (nextArgv[index + 1] || '').trim().toLowerCase();
+      if (value === 'on' || value === 'off' || value === 'offline') {
+        args.pass = value as AccessPolicyFlag;
+        index += 1;
+      } else {
+        args.pass = 'on';
+      }
+      continue;
+    }
+
+    if (current === '--passcode') {
+      args.pass = 'on';
+      continue;
+    }
+
+    if (current === '--api') {
+      args.api = nextArgv[index + 1] || '';
+      index += 1;
+      continue;
+    }
+
+    if (current === '--release-token') {
+      args.releaseToken = nextArgv[index + 1] || '';
+      index += 1;
+      continue;
+    }
+
+    if (current === '--admin-token') {
+      args.adminToken = nextArgv[index + 1] || '';
+      index += 1;
+      continue;
+    }
+
+    if (!current.startsWith('-')) {
+      positionals.push(current);
+    }
+  }
+
+  if (positionals.length > 0) {
+    args.positionals = positionals;
+  }
+
+  return args;
+}
+
+export function renderWorkflowTemplate(artifactDir: string) {
+  const normalizedDir = artifactDir || DEFAULT_ARTIFACT_DIR;
+
+  return `name: Release via mofu
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofu-release-\${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      MOFU_API_TIMEOUT_MS: '30000'
+      MOFU_API_RETRIES: '5'
+
+    steps:
+      - name: Checkout code
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Reserve build in mofu
+        id: reserve
+        uses: ${resolveGithubActionRef()}
+        env:
+          MOFU_RELEASE_TOKEN: \${{ secrets.MOFU_RELEASE_TOKEN }}
+        with:
+          command: reserve
+          dir: ${normalizedDir}
+
+      - name: Build
+        run: npm run build
+        env:
+          BUILD_VERSION: ${'${{ steps.reserve.outputs.version }}'}
+          RELEASE_PROJECT: ${'${{ steps.reserve.outputs.project }}'}
+          BUILD_PUBLIC_BASE_URL: ${'${{ steps.reserve.outputs.public-url }}'}
+
+      - name: Release artifact
+        id: release
+        uses: ${resolveGithubActionRef()}
+        env:
+          MOFU_RELEASE_TOKEN: \${{ secrets.MOFU_RELEASE_TOKEN }}
+        with:
+          command: release
+          dir: ${normalizedDir}
+
+      - name: Report release failure
+        if: \${{ always() && steps.reserve.outcome != 'skipped' && steps.release.outcome != 'success' }}
+        uses: ${resolveGithubActionRef()}
+        env:
+          MOFU_RELEASE_TOKEN: \${{ secrets.MOFU_RELEASE_TOKEN }}
+        with:
+          command: fail-pending
+`;
+}
+
+async function initProject(args: ParsedArgs) {
+  const artifactDir = args.dir || DEFAULT_ARTIFACT_DIR;
+  const workflowDir = path.join(process.cwd(), '.github', 'workflows');
+  const workflowPath = path.join(workflowDir, 'mofu-release.yml');
+  const packageJsonPath = path.join(process.cwd(), 'package.json');
+
+  await fs.mkdir(workflowDir, { recursive: true });
+
+  await writeTemplateFile(workflowPath, renderWorkflowTemplate(artifactDir), args.force);
+  const packageJsonUpdated = await ensurePackageScripts(packageJsonPath, artifactDir, args.force);
+
+  console.log('已生成 mofu-release 接入模板:');
+  console.log(`- ${workflowPath}`);
+  if (packageJsonUpdated) {
+    console.log(`- ${packageJsonPath} 已补充 release 脚本`);
+  }
+}
+
+async function writeTemplateFile(targetPath: string, content: string, force: boolean) {
+  const exists = await fs
+    .stat(targetPath)
+    .then(() => true)
+    .catch(() => false);
+
+  if (exists && !force) {
+    throw new Error(`文件已存在，请先检查后再重试，或使用 --force 覆盖: ${targetPath}`);
+  }
+
+  await fs.writeFile(targetPath, content, 'utf8');
+}
+
+export async function confirmOverwriteReleaseScript() {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    return false;
+  }
+
+  const readline = createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+
+  try {
+    const answer = await readline.question('检测到已有 release 脚本，是否覆盖？ [y/N] ');
+    const normalized = answer.trim().toLowerCase();
+    return normalized === 'y' || normalized === 'yes';
+  } finally {
+    readline.close();
+  }
+}
+
+export async function ensurePackageScripts(
+  packageJsonPath: string,
+  artifactDir: string,
+  force = false,
+) {
+  const packageJsonRaw = await fs.readFile(packageJsonPath, 'utf8').catch(() => null);
+  if (!packageJsonRaw) {
+    return false;
+  }
+
+  const packageJson = JSON.parse(packageJsonRaw) as {
+    scripts?: Record<string, string>;
+  };
+
+  const scripts = packageJson.scripts || {};
+  let changed = false;
+  const nextReleaseScript = scripts.build
+    ? `npm run build && npx mofu-release release --dir ${artifactDir}`
+    : `npx mofu-release release --dir ${artifactDir}`;
+
+  if (!scripts.release) {
+    scripts.release = nextReleaseScript;
+    changed = true;
+  } else if (scripts.release !== nextReleaseScript) {
+    const shouldOverwrite = force ? true : await confirmOverwriteReleaseScript();
+
+    if (shouldOverwrite) {
+      scripts.release = nextReleaseScript;
+      changed = true;
+    }
+  }
+
+  if (!changed) {
+    return false;
+  }
+
+  packageJson.scripts = scripts;
+  await fs.writeFile(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`, 'utf8');
+  return true;
+}
+
+function sanitizeProjectSlug(raw: string): string {
+  const withoutScope = raw.trim().replace(/^@[^/]+\//, '');
+  const slug = withoutScope
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 63);
+  return slug;
+}
+
+export async function resolveCliProject(explicitProject: string): Promise<string> {
+  if (explicitProject.trim()) {
+    return explicitProject.trim();
+  }
+
+  const mofuConfigRaw = await fs
+    .readFile(path.join(process.cwd(), '.mofu.json'), 'utf8')
+    .catch(() => null);
+  if (mofuConfigRaw) {
+    try {
+      const parsed = JSON.parse(mofuConfigRaw) as { project?: unknown };
+      if (typeof parsed.project === 'string' && parsed.project.trim()) {
+        return parsed.project.trim();
+      }
+    } catch {
+      // ignore invalid .mofu.json and fall through
+    }
+  }
+
+  const githubRepository = process.env.GITHUB_REPOSITORY?.trim();
+  if (githubRepository) {
+    const projectFromRepo = githubRepository.split('/').pop()?.trim();
+    if (projectFromRepo) {
+      return projectFromRepo;
+    }
+  }
+
+  const pkgRaw = await fs
+    .readFile(path.join(process.cwd(), 'package.json'), 'utf8')
+    .catch(() => null);
+  if (pkgRaw) {
+    try {
+      const pkg = JSON.parse(pkgRaw) as { name?: unknown };
+      if (typeof pkg.name === 'string') {
+        const slug = sanitizeProjectSlug(pkg.name);
+        if (slug) return slug;
+      }
+    } catch {
+      // ignore invalid package.json
+    }
+  }
+
+  const dirSlug = sanitizeProjectSlug(path.basename(process.cwd()));
+  if (dirSlug) {
+    return dirSlug;
+  }
+
+  throw new Error('无法推断项目名，请通过 --project 显式传入');
+}
+
+async function resolveDeployArtifactDir(explicitDir: string): Promise<string> {
+  if (explicitDir.trim()) {
+    return path.resolve(process.cwd(), explicitDir.trim());
+  }
+
+  const defaultDist = path.resolve(process.cwd(), DEFAULT_ARTIFACT_DIR);
+  const distStat = await fs.stat(defaultDist).catch(() => null);
+  if (distStat?.isDirectory()) {
+    return defaultDist;
+  }
+
+  const cwdIndex = await fs.stat(path.resolve(process.cwd(), 'index.html')).catch(() => null);
+  if (cwdIndex?.isFile()) {
+    return process.cwd();
+  }
+
+  return defaultDist;
+}
+
+function runLocalNpmBuild(envOverrides: Record<string, string>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const child = spawn(npmCmd, ['run', 'build'], {
+      cwd: process.cwd(),
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        ...envOverrides,
+      },
+    });
+
+    child.on('error', reject);
+    child.on('exit', (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`npm run build 退出码异常: ${code ?? 'unknown'}`));
+      }
+    });
+  });
+}
+
+async function deployCommand(runtime: Runtime, cliConfig: MofuCliConfig) {
+  if (runtime.args.build) {
+    const state = await ensureReservedBuild(runtime);
+    const publicUrl = requireReservedPublicUrl(state.reservedBuild);
+    logStep('Build', `执行本地构建 (BUILD_PUBLIC_BASE_URL=${publicUrl})`);
+    try {
+      await runLocalNpmBuild({
+        BUILD_VERSION: String(state.reservedBuild.version),
+        RELEASE_PROJECT: runtime.project,
+        BUILD_PUBLIC_BASE_URL: publicUrl,
+      });
+    } catch (error) {
+      if (state.reservedBuild.id) {
+        await failBuild(runtime, state.reservedBuild.id, {
+          failureReason: error instanceof Error ? error.message : String(error),
+          buildInfo: state.buildInfo,
+        }).catch(() => undefined);
+      }
+      await clearReleaseState().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  await release(runtime);
+
+  if (runtime.args.pass) {
+    const adminToken = resolveAdminTokenWithConfig(runtime.args.adminToken, process.env, cliConfig);
+    await runPassCommand(
+      {
+        apiBaseUrl: runtime.releaseApiBaseUrl,
+        adminToken,
+        request: requestAdminJson,
+      },
+      runtime.project,
+      runtime.args.pass,
+    );
+  }
+}
+
+export async function resolveProject(explicitProject: string) {
+  if (explicitProject.trim()) {
+    return explicitProject.trim();
+  }
+
+  const githubRepository = process.env.GITHUB_REPOSITORY?.trim();
+  if (githubRepository) {
+    const projectFromRepo = githubRepository.split('/').pop()?.trim();
+    if (projectFromRepo) {
+      return projectFromRepo;
+    }
+  }
+
+  throw new Error('无法推断项目名，请通过 --project 显式传入，或在 CI 中提供 GITHUB_REPOSITORY');
+}
+
+export function collectGitHubContext(env: NodeJS.ProcessEnv = process.env): GitHubContext {
+  const repository = env.GITHUB_REPOSITORY || null;
+  const serverUrl = env.GITHUB_SERVER_URL || 'https://github.com';
+  const runId = env.GITHUB_RUN_ID || null;
+
+  return {
+    repository,
+    sha: env.GITHUB_SHA || null,
+    ref: env.GITHUB_REF || null,
+    refName: env.GITHUB_REF_NAME || null,
+    actor: env.GITHUB_ACTOR || null,
+    workflow: env.GITHUB_WORKFLOW || null,
+    runId,
+    runNumber: env.GITHUB_RUN_NUMBER || null,
+    runAttempt: env.GITHUB_RUN_ATTEMPT || null,
+    runUrl: repository && runId ? `${serverUrl}/${repository}/actions/runs/${runId}` : null,
+  };
+}
+
+function isValidSourceRepository(value: string) {
+  const parts = value.split('/');
+  if (parts.length !== 2) return false;
+
+  const [owner, repository] = parts;
+  const validOwner = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(owner);
+  const validRepository = /^[A-Za-z0-9._-]{1,100}$/.test(repository)
+    && repository !== '.'
+    && repository !== '..'
+    && !repository.endsWith('.');
+  return validOwner && validRepository;
+}
+
+function isValidSourceRef(value: string) {
+  if (
+    value.length > 255
+    || !/^refs\/(?:heads|tags)\/[A-Za-z0-9._/-]+$/.test(value)
+    || value.includes('..')
+    || value.includes('//')
+    || value.endsWith('/')
+    || value.endsWith('.')
+  ) {
+    return false;
+  }
+
+  const refPath = value.replace(/^refs\/(?:heads|tags)\//, '');
+  return refPath.split('/').every((component) => (
+    component.length > 0
+    && !component.startsWith('.')
+    && !component.toLowerCase().endsWith('.lock')
+  ));
+}
+
+export function resolveSourceMetadata(env: NodeJS.ProcessEnv = process.env): SourceMetadata | null {
+  const repository = env.MOFU_SOURCE_REPOSITORY?.trim() || '';
+  const ref = env.MOFU_SOURCE_REF?.trim() || '';
+  const sha = env.MOFU_SOURCE_SHA?.trim() || '';
+  const providedCount = [repository, ref, sha].filter(Boolean).length;
+
+  if (providedCount === 0) return null;
+  if (providedCount !== 3) {
+    throw new Error('MOFU_SOURCE_REPOSITORY、MOFU_SOURCE_REF 和 MOFU_SOURCE_SHA 必须同时提供');
+  }
+  if (!isValidSourceRepository(repository)) {
+    throw new Error('MOFU_SOURCE_REPOSITORY 格式不合法');
+  }
+  if (!isValidSourceRef(ref)) {
+    throw new Error('MOFU_SOURCE_REF 格式不合法');
+  }
+  if (!/^[0-9a-f]{40}$/i.test(sha)) {
+    throw new Error('MOFU_SOURCE_SHA 必须是 40 位十六进制 Git commit SHA');
+  }
+
+  return {
+    repository,
+    ref,
+    sha: sha.toLowerCase(),
+  };
+}
+
+export function createReleaseRequestKey(buildInfo: BuildInfo) {
+  const { repository, runId } = buildInfo.github;
+  if (repository && runId) {
+    return `github:${repository}:${runId}`;
+  }
+
+  return `manual:${buildInfo.project}:${buildInfo.createdAt}`;
+}
+
+export function validateArtifactOutput(
+  files: Array<{ relativePath: string }>,
+  requireIndexHtml: boolean,
+) {
+  if (files.length === 0) {
+    throw new Error('构建结果为空，没有可上传文件');
+  }
+
+  if (requireIndexHtml && !files.some((file) => file.relativePath === 'index.html')) {
+    throw new Error('构建结果缺少 index.html');
+  }
+}
+
+async function reserveOnly(runtime: Runtime) {
+  const state = await ensureReservedBuild(runtime);
+  console.log(`已预留构建版本: ${runtime.project} v${state.reservedBuild.version}`);
+  console.log(`目标目录: ${state.reservedBuild.ossPrefix}`);
+}
+
+async function failPending(runtime: Runtime) {
+  let state = await readReleaseState();
+  if (!state?.reservedBuild?.id) {
+    const github = collectGitHubContext();
+    if (!github.repository || !github.runId) {
+      console.log('没有待回写失败状态的构建记录');
+      return;
+    }
+
+    console.log('本地发布状态缺失，正在用当前 GitHub Run 恢复预留记录');
+    state = await ensureReservedBuild(runtime);
+  }
+
+  if (state.phase === 'finalize-attempted') {
+    if (!state.finalizePayload) {
+      throw new Error('发布状态已进入 finalize-attempted，但缺少 finalize payload；已保留状态文件供人工检查');
+    }
+
+    await finalizeBuild(
+      runtime,
+      state.reservedBuild.id,
+      state.finalizePayload,
+    );
+    await clearReleaseState();
+    console.log(`已确认构建产物: ${runtime.project} v${state.reservedBuild.version}`);
+    return;
+  }
+
+  if (!state.reservedBuild.id) {
+    console.log('没有待回写失败状态的构建记录');
+    return;
+  }
+
+  await failBuild(runtime, state.reservedBuild.id, {
+    failureReason: process.env.RELEASE_FAILURE_REASON || 'CI 执行失败',
+    buildInfo: state.buildInfo,
+  });
+
+  await clearReleaseState();
+  console.log(`已回写构建失败: ${runtime.project} v${state.reservedBuild.version}`);
+}
+
+async function release(runtime: Runtime) {
+  const state = await ensureReservedBuild(runtime);
+  runtime.reservedBuild = state.reservedBuild;
+  const buildInfo = state.buildInfo;
+
+  if (state.phase === 'finalize-attempted') {
+    if (!state.finalizePayload) {
+      throw new Error('发布状态已进入 finalize-attempted，但缺少 finalize payload；已保留状态文件供人工检查');
+    }
+
+    const recoveredBuild = await finalizeBuild(
+      runtime,
+      state.reservedBuild.id,
+      state.finalizePayload,
+    );
+    await clearReleaseState();
+    console.log(
+      `${recoveredBuild.status === 'uploaded' && !recoveredBuild.isCurrent ? '候选版本已就绪' : '版本已上线'}: ${runtime.project} v${recoveredBuild.version}`,
+    );
+    return;
+  }
+
+  const ossConfig = runtime.ossConfig;
+  const publicUrl = requireReservedPublicUrl(runtime.reservedBuild);
+  let finalizeAttempted = false;
+  let finalizedBuild: ReservedBuild | null = null;
+
+  try {
+    logStep('Step 2/4', '执行发布预检');
+    if (ossConfig) {
+      assertReservedStorageMatches(runtime.reservedBuild, ossConfig);
+      await runPreflightChecks(runtime, ossConfig);
+    } else {
+      await ensureDirExists(runtime.artifactDir);
+      await ensureReleaseApiReachable(runtime);
+    }
+
+    logStep('Step 3/4', ossConfig ? '上传构建产物到 OSS' : '通过预签名链接直传构建产物到 OSS');
+    const files = await listFiles(runtime.artifactDir);
+    validateArtifactOutput(files, !runtime.args.noIndexCheck);
+    const metadata = {
+      project: runtime.project,
+      version: runtime.reservedBuild.version,
+      ossPrefix: runtime.reservedBuild.ossPrefix,
+      publicUrl,
+      buildInfo,
+      uploadedAt: new Date().toISOString(),
+      files: files.map((file) => file.relativePath),
+    };
+    console.log(`待上传文件数: ${files.length}`);
+    if (ossConfig) {
+      console.log(`OSS Bucket: ${ossConfig.bucket}`);
+    } else {
+      console.log(`OSS Bucket: ${runtime.reservedBuild.ossBucket} (服务端预签名直传)`);
+    }
+    console.log(`访问前缀: ${publicUrl}`);
+
+    if (ossConfig) {
+      const client = createOssClient(ossConfig);
+      await uploadDirectory(client, runtime.reservedBuild.ossPrefix, files);
+      await uploadMetadata(client, runtime.reservedBuild.ossPrefix, metadata);
+    } else {
+      await uploadViaPresignedUrls(runtime, files, metadata);
+    }
+
+    logStep('Step 4/4', '回写发布结果到 Mofu 服务端');
+    const finalizePayload = buildFinalizePayload(buildInfo, files.length);
+    await writeReleaseState({
+      ...state,
+      phase: 'finalize-attempted',
+      finalizePayload,
+    });
+    finalizeAttempted = true;
+    finalizedBuild = await finalizeBuild(
+      runtime,
+      runtime.reservedBuild.id,
+      finalizePayload,
+    );
+  } catch (error) {
+    if (finalizeAttempted) {
+      throw new Error(
+        `发布结果暂时无法确认；不会回写失败，以免把已确认的版本误标为失败。已保留 .release-build.json，可安全重试 finalize。错误: ${formatError(error)}`,
+        { cause: error },
+      );
+    }
+
+    if (runtime.reservedBuild?.id) {
+      try {
+        await failBuild(runtime, runtime.reservedBuild.id, {
+          failureReason: error instanceof Error ? error.message : String(error),
+          buildInfo,
+        });
+      } catch (reportError) {
+        throw new Error(
+          `发布失败，且失败状态回写失败；已保留 .release-build.json 供重试。发布错误: ${formatError(error)}；回写错误: ${formatError(reportError)}`,
+          { cause: reportError },
+        );
+      }
+    }
+
+    await clearReleaseState();
+    throw error;
+  }
+
+  if (!finalizedBuild) {
+    throw new Error('发布流程未返回最终构建记录；已保留本地状态供安全重试');
+  }
+
+  try {
+    await clearReleaseState();
+  } catch (error) {
+    throw new Error(
+      `构建产物已确认，但本地状态文件清理失败；不会回写失败。可删除 .release-build.json 后继续。错误: ${formatError(error)}`,
+      { cause: error },
+    );
+  }
+
+  console.log(
+    `${finalizedBuild.status === 'uploaded' && !finalizedBuild.isCurrent ? '候选版本已就绪' : '版本已上线'}: ${runtime.project} v${finalizedBuild.version}`,
+  );
+  console.log(`OSS 目录: ${finalizedBuild.ossPrefix}`);
+  console.log(`访问前缀: ${publicUrl}`);
+  if (finalizedBuild.liveUrl) {
+    console.log(`线上地址: ${finalizedBuild.liveUrl}`);
+  }
+  if (finalizedBuild.versionUrl) {
+    console.log(`版本地址: ${finalizedBuild.versionUrl}`);
+  }
+}
+
+export function buildFinalizePayload(buildInfo: BuildInfo, fileCount: number): ReleaseFinalizePayload {
+  return {
+    buildInfo: {
+      ...buildInfo,
+      fileCount,
+    },
+  };
+}
+
+function requireReservedPublicUrl(reservedBuild: ReservedBuild) {
+  const publicUrl = reservedBuild.publicUrl?.trim().replace(/\/$/, '');
+  if (!publicUrl) {
+    throw new Error('Mofu 服务端 预留结果缺少服务端生成的 publicUrl，请先升级 Mofu 服务端');
+  }
+
+  return publicUrl;
+}
+
+export function assertReservedStorageMatches(
+  reservedBuild: Pick<ReservedBuild, 'ossBucket' | 'ossRegion'> &
+    Partial<Pick<ReservedBuild, 'ossEndpoint'>>,
+  ossConfig: Pick<OssConfig, 'bucket' | 'region'> &
+    Partial<Pick<OssConfig, 'endpoint' | 'internalEndpoint'>>,
+) {
+  if (!reservedBuild.ossBucket || !reservedBuild.ossRegion) {
+    throw new Error('Mofu 服务端 预留结果缺少 OSS Bucket/Region，请先升级 Mofu 服务端');
+  }
+  if (reservedBuild.ossBucket !== ossConfig.bucket || reservedBuild.ossRegion !== ossConfig.region) {
+    throw new Error(
+      `发布存储配置不一致：API 目标为 ${reservedBuild.ossRegion}/${reservedBuild.ossBucket}，Workflow 配置为 ${ossConfig.region}/${ossConfig.bucket}`,
+    );
+  }
+
+  const reservedEndpoint = validateOssEndpoint(
+    reservedBuild.ossEndpoint,
+    ossConfig.region,
+    'public',
+    'API OSS Endpoint',
+  );
+  const configuredEndpoint = validateOssEndpoint(
+    ossConfig.endpoint,
+    ossConfig.region,
+    'public',
+    'OSS_ENDPOINT',
+  );
+  validateOssEndpoint(
+    ossConfig.internalEndpoint,
+    ossConfig.region,
+    'internal',
+    'OSS_INTERNAL_ENDPOINT',
+  );
+
+  if (reservedEndpoint && configuredEndpoint && reservedEndpoint !== configuredEndpoint) {
+    throw new Error('发布存储配置不一致：OSS_ENDPOINT 与 Mofu 服务端 预留目标不同');
+  }
+}
+
+function validateOssEndpoint(
+  value: string | null | undefined,
+  region: string,
+  kind: 'public' | 'internal',
+  label: string,
+) {
+  if (!value) return null;
+  if (!/^oss-[a-z0-9-]+$/.test(region)) {
+    throw new Error(`发布存储配置不安全：${label} 的 OSS Region 格式不合法`);
+  }
+
+  let endpoint: URL;
+  try {
+    endpoint = new URL(value);
+  } catch {
+    throw new Error(`发布存储配置不安全：${label} 必须是完整的 HTTPS URL`);
+  }
+
+  const expectedSuffix = kind === 'internal'
+    ? `${region}-internal.aliyuncs.com`
+    : `${region}.aliyuncs.com`;
+  const hostname = endpoint.hostname.toLowerCase();
+  const isAllowedHost = hostname === expectedSuffix || hostname.endsWith(`.${expectedSuffix}`);
+  if (
+    endpoint.protocol !== 'https:' ||
+    endpoint.username ||
+    endpoint.password ||
+    endpoint.port ||
+    (endpoint.pathname && endpoint.pathname !== '/') ||
+    endpoint.search ||
+    endpoint.hash ||
+    !isAllowedHost
+  ) {
+    throw new Error(`发布存储配置不安全：${label} 必须指向当前 Region 的阿里云 OSS HTTPS Endpoint`);
+  }
+
+  return `https://${hostname}`;
+}
+
+export function validateReservedBuild(value: unknown, expectedProject: string): ReservedBuild {
+  if (!value || typeof value !== 'object') {
+    throw new Error('Mofu 服务端 返回了无效的预留结果');
+  }
+
+  const build = value as Partial<ReservedBuild>;
+  const validId = (typeof build.id === 'number' && build.id > 0) ||
+    (typeof build.id === 'string' && build.id.trim().length > 0);
+  const version = Number(build.version);
+  if (
+    !validId ||
+    build.project !== expectedProject ||
+    !Number.isSafeInteger(version) ||
+    version <= 0 ||
+    typeof build.ossPrefix !== 'string' ||
+    !build.ossPrefix ||
+    typeof build.publicUrl !== 'string' ||
+    !build.publicUrl ||
+    typeof build.ossBucket !== 'string' ||
+    !build.ossBucket ||
+    typeof build.ossRegion !== 'string' ||
+    !build.ossRegion
+  ) {
+    throw new Error('Mofu 服务端 预留结果缺少必要字段或与当前项目不匹配');
+  }
+
+  return build as ReservedBuild;
+}
+
+function formatError(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function ensureReservedBuild(runtime: Runtime) {
+  const existingState = await readReleaseState();
+  if (existingState?.reservedBuild?.project === runtime.project) {
+    runtime.reservedBuild = existingState.reservedBuild;
+    return existingState;
+  }
+
+  const buildInfo = await collectBuildInfo(runtime);
+  logStep('Step 1/4', '预留构建版本');
+  runtime.reservedBuild = await reserveBuild(runtime, buildInfo);
+
+  const state: ReleaseState = {
+    project: runtime.project,
+    reservedBuild: runtime.reservedBuild,
+    buildInfo,
+    phase: 'reserved',
+  };
+  await writeReleaseState(state);
+  return state;
+}
+
+async function collectBuildInfo(runtime: Runtime): Promise<BuildInfo> {
+  const source = resolveSourceMetadata();
+  const github = collectGitHubContext();
+  const gitBranch = source?.ref ?? await safeGit(['rev-parse', '--abbrev-ref', 'HEAD']);
+  const gitCommit = source?.sha ?? await safeGit(['rev-parse', 'HEAD']);
+  const deploySource: DeploySource =
+    source || (github.repository && github.runId) ? 'github' : 'cli';
+
+  return {
+    project: runtime.project,
+    artifactDir: path.relative(process.cwd(), runtime.artifactDir) || '.',
+    nodeVersion: process.version,
+    createdAt: new Date().toISOString(),
+    gitBranch,
+    gitCommit,
+    deploySource,
+    ...(source ? { sourceRepository: source.repository } : {}),
+    github,
+  };
+}
+
+async function reserveBuild(runtime: Runtime, buildInfo: BuildInfo) {
+  const response = await requestJson(runtime, '/releases/builds/reserve', {
+    method: 'POST',
+    body: JSON.stringify({
+      project: runtime.project,
+      requestKey: createReleaseRequestKey(buildInfo),
+      buildInfo,
+    }),
+  });
+
+  return validateReservedBuild(response.data, runtime.project);
+}
+
+async function finalizeBuild(runtime: Runtime, id: string | number, payload: object) {
+  const response = await requestJson(runtime, `/releases/builds/${id}/finalize`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
+  return response.data as ReservedBuild;
+}
+
+async function failBuild(runtime: Runtime, id: string | number, payload: object) {
+  await requestJson(runtime, `/releases/builds/${id}/fail`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+async function requestPresignedUploadUrls(
+  runtime: Runtime,
+  buildId: string | number,
+  files: Array<{ path: string; contentType: string; cacheControl: string }>,
+): Promise<PresignedUploadBatch> {
+  const response = await requestJson(runtime, `/releases/builds/${buildId}/upload-urls`, {
+    method: 'POST',
+    body: JSON.stringify({ files }),
+  });
+
+  const data = response.data as PresignedUploadBatch | null;
+  if (!data || !Array.isArray(data.urls) || data.urls.length !== files.length) {
+    throw new Error('Mofu 服务端 返回的预签名上传链接数量不匹配');
+  }
+
+  return data;
+}
+
+async function putPresignedFile(item: PresignedUploadItem, body: Buffer) {
+  const retries = Math.max(1, readPositiveInteger(process.env.MOFU_API_RETRIES, DEFAULT_MOFU_API_RETRIES));
+  const timeoutMs = Math.max(5000, readPositiveInteger(process.env.OSS_TIMEOUT_MS, DEFAULT_OSS_TIMEOUT_MS));
+
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= retries; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(item.url, {
+        method: 'PUT',
+        headers: item.headers,
+        body: new Uint8Array(body),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (response.ok) {
+        return;
+      }
+      const errText = (await response.text().catch(() => '')).slice(0, 300);
+      const err = new Error(`上传 ${item.objectKey} 失败: HTTP ${response.status} ${errText}`.trim());
+      if (response.status >= 500 && attempt < retries) {
+        lastError = err;
+        await sleep(attempt * 1000);
+        continue;
+      }
+      throw err;
+    } catch (error) {
+      clearTimeout(timeout);
+      lastError = error;
+      if (attempt < retries && isRetryableFetchError(error)) {
+        await sleep(attempt * 1000);
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(`上传 ${item.objectKey} 失败`);
+}
+
+async function uploadViaPresignedUrls(
+  runtime: Runtime,
+  files: Array<{ absolutePath: string; relativePath: string }>,
+  metadata: object,
+) {
+  const buildId = runtime.reservedBuild?.id;
+  if (!buildId) {
+    throw new Error('缺少构建预留 ID，无法申请预签名上传链接');
+  }
+
+  const metaBuffer = Buffer.from(JSON.stringify(metadata, null, 2));
+  type UploadJob = {
+    path: string;
+    contentType: string;
+    cacheControl: string;
+    readBody: () => Promise<Buffer>;
+  };
+
+  const jobs: UploadJob[] = [
+    ...files.map((file) => {
+      const headers = buildHeaders(file.relativePath);
+      return {
+        path: file.relativePath,
+        contentType: headers['Content-Type'],
+        cacheControl: headers['Cache-Control'],
+        readBody: () => fs.readFile(file.absolutePath),
+      };
+    }),
+    {
+      path: 'meta.json',
+      contentType: 'application/json; charset=utf-8',
+      cacheControl: 'no-store',
+      readBody: async () => metaBuffer,
+    },
+  ];
+
+  const signedPairs: Array<{ item: PresignedUploadItem; job: UploadJob }> = [];
+  for (let offset = 0; offset < jobs.length; offset += PRESIGN_BATCH_SIZE) {
+    const batchJobs = jobs.slice(offset, offset + PRESIGN_BATCH_SIZE);
+    const batchResult = await requestPresignedUploadUrls(
+      runtime,
+      buildId,
+      batchJobs.map((job) => ({
+        path: job.path,
+        contentType: job.contentType,
+        cacheControl: job.cacheControl,
+      })),
+    );
+    const byPath = new Map(batchResult.urls.map((item) => [item.path, item]));
+    for (const job of batchJobs) {
+      const item = byPath.get(job.path);
+      if (!item) {
+        throw new Error(`预签名结果缺少文件: ${job.path}`);
+      }
+      signedPairs.push({ item, job });
+    }
+  }
+
+  let cursor = 0;
+  const workerCount = Math.min(PRESIGN_UPLOAD_CONCURRENCY, signedPairs.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < signedPairs.length) {
+        const index = cursor;
+        cursor += 1;
+        const { item, job } = signedPairs[index];
+        const body = await job.readBody();
+        await putPresignedFile(item, body);
+        console.log(`已上传 ${item.objectKey}`);
+      }
+    }),
+  );
+}
+
+async function requestAdminJson<T>(
+  apiBaseUrl: string,
+  adminToken: string,
+  endpoint: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const targetUrl = `${apiBaseUrl.replace(/\/+$/, '')}${endpoint}`;
+  const response = await fetchWithRetry(targetUrl, {
+    ...init,
+    headers: {
+      ...(init.headers as Record<string, string> | undefined),
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      Authorization: `Bearer ${adminToken}`,
+    },
+  });
+
+  const payload = (await response.json().catch(() => null)) as
+    | { code?: number; message?: string; data?: T }
+    | null;
+
+  if (!response.ok || !payload || payload.code !== 0) {
+    const detail = payload?.message || response.statusText || '未知错误';
+    throw new Error(`请求失败: ${response.status} ${detail}`);
+  }
+
+  return payload.data as T;
+}
+
+async function requestJson(runtime: Runtime, url: string, init: RequestInit) {
+  const targetUrl = `${runtime.releaseApiBaseUrl}${url}`;
+  console.log(`请求接口: ${init.method || 'GET'} ${targetUrl}`);
+  const requestHeaders = {
+    ...(init.headers as Record<string, string> | undefined),
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${runtime.releaseToken}`,
+  };
+  const response = await fetchWithRetry(targetUrl, {
+    ...init,
+    headers: requestHeaders,
+  });
+
+  const payload = (await response.json().catch(() => null)) as
+    | { code?: number; message?: string; data?: unknown }
+    | null;
+
+  if (!response.ok || !payload || payload.code !== 0) {
+    const detail = payload?.message || response.statusText || '未知错误';
+    throw new Error(`请求失败: ${response.status} ${detail}`);
+  }
+
+  return payload;
+}
+
+async function runPreflightChecks(runtime: Runtime, ossConfig: OssConfig) {
+  await ensureDirExists(runtime.artifactDir);
+  await ensureReleaseApiReachable(runtime);
+  await ensureOssWritable(runtime, ossConfig);
+}
+
+async function ensureReleaseApiReachable(runtime: Runtime) {
+  const response = await fetchWithRetry(resolveReadinessUrl(runtime.releaseApiBaseUrl));
+
+  if (!response.ok) {
+    throw new Error(`发布预检失败: Mofu 服务端 健康检查异常 (${response.status})`);
+  }
+}
+
+async function fetchWithRetry(url: string, init: RequestInit = {}) {
+  const retries = Math.max(1, readPositiveInteger(process.env.MOFU_API_RETRIES, DEFAULT_MOFU_API_RETRIES));
+  const timeoutMs = Math.max(1000, readPositiveInteger(process.env.MOFU_API_TIMEOUT_MS, DEFAULT_MOFU_API_TIMEOUT_MS));
+
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= retries; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetch(url, {
+        ...init,
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      return response;
+    } catch (error) {
+      clearTimeout(timeout);
+      lastError = error;
+
+      const shouldRetry = attempt < retries && isRetryableFetchError(error);
+      if (!shouldRetry) {
+        throw new Error(buildFetchErrorMessage(url, timeoutMs, error));
+      }
+
+      const delayMs = attempt * 1500;
+      console.warn(
+        `请求 Mofu 服务端 失败，${delayMs}ms 后重试 (${attempt}/${retries}): ${buildFetchErrorReason(error)}`,
+      );
+      await sleep(delayMs);
+    }
+  }
+
+  throw new Error(buildFetchErrorMessage(url, timeoutMs, lastError));
+}
+
+function readPositiveInteger(value: string | undefined, fallback: number) {
+  const parsed = Number.parseInt(value || '', 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return fallback;
+  }
+
+  return parsed;
+}
+
+export function isRetryableFetchError(error: unknown) {
+  const code = getFetchErrorCode(error);
+  return error instanceof DOMException ||
+    (error instanceof Error && error.name === 'AbortError') ||
+    code === 'UND_ERR_CONNECT_TIMEOUT' ||
+    code === 'ETIMEDOUT' ||
+    code === 'ECONNRESET' ||
+    code === 'ECONNREFUSED';
+}
+
+function getFetchErrorCode(error: unknown) {
+  if (error && typeof error === 'object') {
+    const code = Reflect.get(error, 'code');
+    if (typeof code === 'string') {
+      return code;
+    }
+
+    const cause = Reflect.get(error, 'cause');
+    if (cause && typeof cause === 'object') {
+      const causeCode = Reflect.get(cause, 'code');
+      if (typeof causeCode === 'string') {
+        return causeCode;
+      }
+    }
+  }
+
+  return '';
+}
+
+function buildFetchErrorReason(error: unknown) {
+  if (error instanceof Error) {
+    return error.message;
+  }
+
+  return String(error);
+}
+
+function buildFetchErrorMessage(url: string, timeoutMs: number, error: unknown) {
+  const code = getFetchErrorCode(error);
+  const reason = buildFetchErrorReason(error);
+
+  if (code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ETIMEDOUT' || error instanceof DOMException) {
+    return `请求 Mofu 服务端 超时: ${url} (timeout=${timeoutMs}ms)。这通常是 CI 到 Mofu 服务端 的网络不稳定导致的，可尝试增大 MOFU_API_TIMEOUT_MS、提高 MOFU_API_RETRIES，或改用可从 GitHub Actions 稳定访问的 MOFU_API_BASE_URL。原始错误: ${reason}`;
+  }
+
+  return `请求 Mofu 服务端 失败: ${url}。${reason}`;
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function ensureOssWritable(runtime: Runtime, ossConfig: OssConfig) {
+  const client = createOssClient(ossConfig);
+  const ossPrefix = runtime.reservedBuild?.ossPrefix;
+  if (!ossPrefix) {
+    throw new Error('发布预检失败: 预留结果缺少 OSS 前缀');
+  }
+  const probeKey = `${ossPrefix}__release_probe/${Date.now()}.txt`;
+
+  try {
+    await client.put(probeKey, Buffer.from('ok'));
+    await client.delete(probeKey);
+  } catch (error) {
+    throw new Error(
+      `发布预检失败: OSS 不可写 (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
+}
+
+function createOssClient(ossConfig: OssConfig) {
+  return new OSS({
+    region: ossConfig.region,
+    accessKeyId: ossConfig.accessKeyId,
+    accessKeySecret: ossConfig.accessKeySecret,
+    bucket: ossConfig.bucket,
+    endpoint: ossConfig.internalEndpoint || ossConfig.endpoint || undefined,
+    timeout: ossConfig.timeout,
+  });
+}
+
+async function ensureDirExists(targetDir: string) {
+  const stats = await fs.stat(targetDir).catch(() => null);
+  if (!stats?.isDirectory()) {
+    throw new Error(`构建目录不存在: ${targetDir}`);
+  }
+}
+
+async function listFiles(rootDir: string, currentDir = rootDir): Promise<Array<{ absolutePath: string; relativePath: string }>> {
+  const entries = await fs.readdir(currentDir, { withFileTypes: true });
+  const files: Array<{ absolutePath: string; relativePath: string }> = [];
+
+  for (const entry of entries) {
+    const absolutePath = path.join(currentDir, entry.name);
+
+    if (entry.isDirectory()) {
+      files.push(...(await listFiles(rootDir, absolutePath)));
+      continue;
+    }
+
+    const relativePath = path.relative(rootDir, absolutePath).split(path.sep).join('/');
+    files.push({ absolutePath, relativePath });
+  }
+
+  return files;
+}
+
+async function uploadDirectory(
+  client: OSS,
+  ossPrefix: string,
+  files: Array<{ absolutePath: string; relativePath: string }>,
+) {
+  for (const file of files) {
+    const objectKey = `${ossPrefix}${file.relativePath}`;
+    await client.put(objectKey, file.absolutePath, {
+      headers: buildHeaders(file.relativePath),
+    });
+    console.log(`已上传 ${objectKey}`);
+  }
+}
+
+async function uploadMetadata(client: OSS, ossPrefix: string, metadata: object) {
+  const body = Buffer.from(JSON.stringify(metadata, null, 2));
+  await client.put(`${ossPrefix}meta.json`, body, {
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+export function buildHeaders(relativePath: string) {
+  const contentType = detectContentType(relativePath);
+  const isEntryFile = relativePath === 'index.html' || relativePath.endsWith('.json');
+
+  return {
+    'Content-Type': contentType,
+    'Cache-Control': isEntryFile ? 'no-store' : 'public, max-age=31536000, immutable',
+  };
+}
+
+function detectContentType(filePath: string) {
+  if (filePath.endsWith('.html')) return 'text/html; charset=utf-8';
+  if (filePath.endsWith('.js')) return 'application/javascript; charset=utf-8';
+  if (filePath.endsWith('.css')) return 'text/css; charset=utf-8';
+  if (filePath.endsWith('.json')) return 'application/json; charset=utf-8';
+  if (filePath.toLowerCase().endsWith('.xml')) return 'application/xml';
+  if (filePath.endsWith('.svg')) return 'image/svg+xml';
+  if (filePath.endsWith('.png')) return 'image/png';
+  if (filePath.endsWith('.jpg') || filePath.endsWith('.jpeg')) return 'image/jpeg';
+  if (filePath.endsWith('.webp')) return 'image/webp';
+  if (filePath.toLowerCase().endsWith('.m4a')) return 'audio/mp4';
+  if (filePath.toLowerCase().endsWith('.mp4')) return 'video/mp4';
+  if (filePath.endsWith('.ico')) return 'image/x-icon';
+  if (filePath.endsWith('.txt')) return 'text/plain; charset=utf-8';
+  return 'application/octet-stream';
+}
+
+async function safeGit(args: string[]) {
+  try {
+    const { stdout } = await execFileAsync('git', args, {
+      cwd: process.cwd(),
+      env: process.env,
+    });
+    return stdout.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+async function readReleaseState() {
+  const raw = await fs.readFile(getReleaseStateFile(), 'utf8').catch(() => null);
+  if (!raw) {
+    return null;
+  }
+
+  return JSON.parse(raw) as ReleaseState;
+}
+
+async function writeReleaseState(state: ReleaseState) {
+  await fs.writeFile(getReleaseStateFile(), JSON.stringify(state, null, 2));
+}
+
+async function clearReleaseState() {
+  await fs.rm(getReleaseStateFile(), { force: true });
+}
+
+function logStep(step: string, message: string) {
+  console.log(`\n=== ${step} ${message} ===`);
+}

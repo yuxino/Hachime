@@ -1,0 +1,50 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type { MofuCliConfig } from './types.js';
+
+export function getCliConfigPath(env: NodeJS.ProcessEnv = process.env): string {
+  const customPath = env.MOFU_CONFIG_PATH?.trim();
+  if (customPath) {
+    return path.resolve(customPath);
+  }
+  return path.join(os.homedir(), '.mofu', 'config.json');
+}
+
+export async function readCliConfig(env: NodeJS.ProcessEnv = process.env): Promise<MofuCliConfig> {
+  const configPath = getCliConfigPath(env);
+  const raw = await fs.readFile(configPath, 'utf8').catch(() => null);
+  if (!raw) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(raw) as MofuCliConfig;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function writeCliConfig(
+  next: MofuCliConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  const configPath = getCliConfigPath(env);
+  await fs.mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
+  const cleaned: MofuCliConfig = {};
+  if (next.apiBaseUrl?.trim()) cleaned.apiBaseUrl = next.apiBaseUrl.trim().replace(/\/+$/, '');
+  if (next.releaseToken?.trim()) cleaned.releaseToken = next.releaseToken.trim();
+  if (next.adminToken?.trim()) cleaned.adminToken = next.adminToken.trim();
+  await fs.writeFile(configPath, `${JSON.stringify(cleaned, null, 2)}\n`, {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+  await fs.chmod(configPath, 0o600).catch(() => undefined);
+  return configPath;
+}
+
+export function maskToken(token?: string | null): string {
+  if (!token) return '(未配置)';
+  if (token.length <= 8) return '***';
+  return `${token.slice(0, 4)}...${token.slice(-4)}`;
+}

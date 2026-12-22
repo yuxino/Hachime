@@ -1,0 +1,197 @@
+import { IsNull, type EntityManager, type QueryRunner } from 'typeorm';
+import {
+  deriveManagedReleaseStorage,
+  normalizeReleaseProject,
+  normalizeReleaseRequestKey,
+} from '../config/release';
+import { BuildRelease } from '../entities/build-release.entity';
+import type { ProjectBuildMode } from '../entities/project-release-policy.entity';
+import {
+  acquireProjectReleaseLock,
+  getPessimisticWriteLockOption,
+  type ProjectReleaseLock,
+} from '../utils/project-release-lock';
+
+const PROJECT_LOCK_TIMEOUT_SECONDS = 5;
+const MAX_RESERVATION_ATTEMPTS = 3;
+
+type ReservationStorage = {
+  region: string;
+  bucket: string;
+  endpoint: string | null;
+  publicBaseUrl: string;
+};
+
+export type ReserveBuildInput = {
+  project: string;
+  requestKey: string;
+  buildInfo?: Record<string, unknown>;
+};
+
+type ReleaseReservationServiceOptions = {
+  createQueryRunner: () => QueryRunner;
+  getStorage: () => ReservationStorage;
+  getBuildMode: (project: string, manager: EntityManager) => Promise<ProjectBuildMode>;
+  lockTimeoutSeconds?: number;
+  maxAttempts?: number;
+};
+
+function isRetryableReservationError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+
+  const candidate = error as {
+    code?: unknown;
+    errno?: unknown;
+    driverError?: { code?: unknown; errno?: unknown };
+  };
+  const code = String(candidate.code || candidate.driverError?.code || '');
+  const errno = Number(candidate.errno || candidate.driverError?.errno || 0);
+
+  return (
+    ['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(code) ||
+    [1062, 1205, 1213].includes(errno)
+  );
+}
+
+function buildCompatibleReservationInfo(
+  requestKey: string,
+  buildInfo?: Record<string, unknown>,
+): Record<string, unknown> {
+  const sanitized = { ...(buildInfo || {}) };
+  delete sanitized.releaseRequestKey;
+  delete sanitized.activationModeSnapshot;
+  return {
+    ...sanitized,
+    // Transitional mirror for workers from the previous release, which discover idempotency
+    // keys only in buildInfo. The immutable column above remains authoritative.
+    releaseRequestKey: requestKey,
+  };
+}
+
+export class ReleaseReservationService {
+  private readonly lockTimeoutSeconds: number;
+  private readonly maxAttempts: number;
+
+  constructor(private readonly options: ReleaseReservationServiceOptions) {
+    this.lockTimeoutSeconds = options.lockTimeoutSeconds ?? PROJECT_LOCK_TIMEOUT_SECONDS;
+    this.maxAttempts = options.maxAttempts ?? MAX_RESERVATION_ATTEMPTS;
+  }
+
+  async reserveBuild(input: ReserveBuildInput): Promise<BuildRelease> {
+    const project = normalizeReleaseProject(input.project);
+    const requestKey = normalizeReleaseRequestKey(input.requestKey);
+
+    for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
+      try {
+        return await this.reserveBuildOnce(project, requestKey, input.buildInfo);
+      } catch (error) {
+        if (attempt >= this.maxAttempts || !isRetryableReservationError(error)) {
+          throw error;
+        }
+
+        // Yield before recreating the transaction. The project mutex keeps allocation ordered;
+        // this bounded retry only handles transient deadlocks and unique-key races with old workers.
+        await new Promise<void>((resolve) => setTimeout(resolve, attempt * 10));
+      }
+    }
+
+    throw new Error('无法完成构建版本预留');
+  }
+
+  private async reserveBuildOnce(
+    project: string,
+    requestKey: string,
+    buildInfo?: Record<string, unknown>,
+  ): Promise<BuildRelease> {
+    const queryRunner = this.options.createQueryRunner();
+    let projectLock: ProjectReleaseLock | null = null;
+
+    await queryRunner.connect();
+
+    try {
+      projectLock = await acquireProjectReleaseLock(
+        queryRunner,
+        project,
+        this.lockTimeoutSeconds,
+      );
+
+      await queryRunner.startTransaction();
+      const repository = queryRunner.manager.getRepository(BuildRelease);
+      const existingRelease = await repository.findOne({
+        where: { project, requestKey },
+        ...getPessimisticWriteLockOption(queryRunner.manager),
+      });
+
+      if (existingRelease) {
+        await queryRunner.commitTransaction();
+        return existingRelease;
+      }
+
+      // A previous application version stored the key only inside buildInfo. The explicit
+      // migration backfills those rows, but this promotion also closes the small deployment
+      // overlap in which an old worker may finish a reservation after migration preflight.
+      const legacyReleases = await repository.find({
+        where: { project, requestKey: IsNull() },
+        ...getPessimisticWriteLockOption(queryRunner.manager),
+      });
+      const matchingLegacyRelease = legacyReleases.find(
+        (release) => release.buildInfo?.releaseRequestKey === requestKey,
+      );
+      if (matchingLegacyRelease) {
+        await queryRunner.query(
+          'UPDATE `build_releases` SET `requestKey` = ? WHERE `id` = ? AND `requestKey` IS NULL',
+          [requestKey, matchingLegacyRelease.id],
+        );
+        const promotedRelease = await repository.findOne({
+          where: { id: matchingLegacyRelease.id, project, requestKey },
+          ...getPessimisticWriteLockOption(queryRunner.manager),
+        });
+        if (!promotedRelease) {
+          throw new Error(`无法迁移历史发布请求幂等键: ${matchingLegacyRelease.id}`);
+        }
+
+        await queryRunner.commitTransaction();
+        return promotedRelease;
+      }
+
+      const rawResult = await queryRunner.manager
+        .createQueryBuilder(BuildRelease, 'build')
+        .select('MAX(build.version)', 'maxVersion')
+        .where('build.project = :project', { project })
+        .getRawOne<{ maxVersion: string | null }>();
+      const version = Number(rawResult?.maxVersion || 0) + 1;
+      const managedStorage = deriveManagedReleaseStorage(
+        project,
+        version,
+        this.options.getStorage(),
+      );
+      const activationModeSnapshot = await this.options.getBuildMode(
+        project,
+        queryRunner.manager,
+      );
+      const release = repository.create({
+        project,
+        version,
+        requestKey,
+        status: 'pending',
+        activationModeSnapshot,
+        ...managedStorage,
+        buildInfo: buildCompatibleReservationInfo(requestKey, buildInfo),
+      });
+
+      const savedRelease = await repository.save(release);
+      await queryRunner.commitTransaction();
+      return savedRelease;
+    } catch (error) {
+      if (queryRunner.isTransactionActive) {
+        await queryRunner.rollbackTransaction();
+      }
+      throw error;
+    } finally {
+      await projectLock?.release();
+      await queryRunner.release();
+    }
+  }
+}

@@ -1,0 +1,95 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ProjectOverview } from '../../types';
+import { ProjectListPage } from './ProjectListPage';
+
+afterEach(() => cleanup());
+
+function overview(overrides: Partial<ProjectOverview> = {}): ProjectOverview {
+  return {
+    project: 'mofu', displayName: 'Mofu', description: null, routingMode: 'history', indexFile: 'index.html', accessPolicy: 'public',
+    liveDomain: 'old-label.example.com', liveUrl: 'https://mofu.example.com:8443/', iconUrl: null,
+    currentVersion: 4, currentVersionDomain: 'mofu-v4.example.com', currentVersionUrl: 'https://mofu-v4.example.com/', currentStatus: 'active',
+    latestAvailableVersion: 8, latestAvailableUrl: 'https://mofu-v8.example.com/', lastBuildVersion: 9, lastBuildStatus: 'failed', lastBuildAt: null,
+    ...overrides,
+  };
+}
+
+function show(project: ProjectOverview, repositoryUrl: string | null = null) {
+  const onOpen = vi.fn();
+  render(<ProjectListPage projects={[project]} counts={{ all: 1, healthy: 0, attention: 1 }} query="" filter="all" sort="recent" page={1} totalPages={1} matchedCount={1} error={null} pendingProjects={null} hasPendingProjects={false} pinned={[]} onQueryChange={vi.fn()} onFilterChange={vi.fn()} onSortChange={vi.fn()} onPageChange={vi.fn()} onTogglePin={vi.fn()} onOpen={onOpen} onAnalytics={vi.fn()} onAllAnalytics={vi.fn()} onRetry={vi.fn()} onCreate={vi.fn()} repositoryUrl={() => repositoryUrl} renderAvatar={() => null} />);
+  return { onOpen };
+}
+
+describe('project list site links', () => {
+  it('opens the live domain and newest completed candidate as separate destinations without entering the workspace', () => {
+    const { onOpen } = show(overview());
+    const live = screen.getByRole('link', { name: '打开线上域名：Mofu（新标签页）' });
+    const latest = screen.getByRole('link', { name: '打开 Mofu · v8（新标签页）' });
+    expect(live.getAttribute('href')).toBe('https://mofu.example.com:8443/');
+    expect(live.textContent).toContain('mofu.example.com:8443');
+    expect(live.textContent).not.toContain('old-label.example.com');
+    expect(latest.getAttribute('href')).toBe('https://mofu-v8.example.com/');
+    expect(latest.textContent).toBe('');
+    expect(latest.getAttribute('title')).toContain('打开 Mofu · v8（新标签页）');
+    expect(latest.closest('.mofu-project-actions')?.lastElementChild).toBe(latest);
+    expect(live.closest('.mofu-project-production')?.querySelectorAll('a')).toHaveLength(1);
+    expect(screen.queryByText(/打开最新版|打开线上版/)).toBeNull();
+    for (const link of [live, latest]) {
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toContain('noopener');
+      expect(link.closest('button')).toBeNull();
+      fireEvent.click(link);
+    }
+    // Keep live-site attribution without exposing the console's admin route/query.
+    expect(live.getAttribute('rel')).toBe('noopener');
+    expect(live.getAttribute('referrerpolicy')).toBe('strict-origin');
+    expect(latest.getAttribute('rel')).toContain('noreferrer');
+    expect(latest.getAttribute('referrerpolicy')).toBeNull();
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '打开项目 Mofu' }));
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith('mofu');
+  });
+
+  it('opens a first ready candidate without making a never-published live domain clickable', () => {
+    show(overview({ currentVersion: null, currentStatus: null, currentVersionUrl: null }));
+    expect(screen.queryByRole('link', { name: /打开线上域名/ })).toBeNull();
+    expect(screen.getByRole('link', { name: '打开 Mofu · v8（新标签页）' }).getAttribute('href')).toBe('https://mofu-v8.example.com/');
+  });
+
+  it('does not fabricate site links for an unpublished project with no available version', () => {
+    show(overview({ currentVersion: null, currentStatus: null, currentVersionUrl: null, latestAvailableVersion: null, latestAvailableUrl: null }));
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByRole('button', { name: '打开项目 Mofu' })).toBeTruthy();
+  });
+
+  it('does not render unsafe live or version addresses and does not silently fall back to an older version', () => {
+    show(overview({ liveUrl: 'javascript:alert(1)', latestAvailableUrl: 'https://user:pass@mofu-v8.example.com/' }));
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByRole('link', { name: /打开 .+ · v\d+（新标签页）/ })).toBeNull();
+  });
+
+  it('keeps the website arrow at the right edge and gives the repository a distinct branch icon', () => {
+    show(overview({ project: 'lumen', displayName: 'Lumen' }), 'https://github.com/example/lumen');
+    const open = screen.getByRole('link', { name: '打开 Lumen · v8（新标签页）' });
+    const repository = screen.getByRole('link', { name: '打开 Lumen 的 GitHub 仓库' });
+    expect(repository.getAttribute('href')).toBe('https://github.com/example/lumen');
+    expect(repository.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(repository.getAttribute('referrerpolicy')).toBeNull();
+    expect(repository.querySelector('.lucide-git-branch')).toBeTruthy();
+    expect(open.querySelector('.lucide-arrow-up-right')).toBeTruthy();
+    expect(open.parentElement?.lastElementChild).toBe(open);
+    expect(open.parentElement?.children).toHaveLength(5);
+    expect(screen.getByRole('button', { name: '进入 Lumen 发布工作台' })).toBeTruthy();
+  });
+
+  it('clearly distinguishes offline projects and hides single-page pagination', () => {
+    show(overview({ project: 'satori-web', displayName: 'Satori', accessPolicy: 'offline', currentVersion: 2, lastBuildStatus: 'active' }));
+    expect(screen.getByText('已下线 · v2')).toBeTruthy();
+    expect(screen.getByText('已下线 · 暂停对外访问')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /打开线上域名/ })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: '项目分页' })).toBeNull();
+  });
+});

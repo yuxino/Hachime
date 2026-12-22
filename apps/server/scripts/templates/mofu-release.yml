@@ -1,0 +1,91 @@
+name: Mofu candidate release
+run-name: Candidate for ${{ github.sha }}
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: mofu-candidate-main
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    if: github.repository_owner == 'acme-labs' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 22
+
+      # No checkout or stored publishing credentials: Mofu verifies this job's identity.
+      - name: Build exact commit and wait for candidate
+        env:
+          CI: "true"
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs';
+          import { setTimeout as delay } from 'node:timers/promises';
+          const endpoint = 'https://mofu.example.cn/api/v1/integrations/github-release';
+          const audience = 'https://mofu.example.cn/github-release';
+          async function request(action) {
+            const tokenUrl = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
+            tokenUrl.searchParams.set('audience', audience);
+            const tokenResponse = await fetch(tokenUrl, {
+              headers: { Authorization: `Bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` },
+              signal: AbortSignal.timeout(20_000),
+            });
+            if (!tokenResponse.ok) throw new Error(`GitHub identity request failed (${tokenResponse.status})`);
+            const { value: token } = await tokenResponse.json();
+            if (typeof token !== 'string' || !token) throw new Error('Missing GitHub identity');
+            const response = await fetch(endpoint, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action }),
+              signal: AbortSignal.timeout(90_000),
+            });
+            const payload = await response.json();
+            if (!response.ok || payload.code !== 0) {
+              throw new Error(`Mofu ${action} failed (${response.status}): ${payload.message || 'See central Actions for details'}`);
+            }
+            return payload.data;
+          }
+          const deadline = Date.now() + 40 * 60_000;
+          let started = false;
+          let linked = false;
+          while (Date.now() < deadline) {
+            // Only an explicit busy response is retried. An uncertain dispatch fails visibly.
+            const result = await request(started ? 'status' : 'start');
+            if (result.state === 'busy') {
+              console.log('Another central build is running; waiting.');
+            } else {
+              started = true;
+              if (!linked) {
+                if (!/^https:\/\/github\.com\/acme-labs\/mofu-api\/actions\/runs\/[1-9][0-9]*$/.test(result.workflowUrl)) {
+                  throw new Error('Invalid central workflow URL');
+                }
+                console.log(`Central build: ${result.workflowUrl}`);
+                appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+                  `Source: \`${process.env.GITHUB_SHA}\`\n\n[Central build](${result.workflowUrl})\n\n`);
+                linked = true;
+              }
+              console.log(`Central build: ${result.state}${result.conclusion ? ` / ${result.conclusion}` : ''}`);
+              if (result.state === 'completed') {
+                if (result.conclusion !== 'success') throw new Error(`Central build ended: ${result.conclusion || 'unknown'}`);
+                appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+                  'Build and publication completed. Check the candidate and current version in Mofu; build success does not by itself confirm production activation.\n');
+                process.exit(0);
+              }
+            }
+            await delay(15_000);
+          }
+          throw new Error('Timed out waiting for Mofu. Check the linked central build before retrying.');
+          NODE

@@ -1,0 +1,500 @@
+name: Deploy and Restart Node Service
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofu-api-production
+  # A cancelled upload can leave a half-created release directory, so deploy serially.
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Setup Node.js
+        # actions/setup-node v7.0.0
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Check types
+        run: npm run lint
+
+      - name: Build TypeScript
+        run: npm run build
+
+      - name: Upload staged release
+        # appleboy/scp-action v0.1.7
+        uses: appleboy/scp-action@917f8b81dfc1ccd331fef9e2d61bdc6c8be94634
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: root
+          password: ${{ secrets.SERVER_PASSWORD }}
+          source: "dist/,package.json,package-lock.json,THIRD_PARTY_NOTICES.md"
+          target: "~/mofu-api-releases/${{ github.run_id }}-${{ github.run_attempt }}"
+          strip_components: 0
+
+      - name: Activate release and verify readiness
+        # appleboy/ssh-action v1.0.3
+        uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262
+        env:
+          DEPLOY_RELEASE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          NODE_ENV: production
+          PORT: '2003'
+          MOFU_ADMIN_TOKEN: ${{ secrets.MOFU_ADMIN_TOKEN }}
+          MOFU_ADMIN_AUTH_ENABLED: 'true'
+          ANALYTICS_ENABLED: ${{ vars.ANALYTICS_ENABLED || 'false' }}
+          ANALYTICS_GEO_PROVIDER: ${{ vars.ANALYTICS_GEO_PROVIDER }}
+          ANALYTICS_GEO_DAILY_LIMIT: ${{ vars.ANALYTICS_GEO_DAILY_LIMIT }}
+          IPINFO_TOKEN: ${{ secrets.IPINFO_TOKEN }}
+          MOFU_RELEASE_TOKEN: ${{ secrets.MOFU_RELEASE_TOKEN }}
+          MOFU_ADMIN_ORIGIN: ${{ vars.MOFU_ADMIN_ORIGIN }}
+          DB_HOST: ${{ vars.DB_HOST }}
+          DB_PORT: ${{ vars.DB_PORT }}
+          DB_USER: ${{ vars.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_NAME: ${{ vars.DB_NAME }}
+          DB_SYNCHRONIZE: 'false'
+          DB_CONNECT_TIMEOUT_MS: ${{ vars.DB_CONNECT_TIMEOUT_MS }}
+          DB_POOL_SIZE: ${{ vars.DB_POOL_SIZE }}
+          DB_POOL_MAX_IDLE: ${{ vars.DB_POOL_MAX_IDLE }}
+          DB_POOL_IDLE_TIMEOUT_MS: ${{ vars.DB_POOL_IDLE_TIMEOUT_MS }}
+          OSS_REGION: ${{ vars.OSS_REGION }}
+          OSS_BUCKET: ${{ vars.OSS_BUCKET }}
+          OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+          OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT }}
+          RELEASE_PUBLIC_BASE_URL: ${{ vars.RELEASE_PUBLIC_BASE_URL }}
+          RELEASE_ROOT_DOMAIN: ${{ vars.RELEASE_ROOT_DOMAIN }}
+          AUTH_GATE_ENABLED: 'true'
+          AUTH_GATE_PASSWORD: ${{ secrets.AUTH_GATE_PASSWORD }}
+          AUTH_GATE_COOKIE_SECRET: ${{ secrets.AUTH_GATE_COOKIE_SECRET }}
+          MOFU_BOOTSTRAP_GITHUB_TOKEN: ${{ secrets.MOFU_BOOTSTRAP_GITHUB_TOKEN }}
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: root
+          password: ${{ secrets.SERVER_PASSWORD }}
+          envs: DEPLOY_RELEASE_ID,NODE_ENV,PORT,MOFU_ADMIN_TOKEN,MOFU_ADMIN_AUTH_ENABLED,ANALYTICS_ENABLED,ANALYTICS_GEO_PROVIDER,ANALYTICS_GEO_DAILY_LIMIT,IPINFO_TOKEN,MOFU_RELEASE_TOKEN,MOFU_ADMIN_ORIGIN,DB_HOST,DB_PORT,DB_USER,DB_PASSWORD,DB_NAME,DB_SYNCHRONIZE,DB_CONNECT_TIMEOUT_MS,DB_POOL_SIZE,DB_POOL_MAX_IDLE,DB_POOL_IDLE_TIMEOUT_MS,OSS_REGION,OSS_BUCKET,OSS_ACCESS_KEY_ID,OSS_ACCESS_KEY_SECRET,OSS_ENDPOINT,RELEASE_PUBLIC_BASE_URL,RELEASE_ROOT_DOMAIN,AUTH_GATE_ENABLED,AUTH_GATE_PASSWORD,AUTH_GATE_COOKIE_SECRET,MOFU_BOOTSTRAP_GITHUB_TOKEN
+          script: |
+            set -eu
+
+            releases_root="$HOME/mofu-api-releases"
+            release_dir="$releases_root/$DEPLOY_RELEASE_ID"
+            live_path="$HOME/mofu-api"
+            CI_TASK_STORE_PATH="$HOME/mofu-data/ci-tasks.json"
+            SCRIPT_CATEGORY_STORE_PATH="$HOME/mofu-data/script-categories.json"
+            export CI_TASK_STORE_PATH
+            export SCRIPT_CATEGORY_STORE_PATH
+            temp_link="$HOME/.mofu-api-link-$DEPLOY_RELEASE_ID-$$"
+            pm2_snapshot=""
+            previous_target=""
+            legacy_target=""
+            old_process_stopped=false
+            switch_started=false
+            managed_env_names="NODE_ENV PORT MOFU_ADMIN_TOKEN MOFU_ADMIN_AUTH_ENABLED ANALYTICS_ENABLED ANALYTICS_GEO_PROVIDER ANALYTICS_GEO_DAILY_LIMIT IPINFO_TOKEN MOFU_RELEASE_TOKEN MOFU_ADMIN_ORIGIN CI_TASK_STORE_PATH SCRIPT_CATEGORY_STORE_PATH DB_HOST DB_PORT DB_USER DB_USERNAME DB_PASSWORD DB_NAME DB_SYNCHRONIZE DB_CONNECT_TIMEOUT_MS DB_POOL_SIZE DB_POOL_MAX_IDLE DB_POOL_IDLE_TIMEOUT_MS OSS_REGION OSS_BUCKET OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET OSS_ENDPOINT RELEASE_PUBLIC_BASE_URL RELEASE_ROOT_DOMAIN AUTH_GATE_ENABLED AUTH_GATE_PASSWORD AUTH_GATE_COOKIE_SECRET MOFU_BOOTSTRAP_GITHUB_TOKEN"
+
+            write_current_environment() {
+              target_file="$1"
+              DEPLOY_ENV_FILE="$target_file" DEPLOY_ENV_NAMES="$managed_env_names" node <<'NODE'
+            const fs = require('node:fs');
+
+            const names = String(process.env.DEPLOY_ENV_NAMES || '').split(/\s+/).filter(Boolean);
+            const shellQuote = (value) => `'${String(value).replace(/'/g, `'"'"'`)}'`;
+            const lines = names
+              .map((name) => `export ${name}=${shellQuote(process.env[name] || '')}`);
+
+            fs.writeFileSync(process.env.DEPLOY_ENV_FILE, `${lines.join('\n')}\n`, {
+              encoding: 'utf8',
+              mode: 0o600,
+            });
+            NODE
+              chmod 600 "$target_file"
+            }
+
+            capture_pm2_environment() {
+              target_file="$1"
+              if [ -f "$target_file" ]; then
+                return 0
+              fi
+              if ! pm2 describe mofu-api >/dev/null 2>&1; then
+                echo "无法保存上一版本环境：PM2 中不存在 mofu-api，且上一版本没有环境快照" >&2
+                return 1
+              fi
+
+              pm2_snapshot="$release_dir/.pm2-before-switch.json"
+              umask 077
+              pm2 jlist > "$pm2_snapshot"
+              DEPLOY_ENV_FILE="$target_file" DEPLOY_ENV_NAMES="$managed_env_names" PM2_SNAPSHOT_FILE="$pm2_snapshot" node <<'NODE'
+            const fs = require('node:fs');
+
+            const processes = JSON.parse(fs.readFileSync(process.env.PM2_SNAPSHOT_FILE, 'utf8'));
+            const app = processes.find((item) => item && item.name === 'mofu-api');
+            if (!app || !app.pm2_env) {
+              throw new Error('PM2 snapshot does not contain mofu-api');
+            }
+
+            const names = String(process.env.DEPLOY_ENV_NAMES || '').split(/\s+/).filter(Boolean);
+            const shellQuote = (value) => `'${String(value).replace(/'/g, `'"'"'`)}'`;
+            const lines = names
+              .map((name) => `export ${name}=${shellQuote(app.pm2_env[name] ?? '')}`);
+
+            fs.writeFileSync(process.env.DEPLOY_ENV_FILE, `${lines.join('\n')}\n`, {
+              encoding: 'utf8',
+              mode: 0o600,
+            });
+            NODE
+              rm -f "$pm2_snapshot"
+              pm2_snapshot=""
+              chmod 600 "$target_file"
+            }
+
+            load_release_environment() {
+              environment_file="$1"
+              if [ ! -f "$environment_file" ]; then
+                echo "版本环境快照不存在: $environment_file" >&2
+                return 1
+              fi
+
+              for environment_name in $managed_env_names; do
+                unset "$environment_name"
+              done
+              set -a
+              # shellcheck disable=SC1090
+              . "$environment_file"
+              set +a
+            }
+
+            point_live_to() {
+              target_dir="$1"
+              rm -f "$temp_link"
+              ln -s "$target_dir" "$temp_link"
+              node -e "require('node:fs').renameSync(process.argv[1], process.argv[2])" "$temp_link" "$live_path"
+            }
+
+            wait_for_ready() {
+              health_port="${PORT:-2003}"
+              attempt=1
+              while [ "$attempt" -le 20 ]; do
+                if curl --fail --silent --show-error "http://127.0.0.1:$health_port/readyz" >/dev/null; then
+                  return 0
+                fi
+                attempt=$((attempt + 1))
+                sleep 2
+              done
+              return 1
+            }
+
+            run_activation_smoke() {
+              health_port="${PORT:-2003}"
+              api_base="http://127.0.0.1:$health_port/api/v1"
+              admin_authorization_header="Authorization: Bearer $MOFU_ADMIN_TOKEN"
+
+              curl --fail --silent --show-error "http://127.0.0.1:$health_port/health" >/dev/null || return 1
+              case "${MOFU_ADMIN_AUTH_ENABLED:-true}" in
+                false|0)
+                  admin_session_payload="$(curl --fail --silent --show-error \
+                    "$api_base/admin/session")" || return 1
+                  if ! printf '%s' "$admin_session_payload" | command node -e '
+                    try {
+                      const body = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+                      if (body?.code !== 0
+                        || body?.data?.authenticated !== true
+                        || body?.data?.authRequired !== false) process.exit(1);
+                    } catch { process.exit(1); }
+                  '; then
+                    echo "管理员鉴权关闭状态未生效" >&2
+                    return 1
+                  fi
+                  curl --fail --silent --show-error "$api_base/releases/projects/overview" >/dev/null || return 1
+                  ;;
+                *)
+                  anonymous_admin_status="$(curl --silent --show-error --output /dev/null \
+                    --write-out '%{http_code}' "$api_base/admin/session")" || return 1
+                  if [ "$anonymous_admin_status" != "401" ]; then
+                    echo "管理员接口匿名鉴权异常: HTTP $anonymous_admin_status" >&2
+                    return 1
+                  fi
+                  admin_session_payload="$(curl --fail --silent --show-error \
+                    --header "$admin_authorization_header" \
+                    "$api_base/admin/session")" || return 1
+                  if ! printf '%s' "$admin_session_payload" | command node -e '
+                    try {
+                      const body = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+                      if (body?.code !== 0
+                        || body?.data?.authenticated !== true
+                        || body?.data?.authRequired !== true) process.exit(1);
+                    } catch { process.exit(1); }
+                  '; then
+                    echo "管理员鉴权开启状态未生效" >&2
+                    return 1
+                  fi
+                  curl --fail --silent --show-error \
+                    --header "$admin_authorization_header" \
+                    "$api_base/releases/projects/overview" >/dev/null || return 1
+                  ;;
+              esac
+
+              script_library_payload="$(curl --fail --silent --show-error \
+                --header "$admin_authorization_header" \
+                "$api_base/script-library")" || return 1
+              if ! printf '%s' "$script_library_payload" | command node -e '
+                try {
+                  const body = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+                  if (body?.code !== 0 || !Array.isArray(body?.data) || body.data.length === 0) {
+                    process.exit(1);
+                  }
+                  const rows = body.data.map((script) => {
+                    const id = Number(script?.id);
+                    const name = String(script?.name || "").trim();
+                    const category = String(script?.category || "").trim();
+                    if (!Number.isSafeInteger(id) || id <= 0 || !name || !category) process.exit(1);
+                    return `${id}:${name}=${category}`;
+                  });
+                  console.log(`Script categories verified (${rows.length}): ${rows.join(" | ")}`);
+                } catch { process.exit(1); }
+              '; then
+                echo "脚本分类完整性校验失败" >&2
+                return 1
+              fi
+
+              release_status="$(curl --silent --show-error --output /dev/null \
+                --write-out '%{http_code}' --request POST \
+                "$api_base/releases/builds/reserve")" || return 1
+              if [ "$release_status" != "401" ]; then
+                echo "发布接口匿名鉴权异常: HTTP $release_status" >&2
+                return 1
+              fi
+
+              case "${ANALYTICS_ENABLED:-false}" in
+                true|1)
+                  node "$release_dir/dist/scripts/check-analytics-readiness.js" || return 1
+                  ;;
+              esac
+            }
+
+            run_release_migrations() {
+              request_key_migration_script="$release_dir/dist/scripts/migrate-release-request-key.js"
+              project_release_policy_migration_script="$release_dir/dist/scripts/migrate-project-release-policy.js"
+              migration_scripts=("$request_key_migration_script" "$project_release_policy_migration_script")
+              case "${ANALYTICS_ENABLED:-false}" in
+                true|1) migration_scripts+=("$release_dir/dist/scripts/migrate-analytics.js") ;;
+              esac
+
+              for migration_script in "${migration_scripts[@]}"; do
+                if [ ! -f "$migration_script" ] || [ -L "$migration_script" ]; then
+                  echo "发布迁移产物不存在或不是实体文件: $migration_script" >&2
+                  return 1
+                fi
+              done
+
+              for migration_script in "${migration_scripts[@]}"; do
+                # Deploy has runtime credentials only. Schema changes happen out of band through
+                # a separately reviewed controlled DDL path; activation only verifies readiness.
+                if ! node "$migration_script" --check; then
+                  echo "数据库结构校验失败；请先通过受控 DDL 完成迁移" >&2
+                  return 1
+                fi
+              done
+            }
+
+            wait_for_old_process_exit() {
+              attempt=1
+              while [ "$attempt" -le 20 ]; do
+                process_id="$(pm2 pid mofu-api 2>/dev/null | tr -d '[:space:]' || true)"
+                if [ -z "$process_id" ]; then
+                  # Let MySQL observe the closed client connections before the schema checks.
+                  sleep 2
+                  return 0
+                fi
+                case "$process_id" in
+                  *[!0]*) ;;
+                  *)
+                    # Multiple stopped cluster workers can be reported as more than one zero.
+                    sleep 2
+                    return 0
+                    ;;
+                esac
+                attempt=$((attempt + 1))
+                sleep 1
+              done
+
+              echo "旧版 mofu-api 未在预期时间内完全停止" >&2
+              return 1
+            }
+
+            quiesce_old_process() {
+              if ! pm2 describe mofu-api >/dev/null 2>&1; then
+                return 0
+              fi
+              if [ -z "$previous_target" ] || [ ! -d "$previous_target" ]; then
+                echo "无法停止旧版：缺少可恢复的旧 target" >&2
+                return 1
+              fi
+
+              # Mark recovery as required before issuing stop: even a partially failed stop must
+              # restore the known-good target and environment rather than proceeding to checks.
+              old_process_stopped=true
+              pm2 stop mofu-api || return 1
+              wait_for_old_process_exit
+            }
+
+            wait_for_rollback_ready() {
+              health_port="${PORT:-2003}"
+              attempt=1
+              while [ "$attempt" -le 20 ]; do
+                if curl --fail --silent --show-error "http://127.0.0.1:$health_port/readyz" >/dev/null; then
+                  return 0
+                fi
+                if curl --fail --silent --show-error "http://127.0.0.1:$health_port/health" >/dev/null \
+                  && curl --fail --silent --show-error "http://127.0.0.1:$health_port/api/v1/releases/projects/overview" >/dev/null; then
+                  return 0
+                fi
+                attempt=$((attempt + 1))
+                sleep 2
+              done
+              return 1
+            }
+
+            rollback() {
+              original_status="$1"
+              trap - EXIT HUP INT TERM
+              set +e
+              rm -f "$temp_link"
+              if [ -n "$pm2_snapshot" ]; then
+                rm -f "$pm2_snapshot"
+              fi
+
+              if [ "$switch_started" = true ] || [ "$old_process_stopped" = true ]; then
+                echo "部署失败，开始恢复上一版本" >&2
+                if [ -n "$previous_target" ] && [ -d "$previous_target" ]; then
+                  rollback_ready=false
+                  rollback_path_ready=true
+
+                  if [ "$switch_started" = true ] && ! point_live_to "$previous_target"; then
+                    echo "恢复上一版本链接失败，需要人工处理" >&2
+                    rollback_path_ready=false
+                  fi
+                  if [ "$rollback_path_ready" = true ] \
+                    && ! load_release_environment "$previous_target/.deploy-env"; then
+                    echo "加载上一版本环境失败，需要人工处理" >&2
+                    rollback_path_ready=false
+                  fi
+
+                  if [ "$rollback_path_ready" = true ]; then
+                    if pm2 describe mofu-api >/dev/null 2>&1; then
+                      if pm2 restart mofu-api --update-env && wait_for_rollback_ready; then
+                        rollback_ready=true
+                      fi
+                    elif pm2 start "$live_path/dist/app.js" --name mofu-api && wait_for_rollback_ready; then
+                      rollback_ready=true
+                    fi
+                  fi
+
+                  if [ "$rollback_ready" = true ] && pm2 save; then
+                    echo "上一版本已恢复并通过兼容健康检查" >&2
+                  else
+                    pm2 logs mofu-api --lines 50 --nostream || true
+                    echo "上一版本回滚未能完成健康检查 + pm2 save，需要人工处理" >&2
+                  fi
+                elif [ -d "$live_path" ] && [ ! -L "$live_path" ]; then
+                  echo "切换前失败，旧实体目录仍在，保持当前 PM2 进程" >&2
+                else
+                  if [ -L "$live_path" ]; then
+                    rm -f "$live_path"
+                  fi
+                  pm2 delete mofu-api >/dev/null 2>&1 || true
+                  pm2 save || true
+                  echo "没有可恢复的上一版本，已移除失败进程" >&2
+                fi
+              fi
+
+              exit "$original_status"
+            }
+
+            trap 'rollback $?' EXIT
+            trap 'rollback 129' HUP
+            trap 'rollback 130' INT
+            trap 'rollback 143' TERM
+
+            if [ ! -d "$release_dir" ] || [ -L "$release_dir" ]; then
+              echo "待发布目录不存在或不是实体目录: $release_dir" >&2
+              exit 1
+            fi
+
+            cd "$release_dir"
+            npm ci --omit=dev --ignore-scripts
+            node -e "require('./dist/config/env.js').loadEnvironment()"
+            write_current_environment "$release_dir/.deploy-env"
+            load_release_environment "$release_dir/.deploy-env"
+
+            if [ -L "$live_path" ]; then
+              previous_target="$(readlink -f "$live_path")"
+              if [ ! -d "$previous_target" ]; then
+                echo "当前版本链接目标不存在: $previous_target" >&2
+                exit 1
+              fi
+              capture_pm2_environment "$previous_target/.deploy-env"
+            elif [ -d "$live_path" ]; then
+              previous_target="$live_path"
+              legacy_target="$releases_root/legacy-$DEPLOY_RELEASE_ID"
+              if [ -e "$legacy_target" ]; then
+                echo "旧版本迁移目标已存在: $legacy_target" >&2
+                exit 1
+              fi
+              capture_pm2_environment "$previous_target/.deploy-env"
+            elif [ -e "$live_path" ]; then
+              echo "当前发布入口既不是目录也不是符号链接: $live_path" >&2
+              exit 1
+            fi
+
+            quiesce_old_process
+            run_release_migrations
+
+            if [ -n "$legacy_target" ]; then
+              mv "$live_path" "$legacy_target"
+              previous_target="$legacy_target"
+              switch_started=true
+            fi
+
+            switch_started=true
+            point_live_to "$release_dir"
+            load_release_environment "$release_dir/.deploy-env"
+
+            if pm2 describe mofu-api >/dev/null 2>&1; then
+              pm2 restart mofu-api --update-env
+            else
+              pm2 start "$live_path/dist/app.js" --name mofu-api
+            fi
+
+            if ! wait_for_ready; then
+              pm2 logs mofu-api --lines 50 --nostream || true
+              exit 1
+            fi
+
+            if ! run_activation_smoke; then
+              echo "切流 smoke 检查失败，开始回滚" >&2
+              pm2 logs mofu-api --lines 50 --nostream || true
+              exit 1
+            fi
+
+            pm2 save
+            trap - EXIT HUP INT TERM
+            rm -f "$temp_link"

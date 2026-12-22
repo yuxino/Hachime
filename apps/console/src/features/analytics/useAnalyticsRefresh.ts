@@ -1,0 +1,25 @@
+import { hashKey, useIsFetching, useQueryClient } from '@tanstack/react-query';
+import type { AnalyticsDashboardFilters } from '../../types';
+
+/** Refresh the aggregate and the visits/funnel currently shown for this scope. */
+export function useAnalyticsRefresh(filters: AnalyticsDashboardFilters, refetchSnapshot: () => Promise<unknown>) {
+  const client = useQueryClient();
+  const behaviorKey = ['analytics-behavior', filters];
+  const funnelQueries = { queryKey: ['analytics-funnel'], predicate: (query: { queryKey: readonly unknown[] }) => hashKey([query.queryKey[1]]) === hashKey([filters]) };
+  const browsersQueries = { queryKey: ['analytics-browsers'], predicate: (query: { queryKey: readonly unknown[] }) => hashKey([query.queryKey[1]]) === hashKey([filters]) };
+  const visitorQueries = { queryKey: ['analytics-visitor'], predicate: (query: { queryKey: readonly unknown[] }) => { const scope = query.queryKey[1] as { from?: string; to?: string } | undefined; return scope?.from === filters.from && scope?.to === filters.to; } };
+  const browsersFetching = useIsFetching(browsersQueries);
+  const visitorsFetching = useIsFetching(visitorQueries);
+  const behaviorFetching = useIsFetching({ queryKey: behaviorKey, exact: true });
+  const funnelFetching = useIsFetching(funnelQueries);
+  return {
+    isFetching: behaviorFetching + funnelFetching + browsersFetching + visitorsFetching > 0,
+    refresh: () => Promise.all([
+      refetchSnapshot(),
+      client.invalidateQueries({ queryKey: behaviorKey, exact: true }),
+      client.invalidateQueries(funnelQueries),
+      client.invalidateQueries(browsersQueries),
+      client.invalidateQueries(visitorQueries),
+    ]),
+  };
+}

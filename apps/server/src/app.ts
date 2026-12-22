@@ -1,0 +1,219 @@
+import 'reflect-metadata';
+import fs from 'node:fs';
+import path from 'node:path';
+import express, { Request, Response, NextFunction } from 'express';
+import { AppDataSource, ensureDataSourceInitialized } from './config/database';
+import { getEnvironment } from './config/env';
+import { getOrCreateRuntimeSetupToken } from './config/instance-config';
+import { getReleaseRootDomain } from './config/release';
+import { ReleaseStateConflictError } from './config/release-state';
+import { DispatchCorrelationError } from './utils/github-workflow';
+import { createControlPlaneAuth } from './middleware/control-plane-auth';
+import { createCorsMiddleware } from './middleware/cors';
+import { domainBindingService } from './services/domain-binding.service';
+import { createReadinessHandler, livenessHandler } from './middleware/health';
+import routes from './routes';
+import { createGithubReleaseRouter } from './routes/github-release';
+import { createSetupRouter } from './routes/setup';
+import { ciTaskService } from './services/ci-task.service';
+import { resolveLocalObjectPath } from './services/storage-driver.service';
+import { errorResponse } from './utils/response';
+import { ProjectReleasePolicyError } from './services/project-release-policy.service';
+import { ProjectReleaseLockBusyError } from './utils/project-release-lock';
+
+export const app = express();
+// Only a reverse proxy connected over loopback may influence req.ip. Express walks the
+// X-Forwarded-For chain from right to left, so client-supplied entries before the real peer
+// cannot create a fresh rate-limit identity.
+app.set('trust proxy', 'loopback');
+const initialEnvironment = getEnvironment();
+
+app.use(
+  createCorsMiddleware({
+    adminOrigin: initialEnvironment.adminOrigin,
+    rootDomain: getReleaseRootDomain(),
+    development: initialEnvironment.nodeEnv !== 'production',
+    isBoundHost: async (hostname) => {
+      if (getEnvironment().setupRequired) return false;
+      return Boolean(await domainBindingService.resolveProjectByHost(hostname));
+    },
+  }),
+);
+
+const readinessHandler = createReadinessHandler(async () => {
+  if (getEnvironment().setupRequired) {
+    return;
+  }
+  await ensureDataSourceInitialized();
+  await AppDataSource.query('SELECT 1');
+});
+
+app.get(['/livez', '/api/v1/livez'], livenessHandler);
+app.get(['/readyz', '/api/v1/readyz', '/health', '/api/v1/health'], readinessHandler);
+
+// Serve local-disk release artifacts when STORAGE_DRIVER=local
+app.get('/__local-releases/*', (req, res) => {
+  const env = getEnvironment();
+  if (env.storage.driver !== 'local') {
+    res.sendStatus(404);
+    return;
+  }
+  try {
+    const rawRelative = req.path.slice('/__local-releases/'.length);
+    const decoded = decodeURIComponent(rawRelative);
+    const targetPath = resolveLocalObjectPath(env.storage.localRootDir, decoded);
+    if (!fs.existsSync(targetPath) || !fs.statSync(targetPath).isFile()) {
+      res.sendStatus(404);
+      return;
+    }
+    const isEntry = targetPath.endsWith('index.html') || targetPath.endsWith('.json');
+    res.setHeader(
+      'Cache-Control',
+      isEntry ? 'no-store' : 'public, max-age=31536000, immutable',
+    );
+    res.sendFile(targetPath);
+  } catch {
+    res.sendStatus(400);
+  }
+});
+
+app.use(
+  createControlPlaneAuth(() => {
+    const env = getEnvironment();
+    return {
+      adminAuthEnabled: env.adminAuthEnabled,
+      adminToken: env.adminToken,
+      releaseToken: env.releaseToken,
+    };
+  }),
+);
+
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+// Setup wizard API (locked permanently once initialized)
+app.use('/api/v1/setup', createSetupRouter());
+
+// GitHub identities are independently verified inside this exact API-only route.
+app.use('/api/v1/integrations/github-release', createGithubReleaseRouter());
+
+// API 路由
+app.use('/api/v1', routes);
+
+// Bundled Admin Console SPA (used in single-container self-hosted Docker deployments)
+function isConsoleHostRequest(req: Request): boolean {
+  const env = getEnvironment();
+  if (env.setupRequired) return true;
+  const host = (req.get('host') || '').toLowerCase();
+  const hostname = host.split(':')[0];
+  try {
+    const adminHostname = new URL(env.adminOrigin).hostname.toLowerCase();
+    if (hostname === adminHostname) return true;
+  } catch {
+    // ignore malformed origin
+  }
+  const rootDomain = env.releaseRootDomain;
+  if (!rootDomain) return true;
+  if (hostname === rootDomain || hostname === 'localhost' || hostname === '127.0.0.1' || /^\d+\.\d+\.\d+\.\d+$/.test(hostname)) {
+    return true;
+  }
+  return false;
+}
+
+const consoleDistDir = process.env.MOFU_CONSOLE_DIST_DIR?.trim()
+  ? path.resolve(process.env.MOFU_CONSOLE_DIST_DIR.trim())
+  : null;
+
+if (consoleDistDir && fs.existsSync(path.join(consoleDistDir, 'index.html'))) {
+  const consoleStatic = express.static(consoleDistDir, { index: false });
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api/') || !isConsoleHostRequest(req)) {
+      next();
+      return;
+    }
+    consoleStatic(req, res, (err) => {
+      if (err) {
+        next(err);
+        return;
+      }
+      if ((req.method === 'GET' || req.method === 'HEAD') && !path.extname(req.path)) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.sendFile(path.join(consoleDistDir, 'index.html'));
+        return;
+      }
+      next();
+    });
+  });
+}
+
+// 兼容直接把站点根路径代理到 mofu-api 的部署方式。
+// 这样 /foo 这类 history 路由也会复用 routes 里的 SPA / 资源兜底逻辑，
+// 不会落到下面的 JSON 404。
+app.use('/', routes);
+
+// 全局错误处理中间件
+app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+  if (err instanceof ReleaseStateConflictError) {
+    res.status(err.statusCode).json(errorResponse(err.message, err.statusCode));
+    return;
+  }
+  if (err instanceof DispatchCorrelationError) {
+    res.status(err.statusCode).json(errorResponse(err.message, err.statusCode, err.details));
+    return;
+  }
+  if (err instanceof ProjectReleaseLockBusyError) {
+    res.status(err.statusCode).json(errorResponse(err.message, err.statusCode));
+    return;
+  }
+  if (err instanceof ProjectReleasePolicyError) {
+    res.status(err.statusCode).json(errorResponse(err.message, err.statusCode));
+    return;
+  }
+  // Unknown errors may contain credentials in driver messages or URLs. Keep those details
+  // out of both the response and routinely collected logs.
+  console.error('未处理的服务器错误:', { name: err.name });
+  res.status(500).json(errorResponse('服务器内部错误'));
+});
+
+// 404 处理
+app.use((_req: Request, res: Response) => {
+  res.status(404).json({
+    code: 404,
+    message: '接口不存在',
+    data: null,
+  });
+});
+
+async function startServer() {
+  const env = getEnvironment();
+  if (env.setupRequired) {
+    const setupToken = getOrCreateRuntimeSetupToken();
+    console.log('=====================================================');
+    console.log('Mofu 实例尚未初始化，已进入首次启动引导模式');
+    console.log(`请在浏览器打开 http://localhost:${env.port} 完成初始化`);
+    console.log(`一次性 Setup Token: ${setupToken}`);
+    console.log('=====================================================');
+  } else {
+    await Promise.all([
+      ensureDataSourceInitialized(),
+      ciTaskService.initialize(),
+    ]);
+    console.log(
+      `服务依赖初始化成功 (db=${env.database.type}, storage=${env.storage.driver})`,
+    );
+  }
+
+  return app.listen(env.port, () => {
+    console.log(`mofu-api is running on port ${env.port}`);
+    console.log(`API Base URL: http://localhost:${env.port}/api/v1`);
+  });
+}
+
+if (require.main === module) {
+  startServer().catch((error) => {
+    console.error('服务依赖初始化失败，服务未启动:', {
+      name: error instanceof Error ? error.name : 'Error',
+    });
+    process.exitCode = 1;
+  });
+}

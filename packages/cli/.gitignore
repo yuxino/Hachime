@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.release-build.json
+coverage/
+.env.release
+*.log
+.local-fallback/
+.pnpm-store/

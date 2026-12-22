@@ -1,0 +1,93 @@
+name: Promote Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: Project slug to promote
+        required: true
+        default: mofu
+        type: string
+      build_id:
+        description: Reserved build ID to activate
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofu-promote-${{ inputs.project }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Setup Node.js
+        # actions/setup-node v7.0.0
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24'
+
+      - name: Activate candidate and verify runtime
+        env:
+          MOFU_ADMIN_TOKEN: ${{ secrets.MOFU_ADMIN_TOKEN }}
+          RELEASE_PROJECT: ${{ inputs.project }}
+          RELEASE_BUILD_ID: ${{ inputs.build_id }}
+          MOFU_API_BASE_URL: https://mofu-api.example.cn/api/v1/
+        run: |
+          node <<'NODE'
+          const project = String(process.env.RELEASE_PROJECT || '').trim();
+          const buildId = String(process.env.RELEASE_BUILD_ID || '').trim();
+          const token = String(process.env.MOFU_ADMIN_TOKEN || '').trim();
+          const apiBaseUrl = new URL(process.env.MOFU_API_BASE_URL);
+
+          if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(project)) {
+            throw new Error('Project must be a lowercase slug.');
+          }
+          if (!/^[1-9][0-9]*$/.test(buildId)) {
+            throw new Error('Build ID must be a positive integer.');
+          }
+          if (!token) {
+            throw new Error('MOFU_ADMIN_TOKEN is not configured.');
+          }
+
+          async function request(path, init = {}) {
+            const response = await fetch(new URL(path, apiBaseUrl), {
+              ...init,
+              headers: {
+                Accept: 'application/json',
+                Authorization: `Bearer ${token}`,
+                ...init.headers,
+              },
+              signal: AbortSignal.timeout(30_000),
+            });
+            const body = await response.json().catch(() => null);
+            if (!response.ok || body?.code !== 0) {
+              throw new Error(`Mofu API request failed with HTTP ${response.status}: ${body?.message || 'invalid response'}`);
+            }
+            return body.data;
+          }
+
+          const release = await request(
+            `releases/projects/${encodeURIComponent(project)}/builds/${buildId}/activate`,
+            { method: 'POST' },
+          );
+          if (String(release?.id) !== buildId
+            || release?.project !== project
+            || release?.status !== 'active'
+            || release?.isCurrent !== true) {
+            throw new Error('Activation response did not identify the requested current release.');
+          }
+
+          const runtime = await request(`releases/projects/${encodeURIComponent(project)}/runtime`);
+          if (runtime?.version !== release.version
+            || runtime?.status !== 'active'
+            || runtime?.isCurrent !== true) {
+            throw new Error('Production runtime did not switch to the activated version.');
+          }
+
+          console.log(`Production activated: ${project} v${release.version} (build ${buildId}).`);
+          NODE

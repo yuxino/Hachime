@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-disposable-password
+          MYSQL_DATABASE: mofu_analytics_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci-only-disposable-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [apps/server, apps/console, packages/cli]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ${{ matrix.package }}/package-lock.json
+      - name: Install dependencies
+        working-directory: ${{ matrix.package }}
+        run: npm ci
+      - name: Lint
+        working-directory: ${{ matrix.package }}
+        run: npm run lint --if-present
+      - name: Typecheck
+        working-directory: ${{ matrix.package }}
+        run: npm run typecheck --if-present
+      - name: Test
+        working-directory: ${{ matrix.package }}
+        run: npm test
+        env:
+          MOFU_ANALYTICS_TEST_DATABASE: '1'
+          MOFU_ANALYTICS_TEST_USER: root
+          MOFU_ANALYTICS_TEST_PASSWORD: ci-only-disposable-password
+      - name: Build
+        working-directory: ${{ matrix.package }}
+        run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build image
+        run: docker build -t mofu:ci .

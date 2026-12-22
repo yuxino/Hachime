@@ -1,0 +1,14 @@
+# Caddy 自动 HTTPS 配置模板（无需手动申请/续期证书）
+# 把 example.com 替换成你自己的域名；如需泛域名 *.example.com 自动证书，请使用带 DNS 插件的 Caddy
+
+mofu.example.com {
+    reverse_proxy 127.0.0.1:2003
+}
+
+# 单站点示例（或配合 DNS-01 泛域名证书使用 *.example.com）
+# *.example.com {
+#     tls {
+#         dns alidns {env.ALICLOUD_ACCESS_KEY_ID} {env.ALICLOUD_ACCESS_KEY_SECRET}
+#     }
+#     reverse_proxy 127.0.0.1:2003
+# }

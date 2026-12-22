@@ -1,0 +1,761 @@
+name: Release project
+run-name: Release ${{ inputs.project }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: Mofu project slug
+        required: true
+        type: string
+      source_sha:
+        description: Exact 40-character source commit selected by mofu-api
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mofu-project-release-${{ inputs.project }}
+  cancel-in-progress: false
+
+jobs:
+  source-metadata:
+    name: Validate source metadata
+    runs-on: ubuntu-latest
+    outputs:
+      project: ${{ steps.validate-project.outputs.project }}
+      source_repository: ${{ steps.validate-project.outputs.source_repository }}
+      source_sha: ${{ steps.validate-metadata.outputs.source_sha }}
+      template: ${{ steps.validate-metadata.outputs.template }}
+      node_version: ${{ steps.validate-metadata.outputs.node_version }}
+      package_manager: ${{ steps.validate-metadata.outputs.package_manager }}
+      artifact_dir: ${{ steps.validate-metadata.outputs.artifact_dir }}
+
+    steps:
+      - name: Validate project name
+        id: validate-project
+        shell: bash
+        env:
+          INPUT_PROJECT: ${{ inputs.project }}
+          INPUT_SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$INPUT_PROJECT" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+            echo "Invalid project slug" >&2
+            exit 1
+          fi
+          if [[ ! "$INPUT_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Invalid source commit SHA" >&2
+            exit 1
+          fi
+          printf 'project=%s\n' "$INPUT_PROJECT" >> "$GITHUB_OUTPUT"
+          printf 'source_repository=acme-labs/%s\n' "$INPUT_PROJECT" >> "$GITHUB_OUTPUT"
+          printf 'source_sha=%s\n' "$INPUT_SOURCE_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout project metadata
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ steps.validate-project.outputs.source_repository }}
+          ref: ${{ steps.validate-project.outputs.source_sha }}
+          token: ${{ secrets.MOFU_BOOTSTRAP_GITHUB_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            .mofu-build.json
+            package-lock.json
+            pnpm-lock.yaml
+            yarn.lock
+          sparse-checkout-cone-mode: false
+
+      - name: Validate central build contract
+        id: validate-metadata
+        shell: bash
+        env:
+          EXPECTED_SOURCE_SHA: ${{ steps.validate-project.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          node <<'EOF'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const sourceRoot = path.resolve('source');
+          const configPath = path.join(sourceRoot, '.mofu-build.json');
+          const stat = fs.lstatSync(configPath);
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16 * 1024) {
+            throw new Error('.mofu-build.json must be a safe regular file');
+          }
+
+          const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+          const expectedKeys = [
+            'artifactDir',
+            'nodeVersion',
+            'packageManager',
+            'schemaVersion',
+            'template',
+          ];
+          if (
+            !config ||
+            typeof config !== 'object' ||
+            Array.isArray(config) ||
+            JSON.stringify(Object.keys(config).sort()) !== JSON.stringify(expectedKeys)
+          ) {
+            throw new Error('.mofu-build.json has unsupported fields');
+          }
+          if (config.schemaVersion !== 1) {
+            throw new Error('Unsupported central build schema version');
+          }
+          if (!['react-ts', 'vue-ts', 'slidev'].includes(config.template)) {
+            throw new Error('Unsupported central build template');
+          }
+          if (config.nodeVersion !== 22) {
+            throw new Error('Unsupported central build Node.js version');
+          }
+          if (!['npm', 'pnpm', 'yarn'].includes(config.packageManager)) {
+            throw new Error('Unsupported central build package manager');
+          }
+          if (config.artifactDir !== 'dist') {
+            throw new Error('Unsupported central build artifact directory');
+          }
+
+          const lockfiles = {
+            npm: 'package-lock.json',
+            pnpm: 'pnpm-lock.yaml',
+            yarn: 'yarn.lock',
+          };
+          const detected = Object.entries(lockfiles).filter(([, filename]) => {
+            const target = path.join(sourceRoot, filename);
+            if (!fs.existsSync(target)) return false;
+            const lockStat = fs.lstatSync(target);
+            if (!lockStat.isFile() || lockStat.isSymbolicLink()) {
+              throw new Error(`Build lockfile must be a safe regular file: ${filename}`);
+            }
+            return true;
+          });
+          if (detected.length !== 1 || detected[0][0] !== config.packageManager) {
+            throw new Error('Build lockfile does not match the declared package manager');
+          }
+
+          const sourceSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+            cwd: sourceRoot,
+            encoding: 'utf8',
+          }).trim().toLowerCase();
+          if (!/^[0-9a-f]{40}$/.test(sourceSha)) {
+            throw new Error('Unable to resolve an exact source commit');
+          }
+          if (sourceSha !== process.env.EXPECTED_SOURCE_SHA) {
+            throw new Error('Checked out source commit does not match the dispatched commit');
+          }
+
+          const output = [
+            `source_sha=${sourceSha}`,
+            `template=${config.template}`,
+            `node_version=${config.nodeVersion}`,
+            `package_manager=${config.packageManager}`,
+            `artifact_dir=${config.artifactDir}`,
+          ].join('\n');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `${output}\n`);
+          EOF
+
+  reserve:
+    name: Reserve release
+    needs: source-metadata
+    runs-on: ubuntu-latest
+    outputs:
+      project: ${{ steps.reserve.outputs.project }}
+      version: ${{ steps.reserve.outputs.version }}
+      public_url: ${{ steps.reserve.outputs.public-url }}
+      run_attempt: ${{ steps.reserve-provenance.outputs.run_attempt }}
+      state_artifact_id: ${{ steps.upload-state.outputs.artifact-id }}
+
+    steps:
+      - name: Record reserve provenance
+        id: reserve-provenance
+        shell: bash
+        run: echo "run_attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - name: Reserve build in Mofu
+        id: reserve
+        uses: acme-labs/mofu-release@9f677f76701d7dcbc425c1e85b52d35cf7249403
+        env:
+          MOFU_API_BASE_URL: https://mofu-api.example.cn/api/v1
+          MOFU_API_TIMEOUT_MS: '30000'
+          MOFU_API_RETRIES: '5'
+          MOFU_RELEASE_TOKEN: ${{ secrets.MOFU_RELEASE_TOKEN }}
+          MOFU_SOURCE_REPOSITORY: ${{ needs.source-metadata.outputs.source_repository }}
+          MOFU_SOURCE_REF: refs/heads/main
+          MOFU_SOURCE_SHA: ${{ needs.source-metadata.outputs.source_sha }}
+        with:
+          command: reserve
+          project: ${{ needs.source-metadata.outputs.project }}
+          dir: dist
+
+      - name: Validate reserved release state
+        shell: bash
+        env:
+          EXPECTED_PROJECT: ${{ needs.source-metadata.outputs.project }}
+          EXPECTED_VERSION: ${{ steps.reserve.outputs.version }}
+          EXPECTED_PUBLIC_URL: ${{ steps.reserve.outputs.public-url }}
+          EXPECTED_SOURCE_REPOSITORY: ${{ needs.source-metadata.outputs.source_repository }}
+          EXPECTED_SOURCE_SHA: ${{ needs.source-metadata.outputs.source_sha }}
+          EXPECTED_RUN_ID: ${{ github.run_id }}
+          EXPECTED_RUN_ATTEMPT: ${{ steps.reserve-provenance.outputs.run_attempt }}
+        run: |
+          set -euo pipefail
+          node <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const source = path.resolve('.release-build.json');
+          const stat = fs.lstatSync(source);
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 64 * 1024) {
+            throw new Error('Reserved release state is not a safe regular file');
+          }
+          const state = JSON.parse(fs.readFileSync(source, 'utf8'));
+          const reserved = state && state.reservedBuild;
+          const buildInfo = state && state.buildInfo;
+          const github = buildInfo && buildInfo.github;
+          const expectedRunUrl = `https://github.com/acme-labs/mofu-api/actions/runs/${process.env.EXPECTED_RUN_ID}`;
+          const validId = reserved && ['string', 'number'].includes(typeof reserved.id)
+            && String(reserved.id).trim();
+          const version = Number(reserved && reserved.version);
+          let publicUrl;
+          try {
+            publicUrl = new URL(String(reserved && reserved.publicUrl || ''));
+          } catch {
+            throw new Error('Reserved release public URL is invalid');
+          }
+          const validPublicUrl = publicUrl.protocol === 'https:'
+            && !publicUrl.username
+            && !publicUrl.password
+            && !publicUrl.search
+            && !publicUrl.hash;
+          if (
+            !state || typeof state !== 'object' || state.phase !== 'reserved' ||
+            state.project !== process.env.EXPECTED_PROJECT ||
+            !reserved || reserved.project !== process.env.EXPECTED_PROJECT || !validId ||
+            !Number.isSafeInteger(version) || version <= 0 ||
+            String(version) !== process.env.EXPECTED_VERSION ||
+            String(reserved.publicUrl || '').replace(/\/$/, '')
+              !== String(process.env.EXPECTED_PUBLIC_URL || '').replace(/\/$/, '') ||
+            !validPublicUrl ||
+            !String(reserved.ossPrefix || '').trim() ||
+            !String(reserved.ossBucket || '').trim() ||
+            !String(reserved.ossRegion || '').trim() ||
+            !buildInfo || buildInfo.project !== process.env.EXPECTED_PROJECT ||
+            buildInfo.sourceRepository !== process.env.EXPECTED_SOURCE_REPOSITORY ||
+            buildInfo.gitBranch !== 'refs/heads/main' ||
+            buildInfo.gitCommit !== process.env.EXPECTED_SOURCE_SHA ||
+            !github || github.repository !== 'acme-labs/mofu-api' ||
+            String(github.runId || '') !== process.env.EXPECTED_RUN_ID ||
+            String(github.runAttempt || '') !== process.env.EXPECTED_RUN_ATTEMPT ||
+            github.runUrl !== expectedRunUrl
+          ) {
+            throw new Error('Reserved release state does not match this workflow run');
+          }
+          EOF
+
+      - name: Preserve reserved release state
+        id: upload-state
+        if: ${{ always() && steps.reserve.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mofu-project-reserve-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .release-build.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 1
+
+  build:
+    name: Build ${{ needs.source-metadata.outputs.project }}
+    timeout-minutes: 25
+    needs:
+      - source-metadata
+      - reserve
+    runs-on: ubuntu-latest
+    outputs:
+      build_artifact_id: ${{ steps.upload-build.outputs.artifact-id }}
+
+    steps:
+      - name: Checkout exact source commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ needs.source-metadata.outputs.source_repository }}
+          ref: ${{ needs.source-metadata.outputs.source_sha }}
+          token: ${{ secrets.MOFU_BOOTSTRAP_GITHUB_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify exact source commit
+        shell: bash
+        working-directory: source
+        env:
+          EXPECTED_SOURCE_SHA: ${{ needs.source-metadata.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          actual_sha="$(git rev-parse HEAD | tr '[:upper:]' '[:lower:]')"
+          test "$actual_sha" = "$EXPECTED_SOURCE_SHA"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: ${{ needs.source-metadata.outputs.node_version }}
+
+      - name: Install dependencies
+        shell: bash
+        working-directory: source
+        env:
+          PACKAGE_MANAGER: ${{ needs.source-metadata.outputs.package_manager }}
+        run: |
+          set -euo pipefail
+          case "$PACKAGE_MANAGER" in
+            npm)
+              npm ci --ignore-scripts
+              ;;
+            pnpm)
+              corepack pnpm install --frozen-lockfile --ignore-scripts
+              ;;
+            yarn)
+              YARN_ENABLE_SCRIPTS=false corepack yarn install --immutable
+              ;;
+            *)
+              echo "Unsupported package manager" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Check and test project
+        shell: bash
+        working-directory: source
+        env:
+          CI: 'true'
+          PACKAGE_MANAGER: ${{ needs.source-metadata.outputs.package_manager }}
+        run: |
+          node <<'NODE'
+          const { readFileSync } = require('node:fs');
+          const { spawnSync } = require('node:child_process');
+          const { scripts = {} } = JSON.parse(readFileSync('package.json', 'utf8'));
+          const manager = process.env.PACKAGE_MANAGER;
+          const checks = [scripts.check ? 'check' : scripts.lint ? 'lint' : null, scripts.test ? 'test' : null].filter(Boolean);
+          for (const script of checks) {
+            const command = manager === 'npm' ? 'npm' : 'corepack';
+            const args = manager === 'npm' ? ['run', script] : [manager, 'run', script];
+            console.log(`Running ${script}`);
+            const result = spawnSync(command, args, { stdio: 'inherit', env: process.env });
+            if (result.error || result.status !== 0) process.exit(result.status || 1);
+          }
+          NODE
+
+      - name: Build project
+        shell: bash
+        working-directory: source
+        env:
+          CI: 'true'
+          PACKAGE_MANAGER: ${{ needs.source-metadata.outputs.package_manager }}
+          BUILD_VERSION: ${{ needs.reserve.outputs.version }}
+          RELEASE_PROJECT: ${{ needs.source-metadata.outputs.project }}
+          BUILD_PUBLIC_BASE_URL: ${{ needs.reserve.outputs.public_url }}
+        run: |
+          set -euo pipefail
+          case "$PACKAGE_MANAGER" in
+            npm)
+              npm run build -- --base ./
+              ;;
+            pnpm)
+              corepack pnpm run build -- --base ./
+              ;;
+            yarn)
+              corepack yarn run build -- --base ./
+              ;;
+            *)
+              echo "Unsupported package manager" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Validate build artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const root = path.resolve('source', 'dist');
+          const pending = [root];
+          let entries = 0;
+          let files = 0;
+          let totalBytes = 0;
+          let hasIndex = false;
+          const MAX_FILES = 50_000;
+          const MAX_BYTES = 2 * 1024 * 1024 * 1024;
+
+          while (pending.length > 0) {
+            const current = pending.pop();
+            const stat = fs.lstatSync(current);
+            entries += 1;
+            if (stat.isSymbolicLink()) {
+              throw new Error(`Build artifact contains a symbolic link: ${current}`);
+            }
+            if (stat.isFile()) {
+              files += 1;
+              totalBytes += stat.size;
+              if (path.relative(root, current) === 'index.html') hasIndex = true;
+            } else if (stat.isDirectory()) {
+              for (const child of fs.readdirSync(current)) {
+                const normalized = child.toLowerCase();
+                if (/[\u0000-\u001f\u007f]/.test(child)) {
+                  throw new Error(`Build artifact contains a control character in a path: ${child}`);
+                }
+                if (normalized === '.git' || normalized === '.release-build.json') {
+                  throw new Error(`Build artifact contains forbidden metadata: ${path.join(current, child)}`);
+                }
+                pending.push(path.join(current, child));
+              }
+            } else {
+              throw new Error(`Build artifact contains a special file: ${current}`);
+            }
+            if (entries > MAX_FILES || totalBytes > MAX_BYTES) {
+              throw new Error('Build artifact exceeds the safety limit');
+            }
+          }
+
+          if (files === 0) throw new Error('Build artifact is empty');
+          if (!hasIndex) throw new Error('Build artifact is missing dist/index.html');
+          EOF
+
+      - name: Upload validated build artifact
+        id: upload-build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mofu-project-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: source/dist
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Release ${{ needs.source-metadata.outputs.project }}
+    needs:
+      - source-metadata
+      - reserve
+      - build
+    runs-on: ubuntu-latest
+    outputs:
+      state_present: ${{ steps.inspect-state.outputs.present }}
+      failure_state_artifact_id: ${{ steps.upload-failure-state.outputs.artifact-id }}
+
+    steps:
+      - name: Setup Node.js for validation
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 22
+
+      - name: Download reserved release state
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.reserve.outputs.state_artifact_id }}
+          path: .mofu-release-reserve-state
+          merge-multiple: true
+
+      - name: Validate reserved release state
+        shell: bash
+        env:
+          EXPECTED_PROJECT: ${{ needs.source-metadata.outputs.project }}
+          EXPECTED_VERSION: ${{ needs.reserve.outputs.version }}
+          EXPECTED_PUBLIC_URL: ${{ needs.reserve.outputs.public_url }}
+          EXPECTED_REPOSITORY: acme-labs/mofu-api
+          EXPECTED_SOURCE_REPOSITORY: ${{ needs.source-metadata.outputs.source_repository }}
+          EXPECTED_SOURCE_SHA: ${{ needs.source-metadata.outputs.source_sha }}
+          EXPECTED_RUN_ID: ${{ github.run_id }}
+          EXPECTED_RUN_ATTEMPT: ${{ needs.reserve.outputs.run_attempt }}
+        run: |
+          set -euo pipefail
+          node <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const stateDir = path.resolve('.mofu-release-reserve-state');
+          const entries = fs.readdirSync(stateDir);
+          if (entries.length !== 1 || entries[0] !== '.release-build.json') {
+            throw new Error('Reserved release state artifact has unexpected contents');
+          }
+          const source = path.join(stateDir, '.release-build.json');
+          const stat = fs.lstatSync(source);
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 64 * 1024) {
+            throw new Error('Reserved release state artifact is not a safe regular file');
+          }
+
+          const state = JSON.parse(fs.readFileSync(source, 'utf8'));
+          const reserved = state && state.reservedBuild;
+          const buildInfo = state && state.buildInfo;
+          const github = buildInfo && buildInfo.github;
+          const normalizeUrl = (value) => String(value || '').trim().replace(/\/$/, '');
+          const expectedRunUrl = `https://github.com/${process.env.EXPECTED_REPOSITORY}/actions/runs/${process.env.EXPECTED_RUN_ID}`;
+          const validId = reserved && ['string', 'number'].includes(typeof reserved.id)
+            && String(reserved.id).trim();
+          if (
+            !state || typeof state !== 'object' ||
+            state.phase !== 'reserved' ||
+            String(state.project || '') !== process.env.EXPECTED_PROJECT ||
+            !reserved || String(reserved.project || '') !== process.env.EXPECTED_PROJECT ||
+            !validId ||
+            String(reserved.version || '') !== process.env.EXPECTED_VERSION ||
+            normalizeUrl(reserved.publicUrl) !== normalizeUrl(process.env.EXPECTED_PUBLIC_URL) ||
+            !String(reserved.ossPrefix || '').trim() ||
+            !String(reserved.ossBucket || '').trim() ||
+            !String(reserved.ossRegion || '').trim() ||
+            !buildInfo || buildInfo.project !== process.env.EXPECTED_PROJECT ||
+            buildInfo.sourceRepository !== process.env.EXPECTED_SOURCE_REPOSITORY ||
+            buildInfo.gitBranch !== 'refs/heads/main' ||
+            buildInfo.gitCommit !== process.env.EXPECTED_SOURCE_SHA ||
+            !github || github.repository !== process.env.EXPECTED_REPOSITORY ||
+            String(github.runId || '') !== process.env.EXPECTED_RUN_ID ||
+            String(github.runAttempt || '') !== process.env.EXPECTED_RUN_ATTEMPT ||
+            github.runUrl !== expectedRunUrl
+          ) {
+            throw new Error('Reserved release state does not match this workflow run');
+          }
+          fs.copyFileSync(source, path.resolve('.release-build.json'), fs.constants.COPYFILE_EXCL);
+          EOF
+
+      - name: Download build artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.build.outputs.build_artifact_id }}
+          path: dist
+          merge-multiple: true
+
+      - name: Validate downloaded build artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const root = path.resolve('dist');
+          const pending = [root];
+          let entries = 0;
+          let files = 0;
+          let totalBytes = 0;
+          let hasIndex = false;
+          const MAX_FILES = 50_000;
+          const MAX_BYTES = 2 * 1024 * 1024 * 1024;
+
+          while (pending.length > 0) {
+            const current = pending.pop();
+            const stat = fs.lstatSync(current);
+            entries += 1;
+            if (stat.isSymbolicLink()) {
+              throw new Error(`Downloaded artifact contains a symbolic link: ${current}`);
+            }
+            if (stat.isFile()) {
+              files += 1;
+              totalBytes += stat.size;
+              if (path.relative(root, current) === 'index.html') hasIndex = true;
+            } else if (stat.isDirectory()) {
+              for (const child of fs.readdirSync(current)) {
+                const normalized = child.toLowerCase();
+                if (/[\u0000-\u001f\u007f]/.test(child)) {
+                  throw new Error(`Downloaded artifact contains a control character in a path: ${child}`);
+                }
+                if (normalized === '.git' || normalized === '.release-build.json') {
+                  throw new Error(`Downloaded artifact contains forbidden metadata: ${path.join(current, child)}`);
+                }
+                pending.push(path.join(current, child));
+              }
+            } else {
+              throw new Error(`Downloaded artifact contains a special file: ${current}`);
+            }
+            if (entries > MAX_FILES || totalBytes > MAX_BYTES) {
+              throw new Error('Downloaded artifact exceeds the safety limit');
+            }
+          }
+
+          if (files === 0) throw new Error('Downloaded artifact is empty');
+          if (!hasIndex) throw new Error('Downloaded artifact is missing dist/index.html');
+          EOF
+
+      - name: Release artifact
+        id: release
+        uses: acme-labs/mofu-release@9f677f76701d7dcbc425c1e85b52d35cf7249403
+        env:
+          MOFU_API_BASE_URL: https://mofu-api.example.cn/api/v1
+          MOFU_API_TIMEOUT_MS: '30000'
+          MOFU_API_RETRIES: '5'
+          MOFU_RELEASE_TOKEN: ${{ secrets.MOFU_RELEASE_TOKEN }}
+          MOFU_SOURCE_REPOSITORY: ${{ needs.source-metadata.outputs.source_repository }}
+          MOFU_SOURCE_REF: refs/heads/main
+          MOFU_SOURCE_SHA: ${{ needs.source-metadata.outputs.source_sha }}
+        with:
+          command: release
+          project: ${{ needs.source-metadata.outputs.project }}
+          dir: dist
+
+      - name: Inspect remaining release state
+        id: inspect-state
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          if [ -f .release-build.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Preserve post-release state
+        id: upload-failure-state
+        if: ${{ always() && steps.inspect-state.outputs.present == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mofu-project-final-state-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .release-build.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  report-failure:
+    name: Report release failure
+    needs:
+      - source-metadata
+      - reserve
+      - build
+      - release
+    if: ${{ always() && needs.source-metadata.result == 'success' && needs.release.result != 'success' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup Node.js for validation
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 22
+
+      - name: Download post-release state
+        id: download-final-state
+        if: ${{ needs.release.outputs.state_present == 'true' && needs.release.outputs.failure_state_artifact_id != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.release.outputs.failure_state_artifact_id }}
+          path: .mofu-release-final-state
+          merge-multiple: true
+
+      - name: Download reserved release state
+        id: download-reserve-state
+        if: ${{ needs.reserve.outputs.state_artifact_id != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.reserve.outputs.state_artifact_id }}
+          path: .mofu-release-reserve-state
+          merge-multiple: true
+
+      - name: Select and validate failure state
+        shell: bash
+        env:
+          FINAL_STATE_EXPECTED: ${{ needs.release.outputs.state_present }}
+          RELEASE_RESULT: ${{ needs.release.result }}
+          EXPECTED_PROJECT: ${{ needs.source-metadata.outputs.project }}
+          EXPECTED_REPOSITORY: acme-labs/mofu-api
+          EXPECTED_SOURCE_REPOSITORY: ${{ needs.source-metadata.outputs.source_repository }}
+          EXPECTED_SOURCE_SHA: ${{ needs.source-metadata.outputs.source_sha }}
+          EXPECTED_RUN_ID: ${{ github.run_id }}
+          EXPECTED_RUN_ATTEMPT: ${{ needs.reserve.outputs.run_attempt }}
+        run: |
+          set -euo pipefail
+          node <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const finalState = path.resolve('.mofu-release-final-state', '.release-build.json');
+          const reserveState = path.resolve('.mofu-release-reserve-state', '.release-build.json');
+          const finalExists = fs.existsSync(finalState);
+          if (process.env.FINAL_STATE_EXPECTED === 'true' && !finalExists) {
+            throw new Error(
+              'Post-release state was expected but could not be recovered; refusing an unsafe failure write-back',
+            );
+          }
+          if (process.env.RELEASE_RESULT !== 'skipped' && !finalExists) {
+            throw new Error(
+              'Release job was not skipped but its post-release state is unavailable; refusing to use stale reserve state',
+            );
+          }
+          const source = finalExists ? finalState : (fs.existsSync(reserveState) ? reserveState : null);
+          if (!source) {
+            console.log('No local release state was recovered; fail-pending will recover by GitHub Run ID');
+            process.exit(0);
+          }
+
+          const stateDir = path.dirname(source);
+          const entries = fs.readdirSync(stateDir);
+          if (entries.length !== 1 || entries[0] !== '.release-build.json') {
+            throw new Error('Release state artifact has unexpected contents');
+          }
+          const stat = fs.lstatSync(source);
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 64 * 1024) {
+            throw new Error('Release state artifact is not a safe regular file');
+          }
+
+          const state = JSON.parse(fs.readFileSync(source, 'utf8'));
+          const reserved = state && state.reservedBuild;
+          const buildInfo = state && state.buildInfo;
+          const github = buildInfo && buildInfo.github;
+          const expectedRunUrl = `https://github.com/${process.env.EXPECTED_REPOSITORY}/actions/runs/${process.env.EXPECTED_RUN_ID}`;
+          const validId = reserved && ['string', 'number'].includes(typeof reserved.id)
+            && String(reserved.id).trim();
+          const validPhase = state && (state.phase === 'reserved' || state.phase === 'finalize-attempted');
+          const finalizeBuildInfo = state && state.finalizePayload && state.finalizePayload.buildInfo;
+          const validFinalizePayload = state && state.phase !== 'finalize-attempted' || (
+            finalizeBuildInfo &&
+            finalizeBuildInfo.project === process.env.EXPECTED_PROJECT &&
+            finalizeBuildInfo.sourceRepository === process.env.EXPECTED_SOURCE_REPOSITORY &&
+            finalizeBuildInfo.gitBranch === 'refs/heads/main' &&
+            finalizeBuildInfo.gitCommit === process.env.EXPECTED_SOURCE_SHA &&
+            finalizeBuildInfo.github &&
+            finalizeBuildInfo.github.repository === process.env.EXPECTED_REPOSITORY &&
+            String(finalizeBuildInfo.github.runId || '') === process.env.EXPECTED_RUN_ID &&
+            String(finalizeBuildInfo.github.runAttempt || '') === process.env.EXPECTED_RUN_ATTEMPT &&
+            finalizeBuildInfo.github.runUrl === expectedRunUrl &&
+            Number.isSafeInteger(finalizeBuildInfo.fileCount) &&
+            finalizeBuildInfo.fileCount > 0
+          );
+          if (
+            !state || typeof state !== 'object' ||
+            !validPhase ||
+            String(state.project || '') !== process.env.EXPECTED_PROJECT ||
+            !reserved || String(reserved.project || '') !== process.env.EXPECTED_PROJECT || !validId ||
+            !String(reserved.version || '').trim() || !String(reserved.ossPrefix || '').trim() ||
+            !buildInfo || buildInfo.project !== process.env.EXPECTED_PROJECT ||
+            buildInfo.sourceRepository !== process.env.EXPECTED_SOURCE_REPOSITORY ||
+            buildInfo.gitBranch !== 'refs/heads/main' ||
+            buildInfo.gitCommit !== process.env.EXPECTED_SOURCE_SHA ||
+            !github || github.repository !== process.env.EXPECTED_REPOSITORY ||
+            String(github.runId || '') !== process.env.EXPECTED_RUN_ID ||
+            String(github.runAttempt || '') !== process.env.EXPECTED_RUN_ATTEMPT ||
+            github.runUrl !== expectedRunUrl ||
+            !validFinalizePayload
+          ) {
+            throw new Error('Release state does not match this workflow run');
+          }
+          fs.copyFileSync(source, path.resolve('.release-build.json'), fs.constants.COPYFILE_EXCL);
+          EOF
+
+      - name: Report release failure
+        uses: acme-labs/mofu-release@9f677f76701d7dcbc425c1e85b52d35cf7249403
+        env:
+          MOFU_API_BASE_URL: https://mofu-api.example.cn/api/v1
+          MOFU_API_TIMEOUT_MS: '30000'
+          MOFU_API_RETRIES: '5'
+          MOFU_RELEASE_TOKEN: ${{ secrets.MOFU_RELEASE_TOKEN }}
+          MOFU_SOURCE_REPOSITORY: ${{ needs.source-metadata.outputs.source_repository }}
+          MOFU_SOURCE_REF: refs/heads/main
+          MOFU_SOURCE_SHA: ${{ needs.source-metadata.outputs.source_sha }}
+          RELEASE_FAILURE_REASON: Central project release workflow failed
+        with:
+          command: fail-pending
+          project: ${{ needs.source-metadata.outputs.project }}

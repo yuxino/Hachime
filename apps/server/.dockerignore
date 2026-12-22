@@ -1,0 +1,9 @@
+node_modules
+dist
+data
+.git
+.env
+.deploy-env
+.DS_Store
+test
+coverage

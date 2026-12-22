@@ -1,0 +1,127 @@
+name: mofu-release
+description: Internal artifact release action for mofu
+
+inputs:
+  command:
+    description: release command to run
+    required: false
+    default: release
+  dir:
+    description: artifact directory relative to the caller repository
+    required: false
+    default: dist
+  project:
+    description: explicit mofu project name
+    required: false
+    default: ''
+  no-index-check:
+    description: skip index.html existence check
+    required: false
+    default: 'false'
+  force:
+    description: force overwrite when supported by the CLI
+    required: false
+    default: 'false'
+
+outputs:
+  project:
+    description: resolved mofu project name
+    value: ${{ steps.reserve-info.outputs.project }}
+  version:
+    description: reserved build version
+    value: ${{ steps.reserve-info.outputs.version }}
+  oss-prefix:
+    description: reserved oss prefix
+    value: ${{ steps.reserve-info.outputs.oss-prefix }}
+  public-url:
+    description: resolved public url for the reserved build
+    value: ${{ steps.reserve-info.outputs.public-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js
+      # actions/setup-node v7.0.0
+      uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+      with:
+        node-version: '20'
+
+    - name: Install mofu-release dependencies
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci
+
+    - name: Build mofu-release
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm run build
+
+    - name: Run mofu-release
+      id: run-release
+      shell: bash
+      env:
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_DIR: ${{ inputs.dir }}
+        INPUT_PROJECT: ${{ inputs.project }}
+        INPUT_NO_INDEX_CHECK: ${{ inputs.no-index-check }}
+        INPUT_FORCE: ${{ inputs.force }}
+        MOFU_API_BASE_URL: ${{ env.MOFU_API_BASE_URL }}
+        MOFU_API_TIMEOUT_MS: ${{ env.MOFU_API_TIMEOUT_MS }}
+        MOFU_API_RETRIES: ${{ env.MOFU_API_RETRIES }}
+        MOFU_RELEASE_TOKEN: ${{ env.MOFU_RELEASE_TOKEN }}
+        MOFU_SOURCE_REPOSITORY: ${{ env.MOFU_SOURCE_REPOSITORY }}
+        MOFU_SOURCE_REF: ${{ env.MOFU_SOURCE_REF }}
+        MOFU_SOURCE_SHA: ${{ env.MOFU_SOURCE_SHA }}
+        OSS_REGION: ${{ env.OSS_REGION }}
+        OSS_BUCKET: ${{ env.OSS_BUCKET }}
+        OSS_ACCESS_KEY_ID: ${{ env.OSS_ACCESS_KEY_ID }}
+        OSS_ACCESS_KEY_SECRET: ${{ env.OSS_ACCESS_KEY_SECRET }}
+        OSS_ENDPOINT: ${{ env.OSS_ENDPOINT }}
+        OSS_INTERNAL_ENDPOINT: ${{ env.OSS_INTERNAL_ENDPOINT }}
+        OSS_TIMEOUT_MS: ${{ env.OSS_TIMEOUT_MS }}
+      run: |
+        args=("$INPUT_COMMAND")
+
+        if [[ -n "$INPUT_DIR" ]]; then
+          args+=("--dir" "$INPUT_DIR")
+        fi
+
+        if [[ -n "$INPUT_PROJECT" ]]; then
+          args+=("--project" "$INPUT_PROJECT")
+        fi
+
+        if [[ "$INPUT_NO_INDEX_CHECK" == "true" ]]; then
+          args+=("--no-index-check")
+        fi
+
+        if [[ "$INPUT_FORCE" == "true" ]]; then
+          args+=("--force")
+        fi
+
+        node "$GITHUB_ACTION_PATH/dist/cli.js" "${args[@]}"
+
+    - name: Read reserved build info
+      id: reserve-info
+      if: ${{ inputs.command == 'reserve' }}
+      shell: bash
+      run: |
+        node <<'EOF'
+        const fs = require('node:fs');
+        const path = require('node:path');
+
+        const stateFile = path.join(process.cwd(), '.release-build.json');
+        const raw = fs.readFileSync(stateFile, 'utf8');
+        const state = JSON.parse(raw);
+        const publicUrl = String(state.reservedBuild.publicUrl || '').trim().replace(/\/$/, '');
+        if (!publicUrl) {
+          throw new Error('Mofu 服务端 reserve response is missing publicUrl');
+        }
+        const output = [
+          `project=${state.project}`,
+          `version=${state.reservedBuild.version}`,
+          `oss-prefix=${state.reservedBuild.ossPrefix}`,
+          `public-url=${publicUrl}`,
+        ].join('\n');
+
+        fs.appendFileSync(process.env.GITHUB_OUTPUT, `${output}\n`);
+        EOF
