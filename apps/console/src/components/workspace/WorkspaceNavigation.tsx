@@ -144,7 +144,7 @@ export function WorkspaceNavigation({ active, selectedProject, projects, pinnedP
     <aside className="mofu-sidebar hidden xl:flex" aria-label="工作区侧栏">
       <button className="mofu-wordmark" type="button" onClick={() => onNavigate('/projects', '返回项目列表')} aria-label="Hachime 首页">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-edge/10 bg-panel p-0.5 shadow-[var(--card-shadow)]">
-          <img src={import.meta.env.BASE_URL + 'favicon.svg'} alt="" width={34} height={34} className="h-[34px] w-[34px] object-contain" />
+          <img src={import.meta.env.BASE_URL + 'avatar.png'} alt="" width={34} height={34} className="h-[34px] w-[34px] object-contain" />
         </span>
         <span className="min-w-0">
           <strong className="flex items-center gap-1.5 text-[18px] font-semibold leading-none tracking-[-0.045em] text-ink">

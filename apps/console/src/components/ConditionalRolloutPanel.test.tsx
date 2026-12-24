@@ -174,6 +174,7 @@ describe('percentage rollout', () => {
     expect(slider).toHaveProperty('min', '1');
     expect(slider).toHaveProperty('max', '100');
     fireEvent.change(slider, { target: { value: '100' } });
+    expect(screen.getByText(/全量发布才会替换线上版/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '更新灰度比例' }));
     expect(screen.getByRole('dialog').textContent).toContain('100% 仍是灰度');
     fireEvent.click(screen.getByRole('button', { name: '确认应用比例' }));

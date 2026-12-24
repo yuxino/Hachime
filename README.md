@@ -1,12 +1,12 @@
 <div align="center">
-  <img src="docs/images/logo.svg" width="96" alt="">
+  <img src="docs/images/logo.png" width="128" alt="">
   <h1>Hachime</h1>
   <p><strong>在自己的服务器上发布单页应用，按比例灰度，对比两版表现，随时回滚。</strong></p>
   <p><a href="https://hachime.yuxino.cn">官网</a> · <a href="https://hachime.yuxino.cn/docs/zh/deployment.html">站内文档</a> · <a href="#快速开始">快速开始</a> · <a href="docs/usage.zh-CN.md">使用指南</a> · <a href="docs/deployment.zh-CN.md">部署与升级</a> · <a href="README.en.md">English</a></p>
   <p>
     <a href="https://github.com/yuxino/Hachime/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/yuxino/Hachime/ci.yml?branch=main&amp;label=CI" alt="main 分支 CI 状态"></a>
     <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A522.12-417e38" alt="Node.js 22.12+"></a>
-    <a href="https://www.npmjs.com/package/hachime"><img src="https://img.shields.io/npm/v/hachime?label=CLI" alt="npm 已发布的 CLI 版本"></a>
+    <a href="https://github.com/yuxino/Hachime/releases/latest"><img src="https://img.shields.io/github/v/release/yuxino/Hachime?label=Release" alt="正式版本"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-555" alt="MIT 许可证"></a>
   </p>
 </div>
@@ -49,7 +49,7 @@ HACHIME_BIND_HOST=127.0.0.1 npm start
 <h1>早上好</h1>
 ```
 
-在工作台点击 **上传构建目录**（0.2.1 中为 **发布站点**），项目标识填 `demo-site`，选择包含 `index.html` 的文件夹，核对文件和访问范围，输入发布密钥并点击 **上传并发布**。首次发布默认公开，请只选准备对外提供的文件。
+在工作台点击 **上传构建目录**，项目标识填 `demo-site`，选择包含 `index.html` 的文件夹，核对文件和访问范围，输入发布密钥并点击 **上传并发布**。首次发布默认公开，请只选准备对外提供的文件。
 
 ### 3. 看看版本切换
 
@@ -84,7 +84,7 @@ node packages/cli/dist/cli.js deploy ./demo-site --project demo-site
 node packages/cli/dist/cli.js versions demo-site
 ```
 
-仅在 [GitHub Releases](https://github.com/yuxino/Hachime/releases) 已提供对应版本的签名附件时，下载配套源码和 CLI 并[验签](packages/cli/README.md#验证发布包)。只有标签或尚未发布时，请按上文从源码构建。习惯全局命令可以安装 [npm 已发布版](https://www.npmjs.com/package/hachime)。它和当前源码独立发布。命令、版本兼容性与 CI 见 [CLI 文档](packages/cli/README.md)。
+从 [GitHub Releases](https://github.com/yuxino/Hachime/releases) 下载同一版本的源码与 CLI，先[验证签名](packages/cli/README.md#验证发布包)。没有配套附件时请从源码构建。
 
 ## 接下来
 

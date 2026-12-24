@@ -3107,7 +3107,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                     <ArrowLeft className="h-4 w-4" />
                   </button>
                 ) : (
-                  <img src={import.meta.env.BASE_URL + 'favicon.svg'} alt="" width={40} height={40} className="h-10 w-10 shrink-0 rounded-xl object-contain xl:hidden" />
+                  <img src={import.meta.env.BASE_URL + 'avatar.png'} alt="" width={40} height={40} className="h-10 w-10 shrink-0 rounded-xl object-contain xl:hidden" />
                 )}
 
                 {isProjectScopedPage ? (
@@ -3385,7 +3385,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                         <div>
                           <h2 className="text-lg font-semibold text-ink">条件灰度发布</h2>
                           <p className="mt-1 text-sm text-ink-secondary">
-                            选择候选版本、配置访问条件，并结合线上质量对比决定全量发布或暂停回退。
+                            对比两版表现，再决定全量发布或暂停灰度。
                           </p>
                         </div>
                         <button

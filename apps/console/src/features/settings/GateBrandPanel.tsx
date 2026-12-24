@@ -30,7 +30,7 @@ function Preview({ brand, language, sso }: { brand: GateBrand; language: Console
         style={{ maxWidth: split ? 800 : 424, gridTemplateColumns: split ? 'repeat(auto-fit,minmax(min(100%,11rem),1fr))' : 'minmax(0,1fr)' }}>
         <div className={`min-w-0 px-5 pt-6 ${split ? 'pb-6' : ''}`} style={{ background: split ? (cat ? '#eeebff' : '#f9f9fa') : undefined }}>
           {brand.logo ? <img src={brand.logo} className="h-12 w-12 object-contain" alt="自定义图标" /> :
-            cat ? <img src={import.meta.env.BASE_URL + 'favicon.svg'} className="h-12 w-12" alt="" /> :
+            cat ? <img src={import.meta.env.BASE_URL + 'gate-cat.svg'} className="h-12 w-12" alt="" /> :
             <span className="grid h-12 w-12 place-items-center rounded-2xl bg-[#f3f4f6]"><LockKeyhole size={22} aria-hidden="true" /></span>}
           <h3 className="mt-4 break-words text-xl font-semibold">{title.trim() || copy.title}</h3>
           <p className="mt-2 break-words text-sm leading-6 text-[#60636b]">{subtitle.trim() || (sso ? copy.ssoHint : copy.subtitle)}</p>

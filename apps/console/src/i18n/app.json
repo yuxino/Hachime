@@ -109,7 +109,7 @@
   "跟踪未保存的项目创建": "Untracked project creation",
   "正在创建的项目": "Projects being created",
   "条件灰度发布": "Conditional rollout",
-  "选择候选版本、配置访问条件，并结合线上质量对比决定全量发布或暂停回退。": "Choose a candidate and set targeting rules. Compare live performance before promoting or pausing it.",
+  "对比两版表现，再决定全量发布或暂停灰度。": "Compare both versions before promoting or pausing the rollout.",
   "查看全部版本": "All versions",
   "正在加载灰度策略…": "Loading rollout policy…",
   "灰度策略加载失败": "Could not load the rollout policy",

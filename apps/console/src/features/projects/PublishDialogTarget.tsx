@@ -49,7 +49,7 @@ export function PublishDialogResult({ project, slug, build, onOpen }: ResultProp
     currentVersion: build.version, currentVersionUrl: build.versionUrl || null, currentStatus: build.status,
   }) : null;
   const description = current ? '已切换到新版本'
-    : candidate ? '候选版本尚未上线。请先预览，再到版本详情确认上线。'
+    : candidate ? '候选版本尚未上线。预览后到版本详情上线。'
     : '请在项目的版本记录中核对当前状态。';
 
   return <div className="space-y-4 p-5 sm:p-6">

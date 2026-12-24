@@ -1,9 +1,38 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PublishDialog } from './PublishDialog';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
+
+it('installs the matching verified archive locally and never suggests deploying to a fallback project', () => {
+  const { version } = JSON.parse(readFileSync('../../packages/cli/package.json', 'utf8'));
+  render(<PublishDialog projects={[]} local onRefresh={vi.fn()} onOpen={vi.fn()} onClose={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: '命令行' }));
+  const install = screen.getByLabelText<HTMLInputElement>('1. 安装 CLI');
+  expect(install.value).toBe(`npm i --prefix ./.hachime-cli --ignore-scripts ./hachime-${version}.tgz`);
+  expect(screen.getByRole('link', { name: 'GitHub Release' }).getAttribute('href')).toBe(`https://github.com/yuxino/Hachime/releases/tag/v${version}`);
+  const cli = 'node ./.hachime-cli/node_modules/hachime/dist/cli.js';
+  expect(screen.getByLabelText<HTMLInputElement>('2. 登录当前实例').value).toBe(`${cli} login --api ${location.origin}/api/v1`);
+  expect(screen.queryByDisplayValue(/--project/)).toBeNull();
+  const project = screen.getByLabelText('项目标识');
+  fireEvent.change(project, { target: { value: 'invalid slug' } });
+  expect(screen.queryByDisplayValue(/--project/)).toBeNull();
+  fireEvent.change(project, { target: { value: 'sora-stg' } });
+  expect(screen.getByDisplayValue(`${cli} deploy dist --project sora-stg`)).toBeTruthy();
+  expect(screen.getByText(/首次发布默认公开/)).toBeTruthy();
+});
+
+it.each([
+  ['https://user:fixture@api.example.test/base/api/v1?token=private#fragment', 'login --api https://api.example.test/base/api/v1'],
+  ['https://api.example.test/unsafe&path', 'login'],
+])('keeps credentials and shell syntax out of the login command', (api, command) => {
+  vi.stubEnv('VITE_API_BASE_URL', api);
+  render(<PublishDialog projects={[]} local onRefresh={vi.fn()} onOpen={vi.fn()} onClose={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: '命令行' }));
+  expect(screen.getByLabelText<HTMLInputElement>('2. 登录当前实例').value).toBe('node ./.hachime-cli/node_modules/hachime/dist/cli.js ' + command);
+});
 
 it('offers an optional, collapsed release tag and keeps folder publishing unchanged by default', () => {
   render(<PublishDialog projects={[]} local onRefresh={vi.fn()} onOpen={vi.fn()} onClose={vi.fn()} />);

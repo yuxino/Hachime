@@ -59,6 +59,7 @@ describe('first deploy', () => {
     mount();
     choose('index.html', 'package.json', 'src/main.ts', '.env', 'node_modules/lib.js', '.well-known/assetlinks.json');
     expect(screen.getByText(/首次发布默认公开/)).toBeTruthy();
+    expect(screen.getByText(/勿填管理员密钥/)).toBeTruthy();
     expect(screen.getByText(/已排除 2 个文件/)).toBeTruthy();
     expect(screen.getByText(/可能选中了源码目录/)).toBeTruthy();
     fireEvent.click(screen.getByText('待上传文件'));

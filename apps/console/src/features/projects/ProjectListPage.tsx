@@ -104,12 +104,12 @@ export function ProjectListPage(props: Props) {
       </div>
       <h2 className="text-[22px] font-semibold tracking-tight">发布第一个站点</h2>
       <p className="mt-3 max-w-[385px] text-sm leading-6 text-ink-secondary">
-        选择根目录含 index.html 的 dist 或 build 文件夹，再输入初始化时保存的发布密钥。
+        准备发布密钥和 dist 或 build 目录，根目录需有 index.html。
       </p>
       <button type="button" onClick={props.onCreate} className="mofu-btn-primary mt-6 min-h-11 px-5">
         <FolderUp size={16} aria-hidden="true" />上传构建目录
       </button>
-      <p className="mt-4 max-w-[370px] text-xs leading-5 text-ink-secondary">首次发布默认公开。选择目录后，可先核对文件再发布。</p>
+      <p className="mt-4 max-w-[370px] text-xs leading-5 text-ink-secondary">首次发布默认公开，请先核对文件。</p>
     </section>;
   }
 

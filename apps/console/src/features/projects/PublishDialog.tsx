@@ -10,6 +10,10 @@ import { FolderSize, PublishDialogFiles } from './PublishDialogFiles';
 import { PublishDialogResult, PublishDialogTarget } from './PublishDialogTarget';
 import { ArtifactMismatch, confirmRelease, deployFolder, prepareFolder, UnconfirmedRelease, type UploadFolder } from './browser-deploy';
 
+const cliVersion = '0.2.3';
+const archive = `hachime-${cliVersion}.tgz`;
+const cli = 'node ./.hachime-cli/node_modules/hachime/dist/cli.js';
+
 type Options = {
   project?: ProjectOverview;
   projects: readonly ProjectOverview[];
@@ -41,7 +45,9 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
   const duplicate = !project && target;
   const valid = /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug);
   const index = project?.indexFile || 'index.html';
-  const api = new URL(import.meta.env.VITE_API_BASE_URL || '/api/v1', location.origin).href;
+  const base = new URL(import.meta.env.VITE_API_BASE_URL || '/api/v1', location.origin);
+  const api = base.origin + base.pathname;
+  const login = /^https?:\/\/[\w.:/-]+$/.test(api) ? ' login --api ' + api : ' login';
 
   useEffect(() => {
     const el = dialog.current!;
@@ -162,17 +168,17 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
                 className="mofu-input mt-2 font-mono !text-base sm:!text-sm" value={tag} readOnly={busy || !!unconfirmed}
                 onChange={event => setTag(event.target.value)} />
               <p role={invalidTag ? 'alert' : undefined} className={`mt-2 text-xs leading-5 ${invalidTag ? 'text-danger-text' : 'text-ink-secondary'}`}>
-                {invalidTag ? '标签限 48 个字符，以字母或数字开头，可包含 . _ + / -。' : '便于在历史中查找。留空时自动生成短标识。'}
+                {invalidTag ? '标签限 48 个字符，以字母或数字开头，可包含 . _ + / -。' : '留空时显示短标识。'}
               </p>
             </details>
             <div>
               <label className="block text-[13px] font-medium">发布密钥
                 <input type="password" name="releaseToken" aria-describedby="release-key-hint" className="mofu-input mt-2 font-mono !text-base sm:!text-sm" required autoComplete="off" placeholder="仅用于本次发布" />
               </label>
-              <p id="release-key-hint" className="mt-1.5 text-xs leading-5 text-ink-secondary">使用初始化时保存的发布密钥，请勿填写管理员密钥。</p>
+              <p id="release-key-hint" className="mt-1.5 text-xs leading-5 text-ink-secondary">用初始化时的发布密钥，勿填管理员密钥。</p>
             </div>
             {!unconfirmed && !duplicate && <PublishDialogTarget project={target} slug={valid ? slug : ''} />}
-            {unconfirmed && <p className="text-xs leading-5 text-ink-secondary">重新确认会继续处理原版本，不会重复上传。请保留此窗口。</p>}
+            {unconfirmed && <p className="text-xs leading-5 text-ink-secondary">请保持窗口打开。重试沿用原版本，不会重复上传。</p>}
             {unconfirmed && <button type="button" className="text-sm underline" onClick={() => onOpen(slug, unconfirmed.version, isPreviewId(unconfirmed.previewId) ? unconfirmed.previewId : undefined)}>
               查看 {releaseLabel(unconfirmed)} 的发布状态
             </button>}
@@ -184,10 +190,17 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
                 unconfirmed ? '重新确认版本' : <>{target?.buildMode === 'stage' ? '上传候选版本' : target && !target.buildMode ? '按项目设置上传' : '上传并发布'}<ArrowRight size={15} /></>}
             </button>
           </> : <>
-            <CopyValue label="1. 安装 CLI" value="npm install -g hachime" />
-            <CopyValue label="2. 登录当前实例" value={'hachime login --api ' + api} />
-            <CopyValue label="3. 在站点目录中发布" value={'hachime deploy dist --project ' + (valid ? slug : 'demo-site')} />
-            <p className="text-xs leading-5 text-ink-secondary">登录时输入发布密钥。把 dist 换成实际输出目录，发布完成后刷新项目列表。</p>
+            <p className="text-xs leading-5 text-ink-secondary">
+              <a className="underline" href={'https://github.com/yuxino/Hachime/releases/tag/v' + cliVersion} target="_blank" rel="noreferrer">GitHub Release</a>
+              {' · '}{`将已验签的 ${archive} 放在 dist 同级目录，在此运行命令。`}
+            </p>
+            <CopyValue label="1. 安装 CLI" value={'npm i --prefix ./.hachime-cli --ignore-scripts ./' + archive} />
+            <CopyValue label="2. 登录当前实例" value={cli + login} />
+            {valid && !duplicate && <>
+              <PublishDialogTarget project={target} slug={slug} />
+              <CopyValue label="3. 在站点目录中发布" value={cli + ' deploy dist --project ' + slug} />
+            </>}
+            <p className="text-xs leading-5 text-ink-secondary">登录只需发布密钥。把 dist 换成构建目录，发布后刷新。</p>
             <button type="button" className="mofu-btn-ghost h-10 w-full" onClick={() => { onRefresh(slug); onClose(); }}>刷新工作台</button>
           </>}
         </fieldset>
