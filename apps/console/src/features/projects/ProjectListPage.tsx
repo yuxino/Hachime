@@ -58,7 +58,10 @@ function deliveryNote(project: ProjectOverview, offline: boolean): string | null
   const v = project.lastBuildVersion == null ? '' : `${projectLabel(project, project.lastBuildVersion)} `;
   if (project.lastBuildStatus === 'failed') return `${v}构建失败${project.currentVersion != null ? ` · 线上仍为 ${projectLabel(project, project.currentVersion)}` : ''}`;
   if (project.lastBuildStatus === 'pending') return `${v}正在构建`;
-  if (project.lastBuildStatus === 'uploaded' && !project.lastBuildActivatedAt) return `${v}待发布`;
+  if (project.lastBuildStatus === 'uploaded' && !project.lastBuildActivatedAt) {
+    const rolling = project.rolloutEnabled && project.rolloutCandidateVersion != null && project.rolloutCandidateVersion === project.lastBuildVersion;
+    return rolling ? `${v}尚未全量` : `${v}待发布`;
+  }
   if (project.currentVersion == null) return '等待首次发布';
   return null;
 }

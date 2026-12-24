@@ -170,3 +170,14 @@ it('does not infer public access or private environments from names', () => {
   expect(screen.queryByText('公开访问')).toBeNull();
   expect(screen.queryByText('私密环境')).toBeNull();
 });
+
+it.each([[true, 9, 'Dawn 尚未全量'], [false, 9, 'Dawn 待发布'], [true, 6, 'Dawn 待发布']] as const)(
+  'reports the newest upload separately from the active canary (%s, %s)', (rolloutEnabled, rolloutCandidateVersion, note) => {
+    show(overview({
+      project: 'sora', rolloutEnabled, rolloutCandidateVersion,
+      rolloutCandidateLabel: rolloutCandidateVersion === 9 ? 'Dawn' : 'Mist',
+      lastBuildStatus: 'uploaded', lastBuildVersion: 9, lastBuildLabel: 'Dawn', lastBuildActivatedAt: null,
+    }));
+    expect(screen.getByText(note)).toBeTruthy();
+  },
+);
