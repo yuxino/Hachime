@@ -1351,6 +1351,16 @@ async function ensureReservedBuild(runtime: Runtime) {
   return state;
 }
 
+function artifactDirectoryLabel(directory: string) {
+  const relative = path.relative(process.cwd(), directory);
+  // A relative path to a sibling workspace may include the user's home directory.
+  // On Windows, crossing drives can also return an absolute path.
+  if (path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep)) {
+    return path.basename(directory) || '.';
+  }
+  return relative || '.';
+}
+
 async function collectBuildInfo(runtime: Runtime): Promise<BuildInfo> {
   const gitlab = collectGitLabContext();
   const source = gitlab ? null : resolveSourceMetadata();
@@ -1368,7 +1378,7 @@ async function collectBuildInfo(runtime: Runtime): Promise<BuildInfo> {
 
   return {
     project: runtime.project,
-    artifactDir: path.relative(process.cwd(), runtime.artifactDir) || '.',
+    artifactDir: artifactDirectoryLabel(runtime.artifactDir),
     nodeVersion: process.version,
     createdAt: new Date().toISOString(),
     gitBranch,

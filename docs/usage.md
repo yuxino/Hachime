@@ -56,7 +56,13 @@ https://demo-site.example.com/
 
 ### Roll out by percentage
 
-On a separate test project, choose **Random 10%**. If you already have a preview rule, pause the rollout and edit the advanced rules first. Saving changes during a running rollout affects traffic immediately. Percentages must be integers from 1 to 100. To stop sending traffic, pause the rollout.
+Start with a live release and a candidate in a separate test project. Check HTTPS, cookies and caching as described above. Skip the preview link rule if you only need a percentage rollout.
+
+1. Under **Percentage rollout**, select the candidate, choose **10%** and click **Start percentage rollout**.
+2. Review both versions and the traffic change. Complete the cache check and choose **Apply percentage**. Moving the slider alone leaves traffic unchanged.
+3. To expand the rollout, choose a new target and select **Update percentage**. To return all traffic to the live version, choose **Stop rollout · 0%** and confirm.
+
+If you already use advanced rules such as a query parameter, pause first and review the conditions in the advanced editor. **Random 10%** is a preset in that editor. Saving changes during an active rollout affects traffic immediately. Percentages must be integers from 1 to 100.
 
 - Enabled groups run in order. The first matching group chooses stable or candidate. Unmatched visits get stable. Within a group, **Match all** requires every condition, while **Match any** requires just one.
 - To reach a sample of mobile visitors, put mobile device and 10% in the same candidate group with **Match all**. Two separate candidate groups would include more people.
