@@ -11,24 +11,58 @@
     <meta name="apple-mobile-web-app-title" content="hachime" />
     <meta name="theme-color" content="#f3f3f0" />
     <meta name="format-detection" content="telephone=no, email=no, address=no" />
-    <title>hachime · 发布控制台</title>
+    <title>Hachime · 发布控制台</title>
+    <style>
+      /* Shared by the document and all three asynchronous startup checks. */
+      html { background: #f3f3f0; }
+      html[data-theme="dark"] { background: #0e0e0d; }
+      .hachime-boot {
+        position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+        gap: 12px; margin: 0; background: #f3f3f0; color: #141413;
+        font: 600 20px/1.2 system-ui, sans-serif; letter-spacing: -.025em;
+      }
+      [data-theme="dark"] .hachime-boot { background: #0e0e0d; color: #f5f5f2; }
+      .hachime-boot img { width: 40px; height: 40px; }
+    </style>
     <script>
       (function () {
+        var root = document.documentElement;
+        var pref = 'system';
         try {
-          var pref = localStorage.getItem('mofu:theme') || 'system';
-          var dark = pref === 'dark' || (pref === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-          var theme = dark ? 'dark' : 'light';
-          document.documentElement.dataset.theme = theme;
-          document.documentElement.dataset.themePreference = pref;
-          document.documentElement.style.colorScheme = theme;
-          var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', dark ? '#0f0f0e' : '#f3f3f0');
-        } catch (e) {}
+          var saved = localStorage.getItem('mofu:theme');
+          if (saved === 'dark' || saved === 'light') pref = saved;
+          if (localStorage.getItem('hachime:locale') === 'en') {
+            root.lang = 'en';
+            document.title = 'Hachime · Deployment console';
+          }
+        } catch (e) { /* Fall back to the system theme in private browsing. */ }
+        var dark = pref === 'dark' || (pref === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        root.dataset.theme = dark ? 'dark' : 'light';
+        root.dataset.themePreference = pref;
+        root.style.colorScheme = root.dataset.theme;
+        document.querySelector('meta[name="theme-color"]').content = dark ? '#0f0f0e' : '#f3f3f0';
       })();
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="hachime-boot" role="status" id="boot">
+        <img src="%BASE_URL%favicon.svg" width="40" height="40" alt="" />
+        <span>Hachime</span>
+      </main>
+    </div>
+    <script>
+      // A failed entry chunk must not leave a permanent loading screen.
+      window.addEventListener('error', function (event) {
+        var boot = document.getElementById('boot');
+        if (!boot || !(event.target instanceof HTMLScriptElement) || event.target.type !== 'module') return;
+        var retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = document.documentElement.lang === 'en' ? 'Could not load the console. Reload' : '控制台加载失败，点击重试';
+        retry.onclick = function () { window.location.reload(); };
+        boot.replaceChildren(retry);
+      }, true);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

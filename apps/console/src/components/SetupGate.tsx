@@ -3,6 +3,7 @@ import { useLocale, formError } from '../i18n/locale';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, Check, ChevronDown, Database, HardDrive, KeyRound, Loader2, Terminal } from 'lucide-react';
 import { canSendAccessKey, saveAdminToken } from '../utils/admin-session';
+import ConsoleLoading from './ConsoleLoading';
 import { CopyValue } from './ui/CopyValue';
 import { ThemeToggle } from './ui/ThemeToggle';
 
@@ -26,6 +27,7 @@ type Credentials = {
 
 async function readStatus(signal: AbortSignal, allowLegacy = false): Promise<Status> {
   const res = await fetch(API + '/setup/status', { signal, cache: 'no-store' });
+  signal.throwIfAborted();
   if (allowLegacy && res.status === 404) return { setupRequired: false, providers: [] }; // Legacy server
   const payload = await res.json();
   signal.throwIfAborted();
@@ -38,26 +40,38 @@ async function readStatus(signal: AbortSignal, allowLegacy = false): Promise<Sta
 }
 
 export default function SetupGate({ children }: { children: ReactNode }) {
-  useLocale();  const [attempt, setAttempt] = useState(0);
+  useLocale();
+  const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<Status | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    let active = true;
-    const timer = window.setTimeout(() => controller.abort(), 15000);
-    readStatus(controller.signal, true).then(data => { if (active) setStatus(data); })
-      .catch(() => { if (active) setFailed(true); })
-      .finally(() => window.clearTimeout(timer));
-    return () => { active = false; window.clearTimeout(timer); controller.abort(); };
+    const { signal } = controller;
+    const timer = window.setTimeout(() => {
+      controller.abort();
+      setFailed(true);
+    }, 15_000);
+    // Avoid issuing a duplicate status probe during a StrictMode remount.
+    void Promise.resolve().then(async () => {
+      if (signal.aborted) return;
+      try {
+        const data = await readStatus(signal, true);
+        if (!signal.aborted) setStatus(data);
+      } catch {
+        if (!signal.aborted) setFailed(true);
+      } finally {
+        window.clearTimeout(timer);
+      }
+    });
+    return () => { window.clearTimeout(timer); controller.abort(); };
   }, [attempt]);
 
   if (status && !status.setupRequired) return <>{children}</>;
-  if (!status) return <main className="mofu-shell grid min-h-svh place-content-center gap-4 text-center text-sm text-ink-secondary">
-    <LanguageToggle className="fixed right-4 top-4" />
-    {failed ? <>
+  if (!status && !failed) return <ConsoleLoading>正在检查实例状态…</ConsoleLoading>;
+  if (!status) return <main className="mofu-shell grid min-h-svh place-content-center gap-4 px-4 text-center text-sm text-ink-secondary">
+      <LanguageToggle className="fixed right-4 top-4" />
       <p role="alert">无法获取实例状态，请检查网络或服务是否已启动。</p>
-      <button type="button" className="mofu-btn-ghost mx-auto h-10 px-4" onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>重新连接</button>
-    </> : <span role="status">正在检查实例状态…</span>}
+      <button type="button" className="mofu-btn-ghost mx-auto min-h-11 px-4" onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>重新连接</button>
   </main>;
 
   return <SetupForm status={status} onDone={() => setStatus({ ...status, setupRequired: false })} />;

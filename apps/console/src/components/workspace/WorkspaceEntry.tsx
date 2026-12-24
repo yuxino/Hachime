@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, type ReactNode } from 'react';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import type { AdminAccess } from '../AdminUnlock';
+import ConsoleLoading from '../ConsoleLoading';
 
 const WorkspaceRouter = lazy(() => import('./WorkspaceRouter').then((module) => ({
   default: module.WorkspaceRouter,
@@ -34,13 +35,7 @@ class WorkspaceLoadBoundary extends Component<{ children: ReactNode }, { failed:
 export default function WorkspaceEntry(access: AdminAccess) {
   return (
     <WorkspaceLoadBoundary>
-      <Suspense fallback={
-        <main className="mofu-shell flex min-h-svh items-center justify-center px-6 text-ink">
-          <div role="status" className="flex items-center gap-3 text-sm text-ink/55">
-            <Loader2 className="h-4 w-4 animate-spin" />正在打开工作区…
-          </div>
-        </main>
-      }>
+      <Suspense fallback={<ConsoleLoading>正在打开工作区…</ConsoleLoading>}>
         <WorkspaceRouter {...access} />
       </Suspense>
     </WorkspaceLoadBoundary>

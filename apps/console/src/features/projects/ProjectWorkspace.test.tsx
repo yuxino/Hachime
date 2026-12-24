@@ -150,6 +150,17 @@ describe('ProjectWorkspace', () => {
     expect(screen.getByText('declared parent')).toBeTruthy();
   });
 
+  it('distinguishes unavailable release data from a confirmed first deployment', () => {
+    const empty = { overview: null, runtime: null, builds: [] };
+    const view = render(<ProjectReleaseHeaderSummary {...empty} releaseStatus="error" />);
+    const summary = () => within(screen.getByRole('region', { name: '项目发布摘要' }));
+    expect(summary().queryByText('未上线')).toBeNull();
+    expect(summary().getByText('项目工作台加载失败')).toBeTruthy();
+    view.rerender(<ProjectReleaseHeaderSummary {...empty} releaseStatus="ready" />);
+    expect(summary().getByText('未上线')).toBeTruthy();
+    expect(summary().getByText('还没有线上版本')).toBeTruthy();
+  });
+
   it('moves production and project context into the compact page header summary', () => {
     const onOpenSettings = vi.fn();
     render(

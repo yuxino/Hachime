@@ -4,9 +4,10 @@ import { StrictMode, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ADMIN_TOKEN_STORAGE_KEY } from '../utils/admin-session';
+import { ADMIN_TOKEN_STORAGE_KEY, invalidateAdminSession, saveAdminToken } from '../utils/admin-session';
 import { getProjectOverviews } from '../utils/api';
 import AdminUnlock, { type AdminAccess } from './AdminUnlock';
+import SetupGate from './SetupGate';
 
 function apiResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -47,6 +48,122 @@ afterEach(() => {
 });
 
 describe('AdminUnlock in StrictMode', () => {
+  it('keeps the same neutral screen through setup and verification at a saved deep link', async () => {
+    window.history.replaceState(null, '', '/projects/demo/rollout?view=traffic#saved');
+    saveAdminToken('valid-key');
+    const unlock = vi.fn(() => <div>private dashboard</div>);
+    let resolveSetup!: (value: Response) => void;
+    let resolveSession!: (value: Response) => void;
+    const fetcher = vi.fn((url: string) => new Promise<Response>(resolve => {
+      if (url.endsWith('/setup/status')) resolveSetup = resolve;
+      else resolveSession = resolve;
+    }));
+    vi.stubGlobal('fetch', fetcher);
+    render(<StrictMode><QueryClientProvider client={new QueryClient()}>
+      <SetupGate><AdminUnlock>{unlock}</AdminUnlock></SetupGate>
+    </QueryClientProvider></StrictMode>);
+    const expectNeutral = () => {
+      const shell = screen.getByRole('status');
+      expect(shell.className).toBe('hachime-boot');
+      expect(shell.querySelector('img')?.getAttribute('width')).toBe('40');
+      expect(screen.getByText('Hachime')).toBeTruthy();
+      expect(screen.queryByRole('button')).toBeNull();
+      expect(screen.queryByPlaceholderText('输入管理员密钥')).toBeNull();
+      expect(unlock).not.toHaveBeenCalled();
+    };
+    expectNeutral();
+    await waitFor(() => expect(resolveSetup).toBeTypeOf('function'));
+    await act(async () => resolveSetup(apiResponse(200, { code: 0, data: { setupRequired: false } })));
+    await waitFor(() => expect(resolveSession).toBeTypeOf('function'));
+    expectNeutral();
+    await act(async () => resolveSession(successfulSession({ authenticated: true, authRequired: true })));
+    expect(screen.getByText('private dashboard')).toBeTruthy();
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/v1/setup/status', '/api/v1/admin/session']);
+    expect(location.pathname + location.search + location.hash).toBe('/projects/demo/rollout?view=traffic#saved');
+  });
+
+  it('keeps a temporarily unavailable session separate from the unlock form and retries with the stored key', async () => {
+    saveAdminToken('stored-key');
+    const fetcher = vi.fn().mockResolvedValueOnce(apiResponse(503, { message: 'internal detail' }))
+      .mockResolvedValueOnce(successfulSession({ authenticated: true }));
+    vi.stubGlobal('fetch', fetcher);
+    renderGate(<div>private dashboard</div>);
+    await screen.findByRole('alert');
+    expect(document.body.textContent).not.toMatch(/解锁 Hachime|internal detail|private dashboard/);
+    expect(screen.queryByPlaceholderText('输入管理员密钥')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByText('private dashboard')).toBeTruthy();
+    expect(new Headers(fetcher.mock.calls[1][1].headers).get('Authorization')).toBe('Bearer stored-key');
+  });
+
+  it('never treats a malformed auth mode as verified', async () => {
+    saveAdminToken('stored-key');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(apiResponse(200, {
+      code: 0, data: { authenticated: true, authRequired: 'false' },
+    })));
+    renderGate(<div>private dashboard</div>);
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    expect(screen.queryByText('private dashboard')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toContain('无效的会话状态');
+  });
+
+  it('rechecks a credential replaced during hydration without clearing the new key or mounting with the old response', async () => {
+    saveAdminToken('old-key');
+    let finish!: (value: Response) => void;
+    const fetcher = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(successfulSession({ authenticated: true }));
+    vi.stubGlobal('fetch', fetcher);
+    renderGate(<div>private dashboard</div>);
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    saveAdminToken('new-key');
+    await act(async () => finish(apiResponse(401, {})));
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(new Headers(fetcher.mock.calls[1][1].headers).get('Authorization')).toBe('Bearer new-key');
+    expect(screen.getByText('private dashboard')).toBeTruthy();
+  });
+
+  it.each(['manual', 'expired'] as const)('locks once without an anonymous session request on %s lock', async reason => {
+    saveAdminToken('stored-key');
+    const fetcher = vi.fn().mockResolvedValueOnce(successfulSession({ authenticated: true }))
+      .mockResolvedValueOnce(apiResponse(401, {})).mockResolvedValue(apiResponse(503, {}));
+    vi.stubGlobal('fetch', fetcher);
+    const client = renderGate(<div>private dashboard</div>);
+    await screen.findByText('private dashboard');
+    client.setQueryData(['private-projects'], ['private']);
+    await act(async () => {
+      if (reason === 'manual') invalidateAdminSession();
+      else await expect(getProjectOverviews()).rejects.toMatchObject({ status: 401 });
+    });
+    expect(fetcher).toHaveBeenCalledTimes(reason === 'manual' ? 1 : 2);
+    expect(screen.getByPlaceholderText('输入管理员密钥')).toBeTruthy();
+    expect(screen.queryByText('private dashboard')).toBeNull();
+    expect(client.getQueryCache().getAll()).toHaveLength(0);
+    if (reason === 'expired') expect(screen.getByRole('alert').textContent).toContain('已失效');
+    else expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('covers protected content before page caching and verifies again on restoration', async () => {
+    saveAdminToken('stored-key');
+    let finish!: (value: Response) => void;
+    const fetcher = vi.fn().mockResolvedValueOnce(successfulSession({ authenticated: true }))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+    vi.stubGlobal('fetch', fetcher);
+    const client = renderGate(<div>private dashboard</div>);
+    await screen.findByText('private dashboard');
+    client.setQueryData(['private-projects'], ['private']);
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: false }));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }));
+    expect(screen.queryByText('private dashboard')).toBeNull();
+    expect(client.getQueryCache().getAll()).toHaveLength(0);
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
+    expect(screen.getByRole('status').className).toBe('hachime-boot');
+    expect(screen.queryByPlaceholderText('输入管理员密钥')).toBeNull();
+    await act(async () => finish(apiResponse(401, {})));
+    expect(screen.getByPlaceholderText('输入管理员密钥')).toBeTruthy();
+    expect(window.sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY)).toBeNull();
+  });
+
   it('times out a stalled session, ignores its late success and lets the same credential retry', async () => {
     vi.useFakeTimers();
     window.sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, 'stored-admin-token');

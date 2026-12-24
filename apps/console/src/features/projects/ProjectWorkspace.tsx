@@ -66,6 +66,7 @@ export type ProjectWorkspaceContext = {
 export type ProjectWorkspacePendingAction = 'dispatch' | 'activate' | 'refresh' | null;
 
 export type ProjectReleaseHeaderSummaryProps = {
+  releaseStatus?: 'loading' | 'error' | 'ready';
   overview: ProjectOverview | null;
   runtime: RuntimeConfig | null;
   builds: readonly ReleaseBuild[];
@@ -117,6 +118,7 @@ const SECONDARY_BUTTON_CLASS = 'inline-flex min-h-11 items-center justify-center
 type BuildDetailTab = 'process' | 'artifact' | 'telemetry';
 
 export function ProjectReleaseHeaderSummary({
+  releaseStatus = 'ready',
   overview,
   runtime,
   builds,
@@ -128,6 +130,21 @@ export function ProjectReleaseHeaderSummary({
   onOpenSettings,
   className = '',
 }: ProjectReleaseHeaderSummaryProps) {
+  const summaryClass = `hidden min-h-6 min-w-0 flex-1 items-center gap-3 border-l border-edge/15 pl-4 lg:flex 2xl:min-h-8 ${className}`;
+  if (releaseStatus !== 'ready') {
+    return (
+      <section aria-label="项目发布摘要" className={summaryClass} aria-busy={releaseStatus === 'loading'}>
+        {releaseStatus === 'loading' ? (
+          <>
+            <span className="sr-only" role="status">正在读取…</span>
+            <span aria-hidden="true" className="mofu-skeleton h-5 w-20 rounded-md" />
+            <span aria-hidden="true" className="mofu-skeleton h-3 w-32 rounded-full" />
+            <span aria-hidden="true" className="mofu-skeleton-soft h-3 w-44 rounded-full" />
+          </>
+        ) : <span role="status" className="truncate text-xs text-warning-text">项目工作台加载失败</span>}
+      </section>
+    );
+  }
   const releaseState = deriveProjectReleaseState({
     overview,
     runtime,
@@ -146,7 +163,7 @@ export function ProjectReleaseHeaderSummary({
   return (
     <section
       aria-label="项目发布摘要"
-      className={`hidden min-w-0 flex-1 items-center gap-3 border-l border-edge/15 pl-4 lg:flex ${className}`}
+      className={summaryClass}
     >
       <div className="flex shrink-0 items-center gap-2.5">
         <span className="text-xs font-medium text-ink/70">{offline ? '保留版本' : '线上'}</span>

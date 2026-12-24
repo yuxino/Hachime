@@ -9,7 +9,6 @@ import {
   File,
   FileCode2,
   FileText,
-  HardDrive,
   Image as ImageIcon,
   Loader2,
   PackageOpen,
@@ -109,14 +108,6 @@ export function BuildArtifactPanel({
       </dl>
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4">
-        {build.ossPrefix ? (
-          <div className="mb-3 flex min-w-0 items-center gap-2 text-xs text-ink/65">
-            <HardDrive className="h-4 w-4 shrink-0" />
-            <span className="shrink-0">发布位置</span>
-            <span className="min-w-0 truncate font-mono text-ink/60" title={build.ossPrefix}>{build.ossPrefix}</span>
-          </div>
-        ) : null}
-
         {isLoading && !manifest ? (
           <ArtifactMessage
             icon={<Loader2 className="h-6 w-6 animate-spin" />}

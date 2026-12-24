@@ -15,6 +15,8 @@ it('shows loading feedback before opening the workspace with the verified access
   const { default: WorkspaceEntry } = await import('./WorkspaceEntry');
   render(<WorkspaceEntry authRequired={false} />);
   expect(screen.getByRole('status').textContent).toContain('正在打开工作区');
+  expect(screen.getByRole('status').className).toBe('hachime-boot');
+  expect(screen.getByText('Hachime')).toBeTruthy();
   await waitFor(() => expect(resolveModule).toBeTypeOf('function'));
   await act(async () => {
     resolveModule({ WorkspaceRouter: ({ authRequired }: { authRequired: boolean }) => (

@@ -40,6 +40,7 @@ describe('project list site links', () => {
     localStorage.clear();
     show(overview({
       project: 'sora-stg', isEnvironment: true, displayName: 'Sora',
+      recentAnalytics: { days: 7, pageViews: 19, uniqueVisitors: 4, errorCount: 0, daily: [19, 0, 0, 0, 0, 0, 0] },
       liveUrl: 'https://sora-stg.example.org/',
       latestAvailableUrl: 'https://pv-1234567890abcdef12345678.example.org/',
     }));
@@ -49,6 +50,7 @@ describe('project list site links', () => {
       expect(screen.getByRole('button', { name: /预览环境.*Sora/ })).toBeTruthy();
       expect(screen.getByRole('button', { name: /Sora · v8/ })).toBeTruthy();
       expect(screen.queryByText('公开访问')).toBeNull();
+      expect(screen.queryByRole('button', { name: /查看 Sora 的统计|19 浏览/ })).toBeNull();
     }
     localStorage.clear();
   });

@@ -83,7 +83,7 @@ export function ProjectListPage(props: Props) {
     props.onQueryChange('');
     props.onFilterChange('all');
   }
-  const all = props.allProjects ?? projects;
+  const all = (props.allProjects ?? projects).filter(project => !project.isEnvironment);
   const recentTotalPv = all.reduce((sum, item) => sum + (item.recentAnalytics?.pageViews ?? 0), 0);
   const recentTotalErrors = all.reduce((sum, item) => sum + (item.recentAnalytics?.errorCount ?? 0), 0);
   const missingErrors = all.some(item => item.recentAnalytics && item.recentAnalytics.errorCount == null);
@@ -166,7 +166,7 @@ export function ProjectListPage(props: Props) {
         const liveLabel = livePage && <><span className="truncate">{livePage.domain}</span><ArrowUpRight aria-hidden="true" className="h-3 w-3 shrink-0" /></>;
         const sourceBadge = project.deploySource && project.deploySource !== 'github' ? sourceBadges[project.deploySource] : null;
         const repositoryUrl = sourceBadge ? null : props.repositoryUrl(project.project);
-        const analytics = props.analyticsEnabled !== false && project.project !== 'mofu';
+        const analytics = props.analyticsEnabled !== false && !project.isEnvironment && project.project !== 'mofu';
         const recent = analytics ? project.recentAnalytics : null;
         const pinned = props.pinned.includes(project.project);
         const pinLabel = (pinned ? '取消固定 ' : '固定 ') + name;

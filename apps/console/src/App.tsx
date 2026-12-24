@@ -3138,6 +3138,9 @@ function App({ adminAuthRequired = true }: AppProps) {
 
                 {isProjectDetail ? (
                   <ProjectReleaseHeaderSummary
+                    releaseStatus={projectDetailLoadError ? 'error'
+                      : buildsQuery.isLoading || runtimeQuery.isLoading || (projectOverviewsQuery.isLoading && productionProjectVersion == null)
+                        ? 'loading' : 'ready'}
                     overview={selectedProjectOverview}
                     runtime={runtime}
                     buildMode={confirmedBuildMode}
@@ -4826,8 +4829,15 @@ function ProjectListSkeleton() {
 
 function ProjectDetailSkeleton() {
   return (
-    <section className="mx-auto flex w-full max-w-[1600px] flex-col px-4 py-4 md:px-6 md:py-5 xl:h-full xl:min-h-0 xl:overflow-hidden">
-      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)] lg:gap-5 xl:min-h-0 xl:flex-1 xl:items-stretch">
+    <section aria-busy="true" className="mx-auto flex w-full max-w-[1600px] flex-col px-4 py-3 md:px-6 md:py-4 xl:h-full xl:min-h-0 xl:overflow-hidden">
+      <div aria-hidden="true" className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-2xl border border-edge/10 bg-canvas/75 px-4 py-3">
+        <SkeletonLine className="h-6 w-44 rounded-md" />
+        <div className="flex gap-2">
+          <SkeletonLine className="h-11 w-28 rounded-lg sm:h-9" />
+          <SkeletonLine className="h-11 w-28 rounded-lg sm:h-9" />
+        </div>
+      </div>
+      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[308px_minmax(0,1fr)] xl:min-h-0 xl:flex-1 xl:items-stretch">
         <div className="mofu-skeleton-panel overflow-hidden rounded-xl border border-edge/15 bg-panel xl:flex xl:h-full xl:min-h-0 xl:flex-col">
           <div className="flex items-center justify-between gap-3 border-b border-edge/15 px-4 py-3.5">
             <div>

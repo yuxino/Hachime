@@ -1,14 +1,18 @@
 import { LanguageToggle } from '../i18n/LanguageToggle';
 import { useLocale, formError } from '../i18n/locale';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Eye, EyeOff, KeyRound, Loader2 } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, KeyRound } from 'lucide-react';
+import ConsoleLoading from './ConsoleLoading';
 import { ThemeToggle } from './ui/ThemeToggle';
 import { ApiError, verifyAdminSession } from '../utils/api';
 import {
   ADMIN_SESSION_INVALIDATED_EVENT,
   ADMIN_ACCESS_FORBIDDEN_EVENT,
   clearAdminToken,
+  discardPendingAdminResponses,
+  getAdminSessionGeneration,
   getAdminToken,
   invalidateAdminSession,
   canSendAccessKey,
@@ -36,14 +40,13 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
   const verificationIdRef = useRef(0);
   const verificationControllerRef = useRef<AbortController | null>(null);
 
-  const verifySession = useCallback(async (signal?: AbortSignal) => {
+  const verifySession = useCallback(async function verify(): Promise<void> {
     verificationControllerRef.current?.abort();
     const controller = new AbortController();
     verificationControllerRef.current = controller;
-    const cancel = () => controller.abort();
-    signal?.addEventListener('abort', cancel, { once: true });
-    if (signal?.aborted) controller.abort();
     const attemptedToken = getAdminToken();
+    const generation = getAdminSessionGeneration();
+    const replaced = () => generation !== getAdminSessionGeneration() || attemptedToken !== getAdminToken();
     const verificationId = verificationIdRef.current + 1;
     verificationIdRef.current = verificationId;
     setState('checking');
@@ -59,13 +62,14 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
     }, 15_000);
     const clearDeadline = () => window.clearTimeout(deadline);
     controller.signal.addEventListener('abort', clearDeadline, { once: true });
-    if (controller.signal.aborted) clearDeadline();
 
     try {
       const session = await verifyAdminSession(controller.signal);
       if (controller.signal.aborted || verificationIdRef.current !== verificationId) return;
+      if (replaced()) return verify();
 
-      if (session.authenticated !== true) {
+      if (session?.authenticated !== true ||
+        (session.authRequired !== undefined && typeof session.authRequired !== 'boolean')) {
         setAuthRequired(true);
         setError('管理接口返回了无效的会话状态。');
         setState('unavailable');
@@ -89,6 +93,8 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
       setState('ready');
     } catch (caughtError) {
       if (controller.signal.aborted || verificationIdRef.current !== verificationId) return;
+      // A stale response is not evidence that the replacement key expired.
+      if (replaced()) return verify();
       if (caughtError instanceof ApiError && caughtError.status === 401) {
         clearAdminToken(attemptedToken);
         queryClient.clear();
@@ -100,51 +106,72 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
       }
 
       setAuthRequired(true);
-      setError(caughtError instanceof Error ? caughtError.message : '暂时无法连接管理接口');
+      setError(caughtError instanceof ApiError && caughtError.status === 429
+        ? '请求过于频繁，请稍后重试。'
+        : '暂时无法连接管理接口');
       setState('unavailable');
     } finally {
       window.clearTimeout(deadline);
       controller.signal.removeEventListener('abort', clearDeadline);
-      signal?.removeEventListener('abort', cancel);
       if (verificationControllerRef.current === controller) verificationControllerRef.current = null;
     }
   }, [queryClient]);
 
   useEffect(() => {
-    const handleInvalidSession = () => {
-      verificationIdRef.current += 1;
-      queryClient.clear();
-      setToken('');
-      void verifySession();
-    };
-
-    const handleForbiddenAccess = () => {
+    const initial = window.setTimeout(() => void verifySession(), 0);
+    const cancelVerification = () => {
+      window.clearTimeout(initial);
       verificationIdRef.current += 1;
       verificationControllerRef.current?.abort();
+    };
+    const resetAccess = () => {
+      cancelVerification();
       queryClient.clear();
+      setAuthRequired(true);
+      setShowToken(false);
       setToken('');
+    };
+    const handleInvalidSession = (event: Event) => {
+      resetAccess();
+      const reason = (event as CustomEvent<string>).detail;
+      if (reason === 'anonymous') {
+        void verifySession();
+        return;
+      }
+      setError(reason === 'expired' ? '管理员密钥无效或已失效，请重新输入。' : null);
+      setState('locked');
+    };
+    const handleForbiddenAccess = () => {
+      resetAccess();
       setError('当前凭据没有访问该资源的权限，请联系管理员或使用其他密钥。');
       setState('unavailable');
+    };
+    const handlePageHide = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      // A document restored from the history cache can paint before pageshow.
+      // Replace protected content before freezing it, and retire old responses.
+      discardPendingAdminResponses();
+      flushSync(() => {
+        resetAccess();
+        setState('checking');
+      });
+    };
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void verifySession();
     };
 
     window.addEventListener(ADMIN_SESSION_INVALIDATED_EVENT, handleInvalidSession);
     window.addEventListener(ADMIN_ACCESS_FORBIDDEN_EVENT, handleForbiddenAccess);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
     return () => {
-      verificationIdRef.current += 1;
-      verificationControllerRef.current?.abort();
+      cancelVerification();
       window.removeEventListener(ADMIN_SESSION_INVALIDATED_EVENT, handleInvalidSession);
       window.removeEventListener(ADMIN_ACCESS_FORBIDDEN_EVENT, handleForbiddenAccess);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
     };
   }, [queryClient, verifySession]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => void verifySession(controller.signal), 0);
-    return () => {
-      window.clearTimeout(timeout);
-      controller.abort();
-    };
-  }, [verifySession]);
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -173,22 +200,7 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
   }
 
   if (state === 'checking') {
-    return (
-      <main className="mofu-shell relative flex min-h-[100svh] items-center justify-center px-4 py-10 text-ink">
-        <div className="fixed right-4 top-4 z-10 flex items-center gap-1">
-          <LanguageToggle /><ThemeToggle variant="icon" />
-        </div>
-        <div className="flex flex-col items-center gap-4" role="status">
-          <div className="flex h-20 w-20 items-center justify-center rounded-3xl border border-edge/10 bg-panel p-2 shadow-[var(--sheet-shadow)]">
-            <img src={import.meta.env.BASE_URL + 'favicon.svg'} alt="" width={68} height={68} className="h-[68px] w-[68px] object-contain" />
-          </div>
-          <div className="flex items-center gap-2.5 text-sm text-ink-secondary">
-            <Loader2 className="h-4 w-4 animate-spin text-ink" />
-            正在连接 Hachime 控制台...
-          </div>
-        </div>
-      </main>
-    );
+    return <ConsoleLoading>正在连接 Hachime 控制台...</ConsoleLoading>;
   }
 
   return (
@@ -205,34 +217,32 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
           <p className="mt-4 max-w-full truncate font-mono text-xs tracking-wide text-ink-tertiary">
             {window.location.host}
           </p>
-          <h1 className="mt-1.5 text-[26px] font-semibold tracking-[-0.035em] text-ink">解锁 Hachime 控制台</h1>
-          <p className="mt-2 max-w-[320px] text-[13px] leading-5 text-ink-secondary">
+          <h1 className="mt-1.5 text-[26px] font-semibold tracking-[-0.035em] text-ink">
+            {state === 'locked' ? '解锁 Hachime 控制台' : '暂时无法验证'}
+          </h1>
+          {state === 'locked' && <p className="mt-2 max-w-[320px] text-[13px] leading-5 text-ink-secondary">
             使用初始化时保存的管理员密钥。发布密钥仅用于上传站点。
-          </p>
+          </p>}
         </div>
 
         <section className="overflow-hidden rounded-2xl border border-edge/10 bg-panel shadow-[var(--sheet-shadow)]">
           {state === 'unavailable' ? (
             <div className="space-y-4 p-6">
               <div role="alert" className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3">
-                <p className="text-sm font-medium text-warning-text">暂时无法验证</p>
-                <p className="mt-1 break-words text-sm leading-6 text-warning-text">{formError(error)}</p>
+                <p className="break-words text-sm leading-6 text-warning-text">{formError(error)}</p>
               </div>
               <div className="flex flex-wrap justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    invalidateAdminSession();
-                    setError(null);
-                  }}
-                  className="mofu-btn-ghost px-4 py-2.5"
+                  onClick={() => invalidateAdminSession()}
+                  className="mofu-btn-ghost min-h-11 px-4 py-2.5"
                 >
                   使用其他密钥
                 </button>
                 <button
                   type="button"
                   onClick={() => void verifySession()}
-                  className="mofu-btn-primary px-4 py-2.5"
+                  className="mofu-btn-primary min-h-11 px-4 py-2.5"
                 >
                   重试
                 </button>

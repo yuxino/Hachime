@@ -1233,6 +1233,33 @@ describe('App history and draft navigation', () => {
     return router;
   }
 
+  it('keeps release status unknown on a cold load and visible during a background refetch', async () => {
+    const version = { id: 4, project: 'sora', version: 4, versionLabel: 'Blue', previewId: 'b'.repeat(24),
+      status: 'active', createdAt: '2026-10-15T00:00:00Z', isCurrent: true } as ReleaseBuild;
+    const routes = mockProjectRoutes([project('Sora', { currentVersion: 4, currentStatus: 'active' })], [version]);
+    let finish!: () => void;
+    let network = new Promise<void>(resolve => { finish = resolve; });
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+      await network;
+      return routes(input);
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mount(['/projects/sora/versions/' + version.previewId], client);
+    const summary = () => screen.getByRole('region', { name: '项目发布摘要' });
+    expect(summary().textContent).not.toMatch(/未上线|还没有线上版本/);
+    expect(summary().getAttribute('aria-busy')).toBe('true');
+    await act(async () => { finish(); });
+    await waitFor(() => expect(within(summary()).getByText('Blue')).toBeTruthy());
+
+    network = new Promise<void>(resolve => { finish = resolve; });
+    let refreshed!: Promise<void>;
+    await act(async () => { refreshed = client.refetchQueries({ queryKey: ['project-runtime', 'sora'] }); });
+    expect(client.isFetching({ queryKey: ['project-runtime', 'sora'] })).toBe(1);
+    expect(within(summary()).getByText('Blue')).toBeTruthy();
+    expect(summary().getAttribute('aria-busy')).not.toBe('true');
+    await act(async () => { finish(); await refreshed; });
+  });
+
   it('loads only the gate design on its own settings route and protects a modified draft', async () => {
     const fetchMock = vi.fn(async (path: string) => {
       const data = path.endsWith('/overview') ? [project('Sora')] : path.endsWith('/gate-brand') ? { brand: null } : [];

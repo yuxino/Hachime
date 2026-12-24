@@ -1,14 +1,29 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ADMIN_TOKEN_STORAGE_KEY } from '../utils/admin-session';
 import SetupGate from './SetupGate';
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   sessionStorage.clear();
   localStorage.clear();
   vi.unstubAllGlobals();
+});
+
+it('retires a slow setup probe even when the transport ignores abort and returns a late legacy 404', async () => {
+  vi.useFakeTimers();
+  let finish!: (value: Response) => void;
+  vi.stubGlobal('fetch', vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(Response.json({ code: 0, data: { setupRequired: false } })));
+  render(<SetupGate>工作台</SetupGate>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(screen.getByRole('alert')).toBeTruthy();
+  await act(async () => finish(new Response(null, { status: 404 })));
+  expect(screen.queryByText('工作台')).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByText('重新连接')); });
+  expect(screen.getByText('工作台')).toBeTruthy();
 });
 
 it('lets the operator retry a failed status request before showing the console', async () => {
