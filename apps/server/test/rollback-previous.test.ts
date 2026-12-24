@@ -34,6 +34,9 @@ it('rolls back to the previous activation, never to an untested candidate or acr
     async function publish(project: string, n: number) {
       const reservation = await post('reserve').send({ project, requestKey: 'test:rollback:' + project + ':' + n }).expect(200);
       const { id } = reservation.body.data;
+      const batch = await post(id + '/upload-urls').send({ files: [{ path: 'index.html' }] }).expect(200);
+      const url = new URL(batch.body.data.urls[0].url);
+      await request(app).put(url.pathname + url.search).set('Content-Type', 'text/html').send('<html>test</html>').expect(200);
       await post(id + '/finalize').send({}).expect(200);
       return id;
     }

@@ -8,7 +8,7 @@ import {
 } from 'typeorm';
 import type { ProjectBuildMode } from './project-release-policy.entity';
 
-export type BuildReleaseStatus = 'pending' | 'uploaded' | 'active' | 'failed';
+export type BuildReleaseStatus = 'pending' | 'uploaded' | 'active' | 'failed' | 'deleting';
 
 @Entity({ name: 'build_releases' })
 @Index('UQ_build_releases_preview_id', ['previewId'], { unique: true })

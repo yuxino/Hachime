@@ -44,11 +44,19 @@ function create(project: string, label: unknown) {
   return request(app).post(envPath(project)).set('Authorization', admin).send({ label });
 }
 
+async function uploadEntry(id: number) {
+  const batch = await request(app).post(`${builds}/${id}/upload-urls`).set('Authorization', release)
+    .send({ files: [{ path: 'index.html' }] }).expect(200);
+  const url = new URL(batch.body.data.urls[0].url);
+  await request(app).put(url.pathname + url.search).set('Content-Type', 'text/html').send('<html>test</html>').expect(200);
+}
+
 async function publish(project: string, n: number) {
   const reservation = await request(app).post(builds + '/reserve').set('Authorization', release)
     .send({ project, requestKey: `test:environment:${project}:${n}` }).expect(200);
   expect(reservation.body.data).toMatchObject({ version: n, ossPrefix: `fe-build/${project}/${n}/` });
   const { id } = reservation.body.data;
+  await uploadEntry(id);
   await request(app).post(`${builds}/${id}/finalize`).set('Authorization', release).send({}).expect(200);
   return id;
 }
@@ -217,6 +225,7 @@ describe('optional private project environments on SQLite', () => {
     const { projectRuntimeConfigService } = await import('../src/services/project-runtime-config.service');
     const { issueGrant, redeemGrant, environmentAudience } = await import('../src/services/preview-grant.service');
     const pending = await releaseService.reserveBuild({ project: 'writer', requestKey: 'test:writer:first' });
+    await uploadEntry(pending.id);
     const runner = db.AppDataSource.createQueryRunner();
     const owner = await beginReleaseTransaction(runner);
     const audience = environmentAudience('test-environment');

@@ -5,6 +5,7 @@ import { createAuthVerifyRateLimiter } from '../middleware/auth-verify-rate-limi
 import { type Provider } from '../services/oidc-provider';
 import { DEFAULT_GATE_BRAND, gateCsp, renderBrandedGate } from '../services/gate-brand';
 import { getGateBrand } from '../services/gate-brand-settings';
+import { extractHostname } from '../utils/project';
 import { protectResponse } from './preview-access';
 
 const prefix = '/__hachime/sso/';
@@ -216,11 +217,14 @@ export function createOidcGateway(provider: NonNullable<Provider>) {
     }
   };
   const guard: RequestHandler = async (req, res, next) => {
+    // Shared auth/404 templates run on the requesting project's origin.
+    // A session for that project never authorizes a separate template.
+    res.locals.requiresOidc = (name: string) => provider.rules.has(name);
     const project: string | undefined = res.locals.gatewayTarget?.project;
     const policy = project && provider.rules.get(project);
     if (!project || !policy) {
       // A domain reassignment must not silently unprotect a registered origin.
-      if (project && provider.registered.has('https://' + req.headers.host)) {
+      if (project && provider.registered.has('https://' + extractHostname(req.headers.host))) {
         secureResponse(res);
         res.sendStatus(403);
         return;

@@ -111,6 +111,9 @@ export async function createProjectEnvironment(parentProject: string, label: str
     transaction = await beginReleaseTransaction(runner);
     const { manager } = runner;
     await assertProjectExists(manager, parentProject);
+    if (await manager.existsBy(BuildRelease, { project: parentProject, status: 'deleting' })) {
+      throw new ReleaseStateConflictError('项目存储待清理，请先重试删除。');
+    }
     if (await manager.existsBy(ProjectEnvironment, { project: parentProject })) {
       throw new ReleaseStateConflictError('请从生产项目创建环境，环境下不能再建环境');
     }

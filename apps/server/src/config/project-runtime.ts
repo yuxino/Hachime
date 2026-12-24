@@ -39,6 +39,9 @@ function normalizeOptionalText(value: string | null | undefined) {
 export function normalizeProjectRuntimeSettings(
   input?: Partial<ProjectRuntimeSettings> | null,
 ): ProjectRuntimeSettings {
+  if (input?.accessPolicy !== undefined && !isProjectAccessPolicy(input.accessPolicy)) {
+    throw new Error('Invalid project access policy');
+  }
   return {
     routingMode: input?.routingMode || DEFAULT_PROJECT_RUNTIME_SETTINGS.routingMode,
     indexFile: input?.indexFile || DEFAULT_PROJECT_RUNTIME_SETTINGS.indexFile,
@@ -72,10 +75,18 @@ export function parseProjectRuntimeEnvConfig() {
 
   try {
     const parsed = JSON.parse(rawValue) as Record<string, Partial<ProjectRuntimeSettings>>;
-    return parsed || {};
-  } catch (error) {
-    console.error('解析 RELEASE_PROJECT_RUNTIME_CONFIG 失败，将使用默认配置', error);
-    return {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+    for (const settings of Object.values(parsed)) {
+      if (!settings || typeof settings !== 'object' || Array.isArray(settings)
+        || ('accessPolicy' in settings && !isProjectAccessPolicy(settings.accessPolicy))) {
+        throw new Error();
+      }
+    }
+    return parsed;
+  } catch {
+    // Invalid settings may have been the only thing protecting a site.
+    // A parser exception can include parts of the operator's raw input.
+    throw new Error('Invalid RELEASE_PROJECT_RUNTIME_CONFIG');
   }
 }
 

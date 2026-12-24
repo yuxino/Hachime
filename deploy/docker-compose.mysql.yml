@@ -7,7 +7,8 @@ services:
     container_name: hachime
     restart: unless-stopped
     ports:
-      - "2003:2003"
+      # Set HACHIME_PUBLISHED_PORT=127.0.0.1:2003 in deploy/.env for local access.
+      - "${HACHIME_PUBLISHED_PORT:-2003}:2003"
     environment:
       NODE_ENV: production
       PORT: "2003"

@@ -8,12 +8,12 @@ describe('click target privacy', () => {
   it.each([
     ['https://user:password@GitHub.COM:8443/acme-labs/lumen/releases/download/v1.3.0/Lumen_1.3.0_aarch64.dmg?token=secret#fragment', 'https://github.com/acme-labs/lumen/releases/download/v1.3.0/Lumen_1.3.0_aarch64.dmg'],
     ['http://cdn.example/apps/Atlas_1.0.0_x64-setup.exe', 'http://cdn.example/apps/Atlas_1.0.0_x64-setup.exe'],
-    ['https://example.com/users/alice/download/Hachime_1.0.0.zip', 'https://example.com/users/alice/download/Hachime_1.0.0.zip'],
-    ['https://example.com/profiles/alice%40example.com/report.pdf', 'https://example.com/profiles/alice%40example.com/report.pdf'],
-    ['https://example.com/token/superSecretToken/file', 'https://example.com/token/superSecretToken/file'],
-    ['https://example.com/download/0123456789abcdef0123456789abcdef.zip', 'https://example.com/download/0123456789abcdef0123456789abcdef.zip'],
-    ['https://example.com/file/alice%40example.com.pdf', 'https://example.com/file/alice%40example.com.pdf'],
-    ['https://example.com/docs/%252Fsecret/hello%2Fworld', 'https://example.com/docs/%252Fsecret/hello%2Fworld'],
+    ['https://example.com/users/alice/download/Hachime_1.0.0.zip', 'https://example.com/users/:id/download/Hachime_1.0.0.zip'],
+    ['https://example.com/profiles/alice%40example.com/report.pdf', 'https://example.com/profiles/:id/report.pdf'],
+    ['https://example.com/token/superSecretToken/file', 'https://example.com/token/:id/file'],
+    ['https://example.com/download/0123456789abcdef0123456789abcdef.zip', 'https://example.com/download/:id'],
+    ['https://example.com/file/alice%40example.com.pdf', 'https://example.com/file/:id'],
+    ['https://example.com/docs/%252Fsecret/hello%2Fworld', 'https://example.com/docs/:id/:id'],
     ['https://example.com', 'https://example.com/'],
     ['https://example.com/%3Cscript%3E', 'https://example.com/%3Cscript%3E'],
   ])('keeps useful safe destinations and is idempotent: %s', (input, expected) => {
@@ -38,7 +38,8 @@ describe('click target privacy', () => {
     expect(() => parseBehaviorEvent({ target: 'https://example.com/' }, now)).toThrow();
   });
   it('accepts five full-length link conditions without the old 4000-character cutoff', () => {
-    const target = 'https://example.com/' + 'a'.repeat(2000);
+    const target = 'https://example.com/' + 'guide/'.repeat(333) + 'en';
+    expect(target).toHaveLength(2020);
     const steps = Array.from({ length: 5 }, () => ({ type: 'event', value: 'outbound', target }));
     expect(parseFunnelQuery({ project: 'site', steps: JSON.stringify(steps) }).steps).toEqual(steps);
   });

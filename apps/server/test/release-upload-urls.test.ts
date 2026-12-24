@@ -10,7 +10,7 @@ const RELEASE = `release-${'b'.repeat(40)}`;
 let app: import('express').Express;
 let releases: typeof import('../src/services/release.service').releaseService;
 let resolveDeploySource: typeof import('../src/services/release.service').resolveDeploySource;
-let createPresignedUploadUrlsWithSigner: typeof import('../src/services/oss-upload.service').createPresignedUploadUrlsWithSigner;
+let storage: typeof import('../src/services/storage-driver.service').storageDriverService;
 let normalizeUploadRelativePath: typeof import('../src/services/oss-upload.service').normalizeUploadRelativePath;
 
 beforeAll(async () => {
@@ -34,7 +34,8 @@ beforeAll(async () => {
   for (const [name, value] of Object.entries(environment)) vi.stubEnv(name, value);
   ({ app } = await import('../src/app'));
   ({ releaseService: releases, resolveDeploySource } = await import('../src/services/release.service'));
-  ({ createPresignedUploadUrlsWithSigner, normalizeUploadRelativePath } = await import('../src/services/oss-upload.service'));
+  ({ storageDriverService: storage } = await import('../src/services/storage-driver.service'));
+  ({ normalizeUploadRelativePath } = await import('../src/services/oss-upload.service'));
 });
 
 afterAll(() => vi.unstubAllEnvs());
@@ -46,6 +47,7 @@ function makePendingRelease(overrides: Partial<BuildRelease> = {}): BuildRelease
     project: 'demo',
     version: 3,
     requestKey: 'cli:demo:12345678',
+    previewId: 'a'.repeat(24),
     status: 'pending',
     activationModeSnapshot: 'immediate',
     ossPrefix: 'fe-build/demo/3/',
@@ -84,76 +86,34 @@ describe('oss upload presign service', () => {
     }
   });
 
-  it('signs PUT urls scoped strictly under the managed release prefix', () => {
-    const signer = vi.fn((objectKey: string, options: { method: 'PUT'; expires: number; 'Content-Type': string }) =>
-      `https://mofu-test.oss-cn-shenzhen.aliyuncs.com/${objectKey}?sig=${encodeURIComponent(options['Content-Type'])}`,
-    );
-
-    const batch = createPresignedUploadUrlsWithSigner(
-      {
-        buildId: 42,
-        project: 'demo',
-        version: 3,
-        ossPrefix: 'fe-build/demo/3/',
-        files: [
-          {
-            path: 'index.html',
-            contentType: 'text/html; charset=utf-8',
-            cacheControl: 'no-store',
-          },
-          {
-            path: 'assets/main.js',
-            contentType: 'application/javascript; charset=utf-8',
-            cacheControl: 'public, max-age=31536000, immutable',
-          },
-        ],
-      },
-      signer,
-    );
-
+  it('signs PUT urls only for a reservation-specific staging area', async () => {
+    const batch = await storage.createPresignedUploadUrls({
+      buildId: 42, previewId: 'a'.repeat(24), project: 'demo', version: 3, ossPrefix: 'fe-build/demo/3/',
+      files: [
+        { path: 'index.html', contentType: 'text/html; charset=utf-8', cacheControl: 'no-store' },
+        { path: 'assets/main.js', contentType: 'application/javascript; charset=utf-8' },
+      ],
+    });
     expect(batch.buildId).toBe(42);
     expect(batch.ossPrefix).toBe('fe-build/demo/3/');
     expect(batch.expiresIn).toBe(900);
     expect(batch.urls).toHaveLength(2);
-    expect(batch.urls[0]).toEqual({
-      path: 'index.html',
-      objectKey: 'fe-build/demo/3/index.html',
-      url: 'https://mofu-test.oss-cn-shenzhen.aliyuncs.com/fe-build/demo/3/index.html?sig=text%2Fhtml%3B%20charset%3Dutf-8',
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store',
-      },
-    });
-    expect(signer).toHaveBeenCalledTimes(2);
+    for (const item of batch.urls) {
+      expect(item.objectKey).toBe(batch.ossPrefix + item.path);
+      const url = new URL(item.url);
+      expect(url.pathname).toBe('/fe-upload/' + 'a'.repeat(24) + '/' + item.path);
+      expect(url.searchParams.get('Signature')).toBeTruthy();
+    }
+    expect(batch.urls[0].headers).toEqual({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
   });
 
-  it('rejects duplicate paths and CRLF headers', () => {
-    const signer = vi.fn(() => 'https://example.com');
-    expect(() =>
-      createPresignedUploadUrlsWithSigner(
-        {
-          buildId: 1,
-          project: 'demo',
-          version: 1,
-          ossPrefix: 'fe-build/demo/1/',
-          files: [{ path: 'index.html' }, { path: 'index.html' }],
-        },
-        signer,
-      ),
-    ).toThrow('重复路径');
-
-    expect(() =>
-      createPresignedUploadUrlsWithSigner(
-        {
-          buildId: 1,
-          project: 'demo',
-          version: 1,
-          ossPrefix: 'fe-build/demo/1/',
-          files: [{ path: 'index.html', contentType: 'text/html\r\nX-Injected: 1' }],
-        },
-        signer,
-      ),
-    ).toThrow('contentType');
+  it('rejects duplicate paths, CRLF headers and missing upload identity', async () => {
+    const sign = (files: unknown, previewId: string | null = 'a'.repeat(24)) => storage.createPresignedUploadUrls({
+      project: 'demo', version: 1, buildId: 1, ossPrefix: 'fe-build/demo/1/', previewId, files,
+    });
+    await expect(sign([{ path: 'index.html' }, { path: 'index.html' }])).rejects.toThrow('重复路径');
+    await expect(sign([{ path: 'index.html', contentType: 'text/html\r\nX-Injected: 1' }])).rejects.toThrow('contentType');
+    await expect(sign([{ path: 'index.html' }], null)).rejects.toThrow('构建标识');
   });
 });
 
@@ -223,6 +183,7 @@ describe('POST /api/v1/releases/builds/:id/upload-urls', () => {
   it('issues presigned upload urls with no-store header for pending builds', async () => {
     vi.spyOn(releases, 'getBuildById').mockResolvedValue(makePendingRelease());
 
+    const recorded = vi.spyOn(releases, 'recordUploadRequirements').mockResolvedValue();
     const res = await request(app)
       .post('/api/v1/releases/builds/42/upload-urls')
       .set('Authorization', `Bearer ${RELEASE}`)
@@ -237,12 +198,13 @@ describe('POST /api/v1/releases/builds/:id/upload-urls', () => {
       })
       .expect(200);
 
+    expect(recorded).toHaveBeenCalledWith(expect.objectContaining({ id: 42 }), false);
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.body.code).toBe(0);
     expect(res.body.data.buildId).toBe(42);
     expect(res.body.data.ossPrefix).toBe('fe-build/demo/3/');
     expect(res.body.data.urls).toHaveLength(1);
     expect(res.body.data.urls[0].objectKey).toBe('fe-build/demo/3/index.html');
-    expect(res.body.data.urls[0].url).toMatch(/^https:\/\/mofu-test\.oss-cn-shenzhen\.aliyuncs\.com\/fe-build\/demo\/3\/index\.html\?/);
+    expect(res.body.data.urls[0].url).toMatch(/^https:\/\/mofu-test\.oss-cn-shenzhen\.aliyuncs\.com\/fe-upload\/a{24}\/index\.html\?/);
   });
 });

@@ -1,6 +1,6 @@
 import { normalizeAnalyticsAppReferrer, normalizeAnalyticsLinkSource } from './source';
 import { injectScriptsIntoHtml } from '../utils/html-injector';
-import { analyticsCollectionPaused, normalizeAnalyticsEventName, normalizeAnalyticsPath, normalizeAnalyticsTarget, normalizeAnalyticsVisitorId } from './privacy';
+import { redactAnalyticsPath, sanitizeErrorMessage, sanitizeErrorSource, analyticsCollectionPaused, normalizeAnalyticsEventName, normalizeAnalyticsPath, normalizeAnalyticsTarget, normalizeAnalyticsVisitorId } from './privacy';
 import {
   normalizeAnalyticsEventProps,
   normalizeAnalyticsReferrerUrl,
@@ -39,6 +39,9 @@ var normalizeProps=${normalizeAnalyticsEventProps.toString()};
 var publicPaths=${JSON.stringify(publicPaths).replace(/</g, '\\u003c')};
 var normalizeVisitor=${normalizeAnalyticsVisitorId.toString()};
 var normalizeEvent=${normalizeAnalyticsEventName.toString()};
+var redactAnalyticsPath=${redactAnalyticsPath.toString()};
+var sanitizeErrorMessage=${sanitizeErrorMessage.toString()};
+var sanitizeErrorSource=${sanitizeErrorSource.toString()};
 var normalizeTarget=${normalizeAnalyticsTarget.toString()};
 var collectionPaused=${analyticsCollectionPaused.toString()};
 var releaseVersion=${JSON.stringify(releaseVersion)};
@@ -294,7 +297,7 @@ function send(path,eventName,target,props){
  var event=visit();
  if(event){
   var browserId=sharedVisitor();if(browserId)payload.browserId=browserId;
-  var pageUrl=location.origin+location.pathname;if(pageUrl.length<=2048)payload.pageUrl=pageUrl;
+  if(location.origin.length+location.pathname.length<=2048)payload.pageUrl=location.origin+redactAnalyticsPath(location.pathname);
   Object.assign(payload,event);
   payload.type=eventName?'event':'pageview';
   if(eventName){
@@ -394,6 +397,10 @@ if(typeof window.addEventListener==='function'){
  if(cfg.collectErrors){
   var sendError=function(name,message,source,line,col){
    if(optedOut()||totalErrors>=10||!message)return;
+   name=/^[a-z][a-z0-9_.-]{0,63}$/i.test(String(name))?String(name):'Error';
+   message=sanitizeErrorMessage(String(message));
+   if(!message)return;
+   source=sanitizeErrorSource(source);
    var key=String(name).slice(0,40)+'|'+String(message).slice(0,120)+'|'+String(line||0);
    var count=(errorCounts[key]||0)+1;
    if(count>3)return;
