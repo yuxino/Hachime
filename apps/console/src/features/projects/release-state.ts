@@ -55,6 +55,7 @@ export type ProjectReleaseStateInput = {
   > | null;
   runtime: Pick<RuntimeConfig, 'version' | 'status'> | null;
   builds: readonly ReleaseBuild[];
+  activeRolloutVersion?: number | null;
   dispatchFeedback?: BuildDispatchFeedback | null;
   hasActiveReleaseTask?: boolean;
   buildMode?: ProjectReleasePolicy['buildMode'] | null;
@@ -64,6 +65,7 @@ export function deriveProjectReleaseState({
   overview,
   runtime,
   builds,
+  activeRolloutVersion,
   dispatchFeedback = null,
   hasActiveReleaseTask = false,
   buildMode = null,
@@ -241,7 +243,7 @@ export function deriveProjectReleaseState({
   ) {
     return createState({
       kind: 'ready',
-      title: `版本 ${releaseLabel(latestDelivery)} · ${uploadLabel(latestDelivery)}`,
+      title: `版本 ${releaseLabel(latestDelivery)} · ${uploadLabel(latestDelivery, activeRolloutVersion)}`,
       description: production.version == null
         ? '当前没有线上版本。上线前请先检查构建与预览。'
         : `线上仍为 ${productionLabel}，检查预览后再决定是否切换。`,

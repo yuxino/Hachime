@@ -37,6 +37,7 @@
   "已选的灰度候选将被清除。": "This clears the selected rollout candidate.",
   "曾上线": "Previously live",
   "待上线": "Staged",
+  "尚未全量": "Not promoted",
   "已上传": "Uploaded",
   "版本 {0} · {1}": "{0} · {1}",
   "当前没有线上版本。上线前请先检查构建与预览。": "No version is live. Review the build and preview it before publishing."

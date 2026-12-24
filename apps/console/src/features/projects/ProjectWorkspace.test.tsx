@@ -234,6 +234,38 @@ describe('ProjectWorkspace', () => {
     expect(screen.getByRole('button', { name: '发布新版本' })).toHaveProperty('disabled', true);
   });
 
+  it('distinguishes a live canary from staged builds without changing actual activation history', () => {
+    const candidate = { ...build(8, 'uploaded', { previewId: 'd'.repeat(24), versionLabel: 'Dawn' }), legacyPreview: false };
+    const staged = { ...build(6, 'uploaded', { previewId: 'e'.repeat(24) }), legacyPreview: false };
+    const previous = build(5, 'uploaded', { activatedAt: '2026-08-23T10:00:00.000Z' });
+    const view = (enabled: boolean, offline = false) => {
+      const release = props({
+        builds: [candidate, build(7, 'active'), staged, previous], selectedVersion: 8,
+        overview: { ...currentOverview, rolloutEnabled: true, rolloutCandidateVersion: 8, accessPolicy: offline ? 'offline' : 'public' },
+        rolloutPolicy: {
+          project: 'mofu', revision: 1, buildMode: 'stage', enabled, candidateBuildId: 8, candidateBuild: candidate,
+          rules: { schemaVersion: 1, groups: [{ id: 'sample', name: '10%', enabled: true, action: 'candidate', match: 'all',
+            conditions: [{ source: 'percentage', percent: 10 }] }] },
+        },
+      });
+      return <><ProjectReleaseHeaderSummary {...release} /><ProjectWorkspace {...release} /></>;
+    };
+    const { rerender } = render(view(true));
+    const timeline = () => within(screen.getByRole('list', { name: '构建任务' }));
+    const detail = () => within(screen.getByRole('region', { name: 'Dawn 构建详情' }));
+    expect(screen.getByText('版本 Dawn · 尚未全量')).toBeTruthy();
+    expect(timeline().getByText('尚未全量')).toBeTruthy();
+    expect(timeline().getByText('待上线')).toBeTruthy();
+    expect(timeline().getByText('曾上线')).toBeTruthy();
+    expect(detail().getByText('尚未全量')).toBeTruthy();
+    rerender(view(false));
+    expect(screen.getByText('版本 Dawn · 待上线')).toBeTruthy();
+    expect(detail().getByText('待上线')).toBeTruthy();
+    rerender(view(true, true));
+    expect(screen.queryByText(/尚未全量/)).toBeNull();
+    expect(detail().getByText('待上线')).toBeTruthy();
+  });
+
   it('offers full release for an older staged build, keeping preview and canary actions distinct', () => {
     const earlier = { ...build(3, 'uploaded', { previewId: 'b'.repeat(24), versionLabel: 'spring' }), legacyPreview: false };
     const onOpenRollout = vi.fn();

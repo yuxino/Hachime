@@ -27,7 +27,7 @@ Save both tokens after setup. The console keeps the admin token in session stora
 
 With a blank root domain and an HTTP console on `localhost` or `127.0.0.1`, browsers supporting `*.localhost` can open `http://demo-site.localhost:2003`. Use the console to open a [private preview](previews.md) of a specific build. Configure real domains and HTTPS for team access.
 
-![Release timeline and version previews](images/versions.png)
+![Release timeline and version previews](images/versions-en.png)
 
 ### Preview before going live
 

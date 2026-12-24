@@ -3141,6 +3141,7 @@ function App({ adminAuthRequired = true }: AppProps) {
 
                 {isProjectDetail ? (
                   <ProjectReleaseHeaderSummary
+                    rolloutPolicy={rolloutPolicy}
                     releaseStatus={projectDetailLoadError ? 'error'
                       : buildsQuery.isLoading || runtimeQuery.isLoading || (projectOverviewsQuery.isLoading && productionProjectVersion == null)
                         ? 'loading' : 'ready'}

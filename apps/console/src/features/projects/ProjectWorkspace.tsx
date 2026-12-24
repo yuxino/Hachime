@@ -67,6 +67,7 @@ export type ProjectWorkspacePendingAction = 'dispatch' | 'activate' | 'refresh' 
 
 export type ProjectReleaseHeaderSummaryProps = {
   releaseStatus?: 'loading' | 'error' | 'ready';
+  rolloutPolicy?: ProjectReleasePolicy | null;
   overview: ProjectOverview | null;
   runtime: RuntimeConfig | null;
   builds: readonly ReleaseBuild[];
@@ -117,8 +118,19 @@ export type ProjectWorkspaceProps = {
 const SECONDARY_BUTTON_CLASS = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-edge/20 bg-panel px-3 py-2.5 text-sm font-medium text-ink/65 transition hover:border-edge/35 hover:bg-ink/[0.04] hover:text-ink disabled:cursor-not-allowed';
 type BuildDetailTab = 'process' | 'artifact' | 'telemetry';
 
+function getActiveRolloutVersion(
+  overview: ProjectOverview | null, policy: ProjectReleasePolicy | null, builds: readonly ReleaseBuild[], offline: boolean,
+) {
+  if (offline) return null;
+  if (!policy) return overview?.rolloutEnabled ? overview.rolloutCandidateVersion ?? null : null;
+  if (!policy.enabled || policy.candidateBuildId == null) return null;
+  return policy.candidateBuild?.id === policy.candidateBuildId
+    ? policy.candidateBuild.version : builds.find(build => build.id === policy.candidateBuildId)?.version ?? null;
+}
+
 export function ProjectReleaseHeaderSummary({
   releaseStatus = 'ready',
+  rolloutPolicy = null,
   overview,
   runtime,
   builds,
@@ -145,7 +157,9 @@ export function ProjectReleaseHeaderSummary({
       </section>
     );
   }
+  const offline = context?.accessPolicy === 'offline' || !!(overview && isProjectOffline(overview));
   const releaseState = deriveProjectReleaseState({
+    activeRolloutVersion: getActiveRolloutVersion(overview, rolloutPolicy, builds, offline),
     overview,
     runtime,
     builds,
@@ -154,7 +168,6 @@ export function ProjectReleaseHeaderSummary({
     hasActiveReleaseTask: activeReleaseTask != null,
   });
   const productionLabel = releaseState.productionVersion == null ? '未上线' : releaseLabel(releaseAt(releaseState.productionVersion, overview, releaseState.productionBuild ?? runtime));
-  const offline = context?.accessPolicy === 'offline' || !!(overview && isProjectOffline(overview));
   const livePage = !offline && overview && releaseState.productionConsistency !== 'conflict'
     ? getProjectLivePage({ ...overview, liveUrl: liveUrl || runtime?.liveUrl || overview.liveUrl }, true) : null;
   const showOffline = offline && releaseState.kind === 'stable';
@@ -256,7 +269,9 @@ export function ProjectWorkspace({
   const offline = runtimeOffline || !!(overview && isProjectOffline(overview));
   const [detailChoice, setDetailChoice] = useState<BuildDetailTab | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const activeRolloutVersion = getActiveRolloutVersion(overview, rolloutPolicy, builds, offline);
   const releaseState = deriveProjectReleaseState({
+    activeRolloutVersion,
     overview,
     runtime,
     builds,
@@ -367,7 +382,7 @@ export function ProjectWorkspace({
               {buildMode === 'stage' ? '候选发布' : '构建后自动上线'}
             </StatusBadge>
           ) : null}
-          {rolloutPolicy?.enabled && candidateBuild ? (
+          {activeRolloutVersion != null && candidateBuild ? (
             <StatusBadge tone="solid" dot>
               灰度中 · {releaseLabel(candidateBuild)}
             </StatusBadge>
@@ -444,7 +459,7 @@ export function ProjectWorkspace({
             </div>
           </header>
 
-          {showHistory ? <BuildHistoryBrowser key={project} offline={offline} project={project} selectedVersion={selectedBuild?.version ?? null} currentVersion={releaseState.productionVersion} currentLabel={productionLabel} onSelectVersion={onSelectVersion} onClose={() => setShowHistory(false)} formatTimestamp={formatTimestamp} /> : recentBuilds.length === 0 && !unresolvedActiveTask ? (
+          {showHistory ? <BuildHistoryBrowser key={project} offline={offline} project={project} selectedVersion={selectedBuild?.version ?? null} currentVersion={releaseState.productionVersion} currentLabel={productionLabel} activeRolloutVersion={activeRolloutVersion} onSelectVersion={onSelectVersion} onClose={() => setShowHistory(false)} formatTimestamp={formatTimestamp} /> : recentBuilds.length === 0 && !unresolvedActiveTask ? (
             <div className="px-5 py-12 text-center">
               <CircleDashed className="mx-auto h-7 w-7 text-ink/25" />
               <p className="mt-3 text-sm font-medium text-ink/65">暂无构建任务</p>
@@ -533,14 +548,14 @@ export function ProjectWorkspace({
                             </span>
                           ) : candidateBuild && build.id === candidateBuild.id ? (
                             <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${selected ? 'bg-panel/15 text-panel' : 'bg-warning/15 text-warning-text'}`}>
-                              {rolloutPolicy?.enabled ? '灰度中' : '候选'}
+                              {build.version === activeRolloutVersion ? '灰度中' : '候选'}
                             </span>
                           ) : null}
                         </span>
                         <span className={`mt-1 block truncate text-xs ${selected ? 'text-panel/80' : 'text-ink-secondary'}`}>
                           {ciTask
-                            ? <>{build.status === 'uploaded' && <>{uploadLabel(build)} · </>}{getCiTaskStateLabel(normalizeCiTaskState(ciTask))} · Run #{ciTask.workflowRunId}</>
-                            : (isProduction && !gitLab && directSourceLabel(build)) || buildStatusLabel(build, isProduction, offline)}
+                            ? <>{build.status === 'uploaded' && <>{uploadLabel(build, activeRolloutVersion)} · </>}{getCiTaskStateLabel(normalizeCiTaskState(ciTask))} · Run #{ciTask.workflowRunId}</>
+                            : (isProduction && !gitLab && directSourceLabel(build)) || buildStatusLabel(build, isProduction, offline, activeRolloutVersion)}
                         </span>
                         <span className={`mt-0.5 block truncate text-[11px] ${selected ? 'text-panel/70' : 'text-ink-tertiary'}`}>
                           {formatTimestamp(build.createdAt)}{hint ? ` · ${hint}` : ''}
@@ -575,7 +590,7 @@ export function ProjectWorkspace({
                 ciTask={selectedBuildCiTask}
                 productionVersion={releaseState.productionVersion}
                 isRolloutCandidate={Boolean(candidateBuild && selectedBuild.id === candidateBuild.id)}
-                rolloutEnabled={Boolean(rolloutPolicy?.enabled)}
+                activeRolloutVersion={activeRolloutVersion}
                 pending={pendingAction === 'activate'}
                 detailTab={detailTab}
                 artifactCount={artifactCount}
@@ -812,7 +827,7 @@ function BuildDetailHeader({
   build,
   productionVersion,
   isRolloutCandidate = false,
-  rolloutEnabled = false,
+  activeRolloutVersion,
   pending,
   ciTask,
   detailTab,
@@ -829,7 +844,7 @@ function BuildDetailHeader({
   build: ReleaseBuild;
   productionVersion: number | null;
   isRolloutCandidate?: boolean;
-  rolloutEnabled?: boolean;
+  activeRolloutVersion: number | null;
   pending: boolean;
   ciTask?: CiTask | null;
   detailTab: BuildDetailTab;
@@ -863,7 +878,7 @@ function BuildDetailHeader({
             <span className="hidden h-3 w-px bg-edge/20 sm:block" aria-hidden="true" />
             <h2 className="max-w-full break-all text-xl font-semibold tabular-nums text-ink">{releaseLabel(build)}</h2>
             {releaseHint(build) && <span className="font-mono text-xs text-ink-secondary">{releaseHint(build)}</span>}
-            <BuildStatusBadge build={build} isProduction={isProduction} offline={offline} />
+            <BuildStatusBadge build={build} isProduction={isProduction} offline={offline} activeRolloutVersion={activeRolloutVersion} />
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-ink/70">
             <span>{formatTimestamp(build.createdAt)}</span>
@@ -910,7 +925,7 @@ function BuildDetailHeader({
               className="mofu-btn-ghost h-9 border border-edge/20 px-3 text-xs"
             >
               <FlaskConical className="h-3.5 w-3.5" />
-              {isRolloutCandidate ? (rolloutEnabled ? '管理当前灰度' : '继续配置灰度') : '设为灰度候选'}
+              {isRolloutCandidate ? (build.version === activeRolloutVersion ? '管理当前灰度' : '继续配置灰度') : '设为灰度候选'}
             </button>
           ) : null}
           <button
@@ -971,7 +986,9 @@ function isSameReleaseVersion(
     normalizedLeft === normalizedRight;
 }
 
-function BuildStatusBadge({ build, isProduction, offline }: { build: ReleaseBuild; isProduction: boolean; offline: boolean }) {
+function BuildStatusBadge({ build, isProduction, offline, activeRolloutVersion }: {
+  build: ReleaseBuild; isProduction: boolean; offline: boolean; activeRolloutVersion: number | null;
+}) {
   const tone = build.status === 'failed'
     ? 'border-danger/25 bg-danger/10 text-danger-text'
     : build.status === 'pending'
@@ -979,7 +996,7 @@ function BuildStatusBadge({ build, isProduction, offline }: { build: ReleaseBuil
       : 'border-edge/20 bg-ink/[0.04] text-ink/80';
   return (
     <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold ${tone}`}>
-      {buildStatusLabel(build, isProduction, offline)}
+      {buildStatusLabel(build, isProduction, offline, activeRolloutVersion)}
     </span>
   );
 }
@@ -1015,9 +1032,9 @@ function directSourceLabel(build: ReleaseBuild) {
   return source === 'console' ? '控制台上传' : source === 'cli' ? 'CLI 发布' : null;
 }
 
-function buildStatusLabel(build: ReleaseBuild, isProduction: boolean, offline: boolean) {
+function buildStatusLabel(build: ReleaseBuild, isProduction: boolean, offline: boolean, activeRolloutVersion: number | null) {
   if (isProduction) return offline ? '已下线' : '线上';
-  if (build.status === 'uploaded') return uploadLabel(build);
+  if (build.status === 'uploaded') return uploadLabel(build, activeRolloutVersion);
   if (build.status === 'pending') return '构建中';
   if (build.status === 'deleting') return '待清理';
   if (build.status === 'failed') return '失败';

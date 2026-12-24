@@ -12,8 +12,9 @@ export function activationHistory(build: ReleaseBuild) {
   return 'unknown';
 }
 
-export function uploadLabel(build: ReleaseBuild) {
+export function uploadLabel(build: ReleaseBuild, activeRolloutVersion?: number | null) {
   const history = activationHistory(build);
+  if (history === 'staged' && build.version === activeRolloutVersion) return '尚未全量';
   return history === 'previous' ? '曾上线' : history === 'staged' ? '待上线' : '已上传';
 }
 
