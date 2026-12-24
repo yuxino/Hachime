@@ -173,7 +173,19 @@ export const previewBoundary: RequestHandler = async (req, res, next) => {
         .map((c) => c.trim())
         .filter((c) => c.startsWith(cookie + '=')) ?? [];
     if (values.length !== 1 || !(await validSession(values[0].slice(cookie.length + 1), audience, host))) {
-      res.sendStatus(404);
+      if (req.method === 'GET' && req.get('Accept')?.includes('text/html')) {
+        res.set('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+        res
+          .status(404)
+          .type('text')
+          .send(
+            /^zh/i.test(req.get('Accept-Language') || '')
+              ? '此页面暂时无法访问。请从控制台重新打开，或向分享者索取新链接。'
+              : 'Page unavailable. Open it again from the console or ask for a new link.',
+          );
+      } else {
+        res.sendStatus(404);
+      }
       return;
     }
     next();
@@ -182,7 +194,9 @@ export const previewBoundary: RequestHandler = async (req, res, next) => {
   }
 };
 
-export function createPreviewRouter() {
+export function createPreviewRouter(
+  allowedOrigin: (project: string, origin: string) => boolean = () => true,
+) {
   const router = Router();
   router.all(
     '/admin/previews',
@@ -238,6 +252,7 @@ export function createPreviewRouter() {
         if (
           !domain ||
           !origin ||
+          !allowedOrigin(project, origin) ||
           domain === new URL(getEnvironment().adminOrigin).hostname ||
           (await resolveTarget(domain))?.audience !== audience
         ) {

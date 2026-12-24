@@ -379,6 +379,13 @@ describe('ConditionalRolloutPanel', () => {
     await waitFor(() => expect(onResume).toHaveBeenCalledWith({ expectedRevision: 7 }));
   });
 
+  it('uses English punctuation in the promotion dialog for a named candidate', () => {
+    setLocale('en');
+    renderPanel(policy, { builds: [builds[0], { ...builds[1], versionLabel: 'Dawn' }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Promote Dawn' }));
+    expect(screen.getByRole('dialog').querySelector('h2')?.textContent).toBe('Promote Dawn?');
+  });
+
   it('keeps full publish behind the version confirmation', async () => {
     const onPromote = vi.fn().mockResolvedValue(undefined);
     renderPanel(policy, { onPromote });

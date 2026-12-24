@@ -3,6 +3,7 @@
   "标签 / 提交号 / 预览标识": "Tag / commit / preview ID",
   "打开 {0} · v{1}（新标签页）": "Open {0} · v{1} (new tab)",
   "全量发布": "Promote",
+  "全量发布 {0}？": "Promote {0}?",
   "{0} 会成为新的线上稳定版，所有访问者都将使用它。": "{0} will become the stable version for all visitors.",
   "关闭全量发布确认窗口": "Close promotion confirmation",
   "输入": "Enter ",

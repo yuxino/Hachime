@@ -1,5 +1,5 @@
 import type { ApiResponse, ReleaseBuild, ReleaseIdentity } from '../../types';
-import { isVersionTag, releaseLabel } from '../../utils/release-identity';
+import { isPreviewId, isVersionTag, releaseLabel } from '../../utils/release-identity';
 
 const API = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 const BATCH_SIZE = 100;
@@ -118,14 +118,15 @@ export async function deployFolder(
 ) {
   if (tag && !isVersionTag(tag)) throw new Error('请检查版本标签。');
   const buildInfo = { deploySource: 'console', artifactDir: folder.name || '.', fileCount: folder.files.length };
-  // Labels belong to release metadata, not the site's public file manifest.
+  // Keep labels and local folder names in the authenticated release record.
   const reserved = await reserve(project, folder, token, tag ? { ...buildInfo, tag } : buildInfo);
   const { id, version, previewId } = reserved;
   const identity = { previewId, versionLabel: reserved.versionLabel || tag };
   let done = 0;
   try {
     const meta = {
-      project, version, buildInfo, uploadedAt: new Date().toISOString(), files: folder.files.map(f => f.path),
+      project, ...(isPreviewId(previewId) ? { previewId } : { version }),
+      buildInfo: { deploySource: 'console' }, uploadedAt: new Date().toISOString(), files: folder.files.map(f => f.path),
     };
     const manifest = new File([JSON.stringify(meta)], 'meta.json', { type: 'application/json' });
     const jobs = [...folder.files, { file: manifest, path: manifest.name }];

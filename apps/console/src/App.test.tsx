@@ -588,6 +588,49 @@ describe('App admin session controls', () => {
     expect(screen.getByRole('button', { name: /版本分配中.*Run #773/ }).getAttribute('aria-pressed')).toBe('true');
   });
 
+  it.each([true, false])('loads the selected preview manifest only with administrator authentication (%s)', async (adminAuthRequired) => {
+    const previewId = 'bf431bc7150123456789abcd';
+    const candidate = {
+      id: 4, project: 'sora', version: 4, status: 'uploaded', isCurrent: false,
+      previewId, versionLabel: 'Dawn', createdAt: '2026-06-01T10:00:00Z', activatedAt: null,
+      publicUrl: 'https://storage.example/fe-build/sora/4/', versionUrl: 'https://pv-' + previewId + '.example.com',
+      deploySource: 'cli', buildInfo: { deploySource: 'cli', fileCount: 1, artifactDir: 'dist' },
+    };
+    const endpoint = '/api/v1/releases/projects/sora/builds/version/' + previewId;
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      let data: unknown = [];
+      if (url.endsWith('/releases/projects/overview')) data = [{
+        project: 'sora', displayName: 'Sora', currentVersion: 3, currentStatus: 'active',
+        lastBuildVersion: 4, lastBuildStatus: 'uploaded',
+      }];
+      if (url.endsWith('/sora/builds?limit=10')) data = [candidate];
+      if (url === endpoint) data = candidate;
+      if (url === endpoint + '/manifest') data = { project: 'sora', previewId, files: ['index.html'] };
+      if (url.endsWith('/sora/runtime')) data = { ...candidate, version: 3, status: 'active' };
+      if (url.endsWith('/sora/runtime-settings') || url.endsWith('/sora/rollout-policy')) data = null;
+      return Response.json({ code: 0, data });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/projects/sora/versions/' + previewId]}><App adminAuthRequired={adminAuthRequired} /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const panel = within(await screen.findByRole('region', { name: 'Dawn 构建产物' }));
+    if (adminAuthRequired) {
+      expect(await panel.findByRole('button', { name: '复制路径 index.html' })).toBeTruthy();
+      expect(panel.queryByRole('link', { name: /打开资源/ })).toBeNull();
+    } else {
+      expect(await panel.findByText('请先启用管理员认证，再查看产物清单。')).toBeTruthy();
+      expect(panel.queryByRole('button', { name: '重新读取' })).toBeNull();
+    }
+    const requests = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(requests.filter(url => url.endsWith('/manifest'))).toEqual(adminAuthRequired ? [endpoint + '/manifest'] : []);
+    expect(requests.some(url => url.includes('storage.example'))).toBe(false);
+  });
+
   it('uses the selected GitLab candidate repository when the live release came from GitHub', async () => {
     const projectUrl = 'https://forge.example/team/apps/site';
     const gitCommit = 'deadbeef'.repeat(5);

@@ -1,6 +1,8 @@
 import type { ReleaseBuild } from '../types';
+import { ApiError, request } from './api';
+import { projectPageUrl } from './project-preview';
+import { isPreviewId, releaseRoute } from './release-identity';
 
-const MANIFEST_FILE = 'meta.json';
 const MAX_MANIFEST_BYTES = 5 * 1024 * 1024;
 const MAX_MANIFEST_FILES = 50_000;
 const MAX_RESOURCE_PATH_LENGTH = 1_024;
@@ -17,7 +19,7 @@ export type ReleaseArtifactFileKind =
 
 export type ReleaseArtifactFile = {
   path: string;
-  url: string;
+  url?: string;
   kind: ReleaseArtifactFileKind;
 };
 
@@ -40,69 +42,51 @@ export class ReleaseArtifactManifestError extends Error {
 }
 
 export function canReadReleaseArtifactManifest(build: ReleaseBuild | null | undefined) {
-  return Boolean(build?.publicUrl) && build?.status !== 'pending' && build?.status !== 'failed';
+  return !!build && (build.status === 'uploaded' || build.status === 'active') &&
+    !!build.project && /^[a-z0-9][a-z0-9-]{0,62}$/.test(build.project) &&
+    Number.isSafeInteger(build.version) && build.version > 0;
 }
 
 export async function getReleaseArtifactManifest(
   build: ReleaseBuild,
   signal?: AbortSignal,
 ): Promise<ReleaseArtifactManifest> {
-  const baseUrl = normalizePublicBaseUrl(build.publicUrl);
-  if (!baseUrl) {
+  if (!build.project || !canReadReleaseArtifactManifest(build)) {
     throw new ReleaseArtifactManifestError('该版本没有可读取的产物地址。', 'unavailable');
   }
 
-  let response: Response;
-  try {
-    response = await fetch(new URL(MANIFEST_FILE, baseUrl), {
-      cache: 'no-store',
-      credentials: 'omit',
-      headers: { Accept: 'application/json' },
-      signal,
-    });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    throw new ReleaseArtifactManifestError('无法连接该版本的产物清单。', 'unavailable');
-  }
-  if (!response.ok) {
-    throw new ReleaseArtifactManifestError(
-      response.status === 404
-        ? '该版本未生成逐项产物清单。'
-        : `产物清单读取失败：HTTP ${response.status}`,
-      'unavailable',
-    );
-  }
-
-  const contentLength = Number(response.headers.get('content-length'));
-  if (Number.isFinite(contentLength) && contentLength > MAX_MANIFEST_BYTES) {
-    throw new ReleaseArtifactManifestError('产物清单超过安全读取上限。', 'invalid');
-  }
-
-  const source = await readResponseTextWithLimit(response);
-
+  // Raw storage may intentionally return 404 for a protected or staged version.
+  // Only an administrator can read the sanitized file list, never via a CDN.
+  const path = `/releases/projects/${encodeURIComponent(build.project)}/builds/version/${releaseRoute(build)}/manifest`;
   let payload: unknown;
   try {
-    payload = JSON.parse(source);
-  } catch {
-    throw new ReleaseArtifactManifestError('产物清单不是有效的 JSON。', 'invalid');
+    payload = await request(path, { signal, mode: 'same-origin', redirect: 'error' }, { readJson: readManifestJson });
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    if (error.status === 413) throw new ReleaseArtifactManifestError('产物清单超过安全读取上限。', 'invalid');
+    if (error.status === 422) throw new ReleaseArtifactManifestError('产物清单结构无效。', 'invalid');
+    if (error.status === 404) throw new ReleaseArtifactManifestError('未找到该版本的产物清单。', 'unavailable');
+    if (!error.status || error.status >= 500) throw new ReleaseArtifactManifestError('无法连接该版本的产物清单。', 'unavailable');
+    throw new ReleaseArtifactManifestError(error.message, 'unavailable');
   }
-
-  return parseReleaseArtifactManifest(payload, build, baseUrl);
+  return parseReleaseArtifactManifest(payload, build);
 }
 
 export function parseReleaseArtifactManifest(
   payload: unknown,
   build: ReleaseBuild,
-  baseUrl = normalizePublicBaseUrl(build.publicUrl),
 ): ReleaseArtifactManifest {
-  if (!baseUrl || !isRecord(payload)) {
+  if (!isRecord(payload)) {
     throw new ReleaseArtifactManifestError('产物清单结构无效。', 'invalid');
   }
 
-  const expectedProject = String(build.project || '').trim().toLowerCase();
-  const project = typeof payload.project === 'string' ? payload.project.trim().toLowerCase() : '';
-  const version = Number(payload.version);
-  if (!expectedProject || project !== expectedProject || version !== build.version) {
+  const { project, previewId, version } = payload;
+  if (
+    typeof project !== 'string' || !project || project !== build.project ||
+    (previewId === undefined && version === undefined) ||
+    (previewId !== undefined && (!isPreviewId(previewId) || previewId !== build.previewId)) ||
+    (version !== undefined && version !== build.version)
+  ) {
     throw new ReleaseArtifactManifestError('产物清单与当前项目版本不匹配。', 'invalid');
   }
 
@@ -110,6 +94,7 @@ export function parseReleaseArtifactManifest(
     throw new ReleaseArtifactManifestError('产物清单中的文件列表无效。', 'invalid');
   }
 
+  const baseUrl = legacyPreviewBase(build);
   const seen = new Set<string>();
   const files: ReleaseArtifactFile[] = [];
   for (const value of payload.files) {
@@ -124,17 +109,16 @@ export function parseReleaseArtifactManifest(
     seen.add(path);
     files.push({
       path,
-      url: buildResourceUrl(baseUrl, path),
+      ...(baseUrl ? { url: buildResourceUrl(baseUrl, path) } : {}),
       kind: getReleaseArtifactFileKind(path),
     });
   }
 
-  const buildInfo = isRecord(payload.buildInfo) ? payload.buildInfo : null;
   return {
     project,
-    version,
+    version: build.version,
     uploadedAt: normalizeTimestamp(payload.uploadedAt),
-    outputDirectory: normalizeOutputDirectory(buildInfo?.artifactDir),
+    outputDirectory: normalizeOutputDirectory(build.buildInfo?.artifactDir),
     files,
   };
 }
@@ -151,26 +135,21 @@ export function getReleaseArtifactFileKind(path: string): ReleaseArtifactFileKin
   return 'other';
 }
 
-function normalizePublicBaseUrl(value: string | null | undefined): URL | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-    url.username = '';
-    url.password = '';
-    url.search = '';
-    url.hash = '';
-    if (!url.pathname.endsWith('/')) url.pathname += '/';
-    return url;
-  } catch {
-    return null;
-  }
+// Ticket-protected previews can only be opened by the explicit preview action.
+function legacyPreviewBase(build: ReleaseBuild) {
+  const url = projectPageUrl(build.versionUrl);
+  if (build.previewId || !url || url.pathname !== '/' || url.search || url.hash ||
+    !url.hostname.startsWith(`${build.project}-v${build.version}.`)) return null;
+  return url;
 }
 
-function normalizeResourcePath(value: string): string | null {
-  const path = value.trim().replaceAll('\\', '/');
+function normalizeResourcePath(path: string): string | null {
   if (
     !path ||
+    path.trim() !== path ||
+    path.includes('\\') ||
+    /^[a-z][a-z0-9+.-]*:/i.test(path) ||
+    /[?#]/.test(path) ||
     path.length > MAX_RESOURCE_PATH_LENGTH ||
     path.startsWith('/') ||
     containsControlCharacter(path)
@@ -179,7 +158,7 @@ function normalizeResourcePath(value: string): string | null {
   }
   const segments = path.split('/');
   if (segments.some((segment) => !segment || segment === '.' || segment === '..')) return null;
-  return segments.join('/');
+  return path;
 }
 
 function buildResourceUrl(baseUrl: URL, path: string) {
@@ -187,11 +166,25 @@ function buildResourceUrl(baseUrl: URL, path: string) {
   return new URL(encodedPath, baseUrl).toString();
 }
 
+async function readManifestJson(response: Response) {
+  const contentLength = Number(response.headers.get('content-length'));
+  if (contentLength > MAX_MANIFEST_BYTES) {
+    await response.body?.cancel();
+    throw new ApiError('产物清单超过安全读取上限。', 413);
+  }
+  const source = await readResponseTextWithLimit(response);
+  try {
+    return JSON.parse(source);
+  } catch {
+    throw new ApiError('产物清单不是有效的 JSON。', 422);
+  }
+}
+
 async function readResponseTextWithLimit(response: Response) {
   if (!response.body) {
     const source = await response.text();
     if (new TextEncoder().encode(source).byteLength > MAX_MANIFEST_BYTES) {
-      throw new ReleaseArtifactManifestError('产物清单超过安全读取上限。', 'invalid');
+      throw new ApiError('产物清单超过安全读取上限。', 413);
     }
     return source;
   }
@@ -206,7 +199,7 @@ async function readResponseTextWithLimit(response: Response) {
     totalBytes += value.byteLength;
     if (totalBytes > MAX_MANIFEST_BYTES) {
       await reader.cancel();
-      throw new ReleaseArtifactManifestError('产物清单超过安全读取上限。', 'invalid');
+      throw new ApiError('产物清单超过安全读取上限。', 413);
     }
     source += decoder.decode(value, { stream: true });
   }

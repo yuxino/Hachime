@@ -911,15 +911,17 @@ function App({ adminAuthRequired = true }: AppProps) {
   const hasPendingVersionBuild = selectedBuildDetailQuery.data?.status === 'pending';
   const selectedBuildForArtifacts =
     (isVersionDetail ? selectedBuildDetailQuery.data : null) || fallbackSelectedBuild;
+  const canReadArtifacts = adminAuthRequired && isVersionDetail && canReadReleaseArtifactManifest(selectedBuildForArtifacts);
   const selectedArtifactManifestQuery = useQuery({
     queryKey: [
       'project-build-artifact-manifest',
       selectedProject,
       selectedBuildForArtifacts?.id,
-      selectedBuildForArtifacts?.publicUrl,
+      selectedBuildForArtifacts?.previewId,
+      adminAuthRequired,
     ],
-    queryFn: () => getReleaseArtifactManifest(selectedBuildForArtifacts!),
-    enabled: isVersionDetail && canReadReleaseArtifactManifest(selectedBuildForArtifacts),
+    queryFn: ({ signal }) => getReleaseArtifactManifest(selectedBuildForArtifacts!, signal),
+    enabled: canReadArtifacts,
     retry: false,
     staleTime: 60_000,
   });
@@ -3645,11 +3647,13 @@ function App({ adminAuthRequired = true }: AppProps) {
                       ) : null}
                       artifactManifest={selectedArtifactManifestQuery.data ?? null}
                       artifactManifestLoading={selectedArtifactManifestQuery.isLoading}
-                      artifactManifestError={selectedArtifactManifestQuery.error instanceof Error
-                        ? selectedArtifactManifestQuery.error.message
-                        : selectedArtifactManifestQuery.isError
-                          ? '构建产物清单读取失败'
-                          : null}
+                      artifactManifestError={!adminAuthRequired
+                        ? '请先启用管理员认证，再查看产物清单。'
+                        : selectedArtifactManifestQuery.error instanceof Error
+                          ? selectedArtifactManifestQuery.error.message
+                          : selectedArtifactManifestQuery.isError
+                            ? '构建产物清单读取失败'
+                            : null}
                       selectedVersion={routeVersion}
                       rolloutPolicy={rolloutPolicy}
                       onOpenRollout={(candidateId) => {
@@ -3682,7 +3686,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                       }
                       onActivateVersion={(build) => setActivationConfirmBuild(build)}
                       onOpenWorkflow={(url) => window.open(url, '_blank', 'noopener,noreferrer')}
-                      onRefreshArtifactManifest={canReadReleaseArtifactManifest(selectedBuildForArtifacts)
+                      onRefreshArtifactManifest={canReadArtifacts
                         ? () => void selectedArtifactManifestQuery.refetch()
                         : undefined}
                       onOpenRunCiActivity={(task, opener) => openCiActivity({

@@ -236,16 +236,18 @@ function ArtifactFileRow({ file }: { file: ReleaseArtifactFile }) {
         {copyState === 'failed' ? <p role="status" className="mt-1 text-xs text-danger-text">复制失败，请选择上方路径手动复制。</p> : null}
       </div>
       <div className="flex items-center gap-1">
-      <button type="button" onClick={() => void copyPath()} aria-label={`${copyState === 'copied' ? '已复制路径' : '复制路径'} ${file.path}`} title={copyState === 'copied' ? '已复制路径' : '复制路径'} className="mofu-btn-ghost h-10 w-10 p-0">{copyState === 'copied' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}</button>
-      <a
-        href={file.url}
-        target="_blank"
-        rel="noreferrer"
-        aria-label={`打开资源 ${file.path}`}
-        className="inline-flex h-10 w-10 items-center justify-center rounded-md text-ink/65 transition hover:bg-ink/[0.05] hover:text-ink"
-      >
-        <ArrowUpRight className="h-3.5 w-3.5" />
-      </a>
+        <button type="button" onClick={() => void copyPath()} aria-label={`${copyState === 'copied' ? '已复制路径' : '复制路径'} ${file.path}`} title={copyState === 'copied' ? '已复制路径' : '复制路径'} className="mofu-btn-ghost h-10 w-10 p-0">{copyState === 'copied' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}</button>
+        {file.url ? (
+          <a
+            href={file.url}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`打开资源 ${file.path}`}
+            className="inline-flex h-10 w-10 items-center justify-center rounded-md text-ink/65 transition hover:bg-ink/[0.05] hover:text-ink"
+          >
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </a>
+        ) : null}
       </div>
     </li>
   );
@@ -286,12 +288,12 @@ function ArtifactFileIcon({ kind }: { kind: ReleaseArtifactFileKind }) {
 function artifactKindLabel(kind: ReleaseArtifactFileKind) {
   if (kind === 'html') return 'HTML';
   if (kind === 'javascript') return 'JavaScript';
-  if (kind === 'stylesheet') return 'Stylesheet';
-  if (kind === 'image') return 'Image';
-  if (kind === 'font') return 'Font';
-  if (kind === 'data') return 'Data';
-  if (kind === 'worker') return 'Worker';
-  return 'File';
+  if (kind === 'stylesheet') return '样式表';
+  if (kind === 'image') return '图片';
+  if (kind === 'font') return '字体';
+  if (kind === 'data') return '数据文件';
+  if (kind === 'worker') return 'Web Worker';
+  return '其他文件';
 }
 
 function getBuildText(buildInfo: Record<string, unknown> | null | undefined, key: string) {

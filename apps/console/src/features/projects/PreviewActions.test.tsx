@@ -128,6 +128,7 @@ describe('protected preview access', () => {
     fireEvent.click(screen.getByRole('button', { name: '管理 v7 预览' }));
     fireEvent.click(screen.getByRole('button', { name: '生成分享链接' }));
     expect((await screen.findByRole('alert')).textContent).not.toContain(admin);
+    expect(screen.getByRole('alert').textContent).toContain('组织登录允许的地址');
     fireEvent.click(screen.getByRole('button', { name: '生成分享链接' }));
     await screen.findByLabelText('分享链接');
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));

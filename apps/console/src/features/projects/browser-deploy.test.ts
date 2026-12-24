@@ -23,7 +23,7 @@ it('keeps site paths, excludes private files and checks the entry before reservi
   expect(() => prepareFolder([huge], 'index.html', true)).toThrow('50 MB');
 });
 
-function service(mode?: 'failure' | 'lost') {
+function service(mode?: 'failure' | 'lost', previewId?: string) {
   const events: string[] = [];
   const requests = vi.fn(async (url: string, init: RequestInit) => {
     if (init.method === 'PUT') {
@@ -32,7 +32,7 @@ function service(mode?: 'failure' | 'lost') {
     }
     const action = url.split('/').pop()!;
     events.push(action);
-    if (action === 'reserve') return ok({ id: 17, version: 3, project: 'demo', status: 'pending' });
+    if (action === 'reserve') return ok({ id: 17, version: 3, project: 'demo', status: 'pending', previewId });
     if (action === 'upload-urls') {
       const { files } = JSON.parse(String(init.body));
       return ok({ buildId: 17, urls: files.map(({ path, contentType }: { path: string; contentType: string }) =>
@@ -42,7 +42,7 @@ function service(mode?: 'failure' | 'lost') {
       mode = undefined;
       throw new TypeError('network');
     }
-    return ok({ id: 17, version: 3, status: 'active' });
+    return ok({ id: 17, version: 3, status: 'active', previewId });
   });
   vi.stubGlobal('fetch', requests);
   return { events, requests };
@@ -64,6 +64,24 @@ it('only sends the release credential to the API, signs batches and uploads a ma
     expect(headers.get('Authorization')).toBe(init.method === 'PUT' ? null : 'Bearer release-key');
     if (url.endsWith('.mjs')) expect(headers.get('Content-Type')).toBe('application/javascript');
   }
+});
+
+it.each([undefined, 'abcdef1234567890abcdef12'])('uses only the public identity for manifest preview %s', async (previewId) => {
+  const { requests } = service(undefined, previewId);
+  await deployFolder('demo', prepareFolder([input('index.html')]), 'release-key', vi.fn(), 'Dawn');
+  const file = requests.mock.calls.find(([url]) => url.endsWith('/meta.json'))![1].body as File;
+  const source = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(file);
+  });
+  const metadata = JSON.parse(source);
+  expect(metadata).toMatchObject({ project: 'demo', files: ['index.html'], ...(previewId ? { previewId } : { version: 3 }) });
+  expect(metadata).not.toHaveProperty(previewId ? 'version' : 'previewId');
+  expect(metadata.buildInfo).toEqual({ deploySource: 'console' });
+  expect(source).not.toMatch(/release-key|Dawn|artifactDir/);
+  expect(JSON.parse(String(requests.mock.calls[0][1].body)).buildInfo).toMatchObject({ artifactDir: 'dist', tag: 'Dawn' });
 });
 
 it('reports an incomplete upload without making it current', async () => {

@@ -1,7 +1,8 @@
 import 'reflect-metadata';
-import {loadOidc} from './services/oidc-provider';
-import {createOidcGateway} from './routes/oidc';
-import {gateBrandRouter} from './routes/gate-brand';
+import { artifactManifest } from './routes/manifest';
+import { loadOidc } from './services/oidc-provider';
+import { createOidcGateway } from './routes/oidc';
+import { gateBrandRouter } from './routes/gate-brand';
 import { trustedProxies } from './config/trusted-proxies';
 import { createPreviewRouter, previewBoundary } from './routes/preview-access';
 import { releaseService } from './services/release.service';
@@ -36,15 +37,21 @@ export const app = express();
 // Accept forwarded client IPs and HTTPS only from the configured proxy peers.
 app.set('trust proxy', trustedProxies(process.env.HACHIME_TRUSTED_PROXY_IPS));
 
-const provider=loadOidc();
-const oidcGateway=provider?createOidcGateway(provider):null;
-if(oidcGateway) app.use(oidcGateway.callbacks);
+const provider = loadOidc();
+const oidcGateway = provider ? createOidcGateway(provider) : null;
+if (oidcGateway) app.use(oidcGateway.callbacks);
 
 app.use(
   createCorsMiddleware({
-    get adminOrigin() { return getEnvironment().adminOrigin; },
-    get rootDomain() { return getReleaseRootDomain(); },
-    get development() { return getEnvironment().nodeEnv !== 'production'; },
+    get adminOrigin() {
+      return getEnvironment().adminOrigin;
+    },
+    get rootDomain() {
+      return getReleaseRootDomain();
+    },
+    get development() {
+      return getEnvironment().nodeEnv !== 'production';
+    },
     isBoundHost: async (hostname) => {
       if (getEnvironment().setupRequired) return false;
       return Boolean(await domainBindingService.resolveProjectByHost(hostname));
@@ -76,19 +83,30 @@ app.get('/__local-releases/*', async (req, res) => {
       res.sendStatus(404);
       return;
     }
-    const canonical=path.relative(env.storage.localRootDir,targetPath).split(path.sep).join('/');
-    const match=canonical.match(/^fe-build\/([a-z0-9][a-z0-9-]{0,62})\/([1-9]\d*)\//);
-    if (!match) {res.sendStatus(404);return;}
-    const project=match[1];
-    const target=await releaseService.findVersionTarget(project,Number(match[2]));
-    if (provider?.rules.has(project) || !target || (!target.isCurrent && !target.legacyPreview) || await isEnvironment(project)) {res.sendStatus(404);return;}
-    const settings=await projectRuntimeConfigService.getResolvedConfig(project);
-    if(settings.accessPolicy==='offline'||authGateService.shouldProtectProject(project,settings)) {res.sendStatus(404);return;}
+    const canonical = path.relative(env.storage.localRootDir, targetPath).split(path.sep).join('/');
+    const match = canonical.match(/^fe-build\/([a-z0-9][a-z0-9-]{0,62})\/([1-9]\d*)\//);
+    if (!match) {
+      res.sendStatus(404);
+      return;
+    }
+    const project = match[1];
+    const target = await releaseService.findVersionTarget(project, Number(match[2]));
+    if (
+      provider?.rules.has(project) ||
+      !target ||
+      (!target.isCurrent && !target.legacyPreview) ||
+      (await isEnvironment(project))
+    ) {
+      res.sendStatus(404);
+      return;
+    }
+    const settings = await projectRuntimeConfigService.getResolvedConfig(project);
+    if (settings.accessPolicy === 'offline' || authGateService.shouldProtectProject(project, settings)) {
+      res.sendStatus(404);
+      return;
+    }
     const isEntry = targetPath.endsWith('index.html') || targetPath.endsWith('.json');
-    res.setHeader(
-      'Cache-Control',
-      isEntry ? 'no-store' : 'private, no-cache',
-    );
+    res.setHeader('Cache-Control', isEntry ? 'no-store' : 'private, no-cache');
     // A raw artifact may share an origin with the console. Only the gateway
     // should run a site's scripts in a document.
     res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
@@ -111,9 +129,13 @@ app.use(
 );
 
 // A signed file is always bytes, even when its media type is application/json.
-app.put('/api/v1/releases/builds/:id/local-upload', express.raw({
-  type: () => true, limit: '50mb',
-}));
+app.put(
+  '/api/v1/releases/builds/:id/local-upload',
+  express.raw({
+    type: () => true,
+    limit: '50mb',
+  }),
+);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -124,11 +146,15 @@ app.use('/api/v1/setup', createSetupRouter());
 app.use('/api/v1/integrations/github-release', createGithubReleaseRouter());
 
 // API 路由
-app.use('/api/v1', createPreviewRouter());
+app.use(
+  '/api/v1',
+  createPreviewRouter((project, origin) => provider?.rules.get(project)?.origins.includes(origin) ?? true),
+);
 app.use('/api/v1', createProjectEnvironmentRouter());
 app.use('/api/v1', gateBrandRouter(provider));
+app.get('/api/v1/releases/projects/:project/builds/version/:version/manifest', artifactManifest);
 app.use(previewBoundary);
-if(oidcGateway) app.use(oidcGateway.guard);
+if (oidcGateway) app.use(oidcGateway.guard);
 app.use('/api/v1', routes);
 
 // Bundled Admin Console SPA (used in single-container self-hosted Docker deployments)
@@ -143,14 +169,21 @@ function isConsoleHostRequest(req: Request): boolean {
     // ignore malformed origin
   }
   const rootDomain = getReleaseRootDomain();
-  if (hostname === rootDomain || hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || /^\d+\.\d+\.\d+\.\d+$/.test(hostname)) {
+  if (
+    hostname === rootDomain ||
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '[::1]' ||
+    /^\d+\.\d+\.\d+\.\d+$/.test(hostname)
+  ) {
     return true;
   }
   return false;
 }
 
 function resolveConsoleDistDir(): string | null {
-  const configured = process.env.MOFU_CONSOLE_DIST_DIR?.trim() || process.env.HACHIME_CONSOLE_DIST_DIR?.trim();
+  const configured =
+    process.env.MOFU_CONSOLE_DIST_DIR?.trim() || process.env.HACHIME_CONSOLE_DIST_DIR?.trim();
   const candidates = configured
     ? [path.resolve(configured)]
     : [
@@ -205,7 +238,14 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   if (bodyError === 'entity.too.large' || bodyError === 'entity.parse.failed') {
     const large = bodyError === 'entity.too.large';
     const status = large ? 413 : 400;
-    res.status(status).json(errorResponse(large ? '提交内容过大，请缩减内容后重试。' : '请求格式有误，请检查 JSON 格式。', status));
+    res
+      .status(status)
+      .json(
+        errorResponse(
+          large ? '提交内容过大，请缩减内容后重试。' : '请求格式有误，请检查 JSON 格式。',
+          status,
+        ),
+      );
     return;
   }
   if (err instanceof ReleaseStateConflictError) {
@@ -249,13 +289,8 @@ async function startServer() {
     console.log(`一次性 Setup Token: ${setupToken}`);
     console.log('=====================================================');
   } else {
-    await Promise.all([
-      ensureDataSourceInitialized(),
-      ciTaskService.initialize(),
-    ]);
-    console.log(
-      `服务依赖初始化成功 (db=${env.database.type}, storage=${env.storage.driver})`,
-    );
+    await Promise.all([ensureDataSourceInitialized(), ciTaskService.initialize()]);
+    console.log(`服务依赖初始化成功 (db=${env.database.type}, storage=${env.storage.driver})`);
   }
 
   return app.listen(env.port, () => {

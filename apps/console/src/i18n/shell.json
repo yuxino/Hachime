@@ -171,6 +171,7 @@
   "脚本配置缺少目标项目，已停止保存": "Save stopped because the script has no target project.",
   "该版本没有可读取的产物地址。": "No artifact URL is available for this version.",
   "无法连接该版本的产物清单。": "Cannot reach the artifact manifest for this version.",
+  "未找到该版本的产物清单。": "No artifact manifest was found for this version.",
   "该版本未生成逐项产物清单。": "This version has no itemized artifact manifest.",
   "产物清单读取失败：HTTP {0}": "Unable to load the artifact manifest (HTTP {0}).",
   "产物清单超过安全读取上限。": "The artifact manifest exceeds the size limit.",

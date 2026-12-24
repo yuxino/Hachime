@@ -85,6 +85,14 @@ try {
   assert.match(await cli('versions', 'demo'), /pv-[a-f0-9]{24}\.localhost/);
   const policyUrl = api + '/releases/projects/demo/rollout-policy';
   const admin = { Authorization: 'Bearer ' + data.adminToken, 'Content-Type': 'application/json' };
+  const first = JSON.parse(await readFile('releases/fe-build/demo/1/meta.json', 'utf8'));
+  assert.deepEqual(Object.keys(first.buildInfo).sort(), ['createdAt', 'deploySource']);
+  const inspection = await fetch(api + '/releases/projects/demo/builds/version/' + first.previewId + '/manifest', { headers: admin });
+  assert.equal(inspection.status, 200);
+  const listing = (await inspection.json()).data;
+  assert.deepEqual(listing.files, first.files);
+  assert.equal(listing.buildInfo, undefined);
+  assert.equal(listing.previewId, first.previewId);
   async function preview(version) {
     const issue = await fetch(api+'/admin/previews',{method:'POST', headers:admin, body:JSON.stringify({project:'demo',version,mode:'private'})});
     assert.equal(issue.status,200);

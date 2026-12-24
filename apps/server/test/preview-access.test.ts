@@ -26,6 +26,7 @@ async function deploy(project: string, n: number) {
       files: [
         { path: 'index.html', contentType: 'text/html' },
         { path: 'app.js', contentType: 'text/javascript' },
+        { path: 'meta.json', contentType: 'application/json' },
       ],
     })
     .expect(200);
@@ -33,8 +34,19 @@ async function deploy(project: string, n: number) {
     const u = new URL(item.url);
     await request(app)
       .put(u.pathname + u.search)
-      .set('Content-Type', index === 0 ? 'text/html' : 'text/javascript')
-      .send(index === 0 ? '<html><body>' + project + ' ' + n + '</body></html>' : 'const version=' + n)
+      .set('Content-Type', ['text/html', 'text/javascript', 'application/json'][index])
+      .send(
+        index === 2
+          ? JSON.stringify({
+              project,
+              ...(n === 1 ? { previewId: reserved.body.data.previewId } : { version: n }),
+              buildInfo: { secret: 'omit' },
+              files: ['index.html', 'app.js'],
+            })
+          : index === 0
+            ? '<html><body>' + project + ' ' + n + '</body></html>'
+            : 'const version=' + n,
+      )
       .expect(200);
   }
   return (
@@ -120,6 +132,9 @@ it('keeps the locator separate from credentials and protects assets and runtime 
   const url = await issue('sora', 1);
   expect(url.hostname).toMatch(/^pv-[a-f0-9]{24}\.localhost$/);
   expect(url.search).toBe('');
+  const unavailable = await read(url).set('Accept', 'text/html').set('Accept-Language', 'en').expect(404);
+  expect(unavailable.text).toContain('ask for a new link');
+  expect(unavailable.text).not.toContain('sora');
   const bootstrap = await read(url, '', entry).expect(200);
   expect(bootstrap.text).not.toContain(url.hash.slice(1));
   expect(bootstrap.headers['content-security-policy']).toContain("default-src 'none'");
@@ -228,4 +243,71 @@ it('throttles repeated rejected ticket exchanges', async () => {
   let status = 0;
   for (let i = 0; i < 31 && status !== 429; i++) status = (await exchange(u, 'bad')).status;
   expect(status).toBe(429);
+});
+
+it('allows only an administrator to inspect the files of an inactive private build, without exposing build metadata', async () => {
+  const path = projects + '/sora/builds/version/';
+  const byVersion = path + '1/manifest';
+  await request(app).get(byVersion).expect(401);
+  await request(app).get(byVersion).set('Authorization', release).expect(403);
+  const response = await request(app).get(byVersion).set('Authorization', admin).expect(200);
+  const manifest = response.body.data;
+  expect(manifest).toEqual({
+    project: 'sora',
+    previewId: expect.stringMatching(/^[0-9a-f]{24}$/),
+    files: ['index.html', 'app.js'],
+    uploadedAt: null,
+  });
+  expect(response.headers['cache-control']).toContain('no-store');
+  await request(app)
+    .get(path + manifest.previewId + '/manifest')
+    .set('Authorization', admin)
+    .expect(200);
+  await request(app)
+    .get(projects + '/sora-review/builds/version/' + manifest.previewId + '/manifest')
+    .set('Authorization', admin)
+    .expect(404);
+  const old = await request(app)
+    .get(path + '2/manifest')
+    .set('Authorization', admin)
+    .expect(200);
+  expect(old.body.data.version).toBe(2);
+  await request(app).get('/__local-releases/fe-build/sora/1/meta.json').expect(404);
+});
+
+it('refuses conflicting manifest identities, duplicate files and non-relative paths', async () => {
+  const { readManifest } = await import('../src/routes/manifest');
+  const target = { project: 'sora', version: 1, previewId: 'a'.repeat(24) };
+  for (const change of [
+    { version: 2 },
+    { previewId: 'b'.repeat(24) },
+    { project: 'sora-pre' },
+    { files: ['app.js', 'app.js'] },
+    { files: ['../other'] },
+    { files: ['https://other.example.org/app.js'] },
+  ]) {
+    expect(() =>
+      readManifest(JSON.stringify({ ...target, files: ['index.html'], ...change }), target),
+    ).toThrow();
+  }
+});
+
+it('refuses to issue unusable links when SSO excludes the preview origin', async () => {
+  const { default: express } = await import('express');
+  const { createPreviewRouter } = await import('../src/routes/preview-access');
+  const testApp = express();
+  testApp.use(express.json(), (_req, res, next) => {
+    res.locals.controlPlaneRole = 'admin';
+    res.locals.adminAuthRequired = true;
+    next();
+  });
+  testApp.use(
+    '/api/v1',
+    createPreviewRouter(() => false),
+  );
+  const denied = await request(testApp)
+    .post(path)
+    .send({ project: 'sora', version: 1, mode: 'share' })
+    .expect(409);
+  expect(denied.text).not.toContain('#');
 });

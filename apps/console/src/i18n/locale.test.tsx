@@ -26,13 +26,16 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-it('translates a cached missing-manifest error in both directions without a new request', () => {
+it.each([
+  ['该版本未生成逐项产物清单。', 'This version has no itemized artifact manifest.'],
+  ['未找到该版本的产物清单。', 'No artifact manifest was found for this version.'],
+  ['请先启用管理员认证，再查看产物清单。', 'Enable administrator authentication to view the artifact manifest.'],
+])('translates a cached manifest error in both directions without a new request (%s)', (source, translated) => {
   const build = { id: 9, version: 2, versionLabel: 'Dawn', status: 'active' as const, isCurrent: true, createdAt: '', activatedAt: null };
-  const source = '该版本未生成逐项产物清单。';
   render(<BuildArtifactPanel build={build} error={source} />);
   expect(screen.getByText(source)).toBeTruthy();
   act(() => setLocale('en'));
-  expect(screen.getByText('This version has no itemized artifact manifest.')).toBeTruthy();
+  expect(screen.getByText(translated)).toBeTruthy();
   act(() => setLocale('zh-CN'));
   expect(screen.getByText(source)).toBeTruthy();
 });

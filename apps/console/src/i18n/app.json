@@ -127,6 +127,7 @@
   "项目工作台加载失败": "Could not load the project workspace",
   "CI 活动加载中": "Loading CI activity",
   "构建产物清单读取失败": "Could not load the artifact manifest",
+  "请先启用管理员认证，再查看产物清单。": "Enable administrator authentication to view the artifact manifest.",
   "脚本工作区加载中": "Loading script workspace",
   "脚本使用情况加载失败": "Could not load script usage",
   "打开 {0}": "Open {0}",

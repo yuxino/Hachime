@@ -98,7 +98,7 @@ export default function ReleaseConfirmationDialog({
         <div className="flex items-start justify-between gap-4 border-b border-edge/15 px-5 py-5">
           <div>
             <h2 id={titleId} className="font-heading text-lg font-semibold text-ink">
-              全量发布 {versionLabel}？
+              {`全量发布 ${versionLabel}？`}
             </h2>
             <div id={descriptionId} className="mt-2 text-sm leading-6 text-ink/55">
               {description ?? `${versionLabel} 会成为新的线上稳定版，所有访问者都将使用它。`}

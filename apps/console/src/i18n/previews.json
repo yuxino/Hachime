@@ -27,5 +27,10 @@
   "站点已下线，恢复访问后可预览。": "This site is offline. Bring it online to preview it.",
   "预览链接和口令": "Preview link and passcode",
   "独立环境始终需要预览链接。启用口令后，持有链接的访客还需验证口令。下线后暂停访问。": "A separate environment always requires a preview link. If you enable a passcode, visitors also need to enter it. Taking the site offline pauses access.",
-  "管理 {0} 预览": "Manage {0} preview"
+  "管理 {0} 预览": "Manage {0} preview",
+  "样式表": "Stylesheet",
+  "图片": "Image",
+  "数据文件": "Data files",
+  "其他文件": "Other files",
+  "预览暂不可用。请检查站点状态、域名和组织登录允许的地址。": "Preview unavailable. Check the site status, domain and allowed SSO origins."
 }

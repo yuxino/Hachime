@@ -181,6 +181,8 @@ describe('upload consistency', () => {
     const meta = request.mock.calls.find(([url]) => String(url).endsWith('/meta.json'))!;
     const payload = JSON.parse(new TextDecoder().decode(meta[1]?.body as Uint8Array));
     expect(payload.previewId).toBe(previewId);
+    expect(payload.buildInfo).toEqual({ deploySource: 'cli', createdAt: expect.any(String) });
+    expect(JSON.stringify(payload)).not.toContain('spring-27');
     expect(payload).not.toHaveProperty('version');
     expect(payload).not.toHaveProperty('ossPrefix');
     const reserve = request.mock.calls.find(([url]) => String(url).endsWith('/reserve'))!;

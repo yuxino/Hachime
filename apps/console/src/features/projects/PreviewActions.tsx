@@ -41,6 +41,7 @@ function errorMessage(error: unknown) {
   if (error instanceof ApiError) {
     if (error.status === 401) return '登录已失效，请重新登录。';
     if (error.status === 403) return '当前账号没有操作权限。';
+    if (error.status === 409) return '预览暂不可用。请检查站点状态、域名和组织登录允许的地址。';
     if (error.status === 429) return '请求过于频繁，请稍后重试。';
     if (error.outcomeUnknown) return '无法确认操作结果。如有疑虑，请撤销此目标的全部访问。';
   }

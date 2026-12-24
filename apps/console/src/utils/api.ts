@@ -54,6 +54,8 @@ export class ApiError extends Error {
 
 type RequestBehavior = {
   invalidateSessionOnUnauthorized?: boolean;
+  // A bounded reader can reject large payloads before they reach JSON.parse.
+  readJson?: (response: Response) => Promise<unknown>;
 };
 
 export type AdminSessionStatus = {
@@ -97,11 +99,14 @@ export async function request<T>(
     response = await fetch(API_BASE_URL + url, {
       ...init, cache: 'no-store', headers, signal,
     });
-    payload = await response.json().catch(() => null);
+    payload = response.ok && behavior?.readJson
+      ? await behavior.readJson(response) as ApiResponse<T>
+      : await response.json().catch(() => null);
     // Some transports still deliver a late response after cancellation.
     signal.throwIfAborted();
-  } catch {
+  } catch (error) {
     init?.signal?.throwIfAborted();
+    if (error instanceof ApiError) throw error;
     const reason = controller.signal.aborted ? '请求超时。' : '无法连接服务，请检查网络。';
     throw new ApiError(reason + (writing ? uncertain : '请稍后重试。'), 0, null, writing);
   } finally {

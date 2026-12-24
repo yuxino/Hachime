@@ -995,8 +995,8 @@ async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
       ...(isPreviewId(runtime.reservedBuild.previewId)
         ? { previewId: runtime.reservedBuild.previewId }
         : { version: runtime.reservedBuild.version, ossPrefix: runtime.reservedBuild.ossPrefix, publicUrl }),
-      // meta.json can be publicly served. Keep private GitLab hosts and refs in the API.
-      buildInfo: buildInfo.gitlab ? { deploySource: 'gitlab', createdAt: buildInfo.createdAt } : buildInfo,
+      // Public manifests never need repository names, paths, refs or CI run details.
+      buildInfo: { deploySource: buildInfo.deploySource, createdAt: buildInfo.createdAt },
       uploadedAt: new Date().toISOString(),
       files: files.map((file) => file.relativePath),
     };
