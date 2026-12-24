@@ -24,11 +24,11 @@
 使用 Node.js 22.12 或更高版本。已下载源码包时，直接在解压后的工程根目录从 `npm ci` 开始。也可以用 [Docker Compose](docs/deployment.zh-CN.md#使用-docker-compose)。
 
 ```bash
-git clone https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.3 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&
-HACHIME_BIND_HOST=127.0.0.1 npm start
+PORT=2003 HACHIME_BIND_HOST=127.0.0.1 npm start
 ```
 
 以上命令适用于 Bash 或 zsh。请在私密终端启动，保留原有实例和数据目录。打开 [localhost:2003](http://localhost:2003)，填入终端的一次性 **Setup Token**。本机体验保留默认存储，根域名留空。初始化后保存两枚只展示一次的密钥。

@@ -24,11 +24,11 @@ One Node.js process serves the console and gateway. SQLite and local disk work o
 Use Node.js 22.12 or later. If you downloaded a source archive, start at `npm ci` in its root directory. [Docker Compose](docs/deployment.md#run-with-docker-compose) is also supported.
 
 ```bash
-git clone https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.3 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&
-HACHIME_BIND_HOST=127.0.0.1 npm start
+PORT=2003 HACHIME_BIND_HOST=127.0.0.1 npm start
 ```
 
 Use Bash or zsh in a private terminal. Keep any existing instance and data directory intact. Open [localhost:2003](http://localhost:2003) and enter the one-time **Setup Token** from the terminal. For a local trial, keep the storage defaults and leave the root domain blank. Save both tokens shown at the end of setup. You will see them only once.
