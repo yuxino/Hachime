@@ -1,4 +1,7 @@
+import { randomBytes } from 'node:crypto';
 import { IsNull, type EntityManager, type QueryRunner } from 'typeorm';
+import { isPreviewId } from '../utils/project';
+import { assertProjectLabelAvailable, previewLabelInUse } from './preview-label';
 import {
   deriveManagedReleaseStorage,
   normalizeReleaseProject,
@@ -8,6 +11,8 @@ import { BuildRelease } from '../entities/build-release.entity';
 import type { ProjectBuildMode } from '../entities/project-release-policy.entity';
 import {
   acquireProjectReleaseLock,
+  beginReleaseTransaction,
+  type ReleaseTransaction,
   getPessimisticWriteLockOption,
   type ProjectReleaseLock,
 } from '../utils/project-release-lock';
@@ -29,6 +34,7 @@ export type ReserveBuildInput = {
 };
 
 type ReleaseReservationServiceOptions = {
+  generatePreviewId?: () => string;
   createQueryRunner: () => QueryRunner;
   getStorage: () => ReservationStorage;
   getBuildMode: (project: string, manager: EntityManager) => Promise<ProjectBuildMode>;
@@ -36,7 +42,10 @@ type ReleaseReservationServiceOptions = {
   maxAttempts?: number;
 };
 
+class PreviewLabelCollision extends Error {}
+
 function isRetryableReservationError(error: unknown): boolean {
+  if (error instanceof PreviewLabelCollision) return true;
   if (!error || typeof error !== 'object') {
     return false;
   }
@@ -50,7 +59,7 @@ function isRetryableReservationError(error: unknown): boolean {
   const errno = Number(candidate.errno || candidate.driverError?.errno || 0);
 
   return (
-    ['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(code) ||
+    ['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT', 'SQLITE_CONSTRAINT_UNIQUE'].includes(code) ||
     [1062, 1205, 1213].includes(errno)
   );
 }
@@ -61,6 +70,8 @@ function buildCompatibleReservationInfo(
 ): Record<string, unknown> {
   const sanitized = { ...(buildInfo || {}) };
   delete sanitized.releaseRequestKey;
+  delete sanitized.previewId;
+  delete sanitized.legacyPreview;
   delete sanitized.activationModeSnapshot;
   return {
     ...sanitized,
@@ -107,6 +118,7 @@ export class ReleaseReservationService {
   ): Promise<BuildRelease> {
     const queryRunner = this.options.createQueryRunner();
     let projectLock: ProjectReleaseLock | null = null;
+    let transaction: ReleaseTransaction | undefined;
 
     await queryRunner.connect();
 
@@ -117,7 +129,7 @@ export class ReleaseReservationService {
         this.lockTimeoutSeconds,
       );
 
-      await queryRunner.startTransaction();
+      transaction = await beginReleaseTransaction(queryRunner, this.lockTimeoutSeconds);
       const repository = queryRunner.manager.getRepository(BuildRelease);
       const existingRelease = await repository.findOne({
         where: { project, requestKey },
@@ -162,6 +174,12 @@ export class ReleaseReservationService {
         .where('build.project = :project', { project })
         .getRawOne<{ maxVersion: string | null }>();
       const version = Number(rawResult?.maxVersion || 0) + 1;
+      await assertProjectLabelAvailable(queryRunner.manager, project);
+      const previewId = this.options.generatePreviewId?.() ?? randomBytes(12).toString('hex');
+      if (!isPreviewId(previewId)) throw new Error('无效的预览标识');
+      if (await previewLabelInUse(queryRunner.manager, `pv-${previewId}`)) {
+        throw new PreviewLabelCollision('预览域名与现有域名冲突，请重试');
+      }
       const managedStorage = deriveManagedReleaseStorage(
         project,
         version,
@@ -174,6 +192,8 @@ export class ReleaseReservationService {
       const release = repository.create({
         project,
         version,
+        previewId,
+        legacyPreview: false,
         requestKey,
         status: 'pending',
         activationModeSnapshot,
@@ -185,11 +205,10 @@ export class ReleaseReservationService {
       await queryRunner.commitTransaction();
       return savedRelease;
     } catch (error) {
-      if (queryRunner.isTransactionActive) {
-        await queryRunner.rollbackTransaction();
-      }
+      await transaction?.rollback();
       throw error;
     } finally {
+      await transaction?.release();
       await projectLock?.release();
       await queryRunner.release();
     }

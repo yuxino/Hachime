@@ -11,6 +11,7 @@ import type { ProjectBuildMode } from './project-release-policy.entity';
 export type BuildReleaseStatus = 'pending' | 'uploaded' | 'active' | 'failed';
 
 @Entity({ name: 'build_releases' })
+@Index('UQ_build_releases_preview_id', ['previewId'], { unique: true })
 @Index(['project', 'version'], { unique: true })
 @Index('UQ_build_releases_project_request_key', ['project', 'requestKey'], { unique: true })
 export class BuildRelease {
@@ -23,6 +24,20 @@ export class BuildRelease {
 
   @Column({ type: 'int' })
   version!: number;
+
+  // Null is allowed during migration only. Startup rejects any incomplete backfill.
+  @Column({
+    type: 'varchar',
+    length: 24,
+    nullable: true,
+    charset: 'ascii',
+    collation: 'ascii_bin',
+    update: false,
+  })
+  readonly previewId!: string | null;
+
+  @Column({ type: 'boolean', default: false, update: false })
+  readonly legacyPreview!: boolean;
 
   // Historical releases predate reservation idempotency, so this remains nullable.
   // New reservations always set it, and update:false makes the key immutable through TypeORM.

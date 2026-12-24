@@ -1,4 +1,7 @@
-import { BUILTIN_AUTH_GATE_HTML } from '../services/builtin-auth-gate-page';
+import { isEnvironment } from '../services/project-environment.service';
+import { randomBytes } from 'node:crypto';
+import { DEFAULT_GATE_BRAND, gateCsp, renderBrandedGate } from '../services/gate-brand';
+import { getGateBrand } from '../services/gate-brand-settings';
 import { Request, Response, Router } from 'express';
 import axios from 'axios';
 import { isAssetLikePath, isProjectAccessPolicy, shouldServeSpaEntry } from '../config/project-runtime';
@@ -8,7 +11,7 @@ import { authGateService } from '../services/auth-gate.service';
 import { bootstrapDispatchService } from '../services/bootstrap-dispatch.service';
 import { projectRuntimeConfigService } from '../services/project-runtime-config.service';
 import { projectReleasePolicyService } from '../services/project-release-policy.service';
-import { buildDomainPayload, parseBuildHistoryVersion, releaseService } from '../services/release.service';
+import { buildDomainPayload, isBuildHistorySearch, releaseService } from '../services/release.service';
 import {
   normalizeUploadRelativePath,
   UploadUrlValidationError,
@@ -48,16 +51,23 @@ import {
 
 const router = Router();
 const NOT_FOUND_PROJECT = '404';
+const PREVIEW_ASSET_HEADERS = new Set([
+  'content-type', 'content-language', 'content-disposition', 'content-range', 'accept-ranges', 'last-modified', 'vary',
+]);
+
+// A preview can still contain a tracker baked into the uploaded SPA. Ignore
+// those events too, before any telemetry processing or database writes.
+router.post('/analytics/collect', (_req, res, next) => {
+  if (res.locals.isPreview) {
+    res.set('Cache-Control', 'private, no-store').status(204).end();
+    return;
+  }
+  next();
+});
 
 router.use('/analytics', createAnalyticsRouter({
   resolveProject: async (req) => {
-    // Collection trusts only configured release domains or stored custom bindings.
-    // Do not use the legacy inferred-root-domain fallback for an untrusted Host header.
-    const rootDomain = getReleaseRootDomain();
-    const releaseHost = rootDomain ? resolveProjectFromHost(req.headers.host, rootDomain) : null;
-    const site: { project: string; version?: number } | null = releaseHost?.version !== undefined
-      ? releaseHost
-      : await domainBindingService.resolveProjectByHost(req.headers.host) || releaseHost;
+    const site = await resolveProject(req);
     if (!site) return null;
     const { project, version } = site;
     if (project === NOT_FOUND_PROJECT || project === (authGateService.getAuthProject?.() || 'auth')) return null;
@@ -72,7 +82,7 @@ router.use('/analytics', createAnalyticsRouter({
 }));
 
 function injectProjectAnalytics(html: string, project: string, options?: AnalyticsTrackerOptions): string {
-  if (!getEnvironment().analyticsEnabled || project === NOT_FOUND_PROJECT || project === (authGateService.getAuthProject?.() || 'auth')) return html;
+  if (options?.rolloutVariant === 'preview' || !getEnvironment().analyticsEnabled || project === NOT_FOUND_PROJECT || project === (authGateService.getAuthProject?.() || 'auth')) return html;
   return injectAnalyticsTracker(html, Object.keys(analyticsPublicPages(project)), getReleaseRootDomain(), options);
 }
 
@@ -172,7 +182,12 @@ function willServeProjectHtml(
   return !isAssetLikePath(pathname, runtimeSettings);
 }
 
-async function resolveProjectOrThrow(host?: string): Promise<{ project: string; version?: number }> {
+async function resolveProject(req: Request): Promise<{ project: string; version?: number } | null> {
+  // The gateway resolves custom domains and previews once, before authorization.
+  // A null target marks a console origin. Never resolve that host as a project.
+  const target = req.res?.locals.gatewayTarget;
+  if (target !== undefined) return target;
+  const host = req.headers.host;
   const rootDomain = getReleaseRootDomain();
   const configuredReleaseHost = rootDomain
     ? resolveProjectFromHost(host, rootDomain)
@@ -186,11 +201,7 @@ async function resolveProjectOrThrow(host?: string): Promise<{ project: string; 
     return bindingResult;
   }
 
-  const result = configuredReleaseHost;
-  if (!result) {
-    throw new Error('无法从当前域名解析项目名');
-  }
-  return result;
+  return configuredReleaseHost;
 }
 
 async function getRuntimeConfig(project: string, version?: number) {
@@ -329,6 +340,13 @@ function applyErrorCacheHeaders(res: Response, varyCookie: boolean): void {
   if (varyCookie) res.vary('Cookie');
 }
 
+function releaseObjectUrl(base: string, relativePath: string) {
+  // A URL parser and the local storage driver both normalize paths. Check the
+  // decoded object key against the upload rules before either can change it.
+  normalizeUploadRelativePath(decodeURIComponent(relativePath));
+  return base + relativePath;
+}
+
 async function fetchProjectHtml(
   project: string,
   runtimeConfig: Awaited<ReturnType<typeof getRuntimeConfig>>,
@@ -339,7 +357,7 @@ async function fetchProjectHtml(
   }
 
   const htmlUrl = runtimeConfig.indexUrl.endsWith('/')
-    ? `${runtimeConfig.indexUrl}${runtimeConfig.indexFile}`
+    ? releaseObjectUrl(runtimeConfig.indexUrl, runtimeConfig.indexFile)
     : runtimeConfig.indexUrl;
 
   const response = await fetchManagedRelease(htmlUrl, {
@@ -358,7 +376,7 @@ async function fetchProjectHtml(
   }
 
   htmlContent = injectProjectAnalytics(
-    injectMetaIntoHtml(htmlContent, { ...buildRuntimeMetaPayload(project, runtimeConfig), rolloutVariant: trackerOptions?.rolloutVariant }),
+    injectMetaIntoHtml(htmlContent, { ...buildRuntimeMetaPayload(project, runtimeConfig, trackerOptions?.rolloutVariant === 'preview'), rolloutVariant: trackerOptions?.rolloutVariant }),
     project,
     { releaseVersion: runtimeConfig.version, ...trackerOptions },
   );
@@ -379,7 +397,7 @@ async function fetchReleaseHtml(
   let lastError: unknown = null;
 
   for (const candidatePath of candidatePaths) {
-    const assetUrl = `${runtimeConfig.publicUrl}${candidatePath}`;
+    const assetUrl = releaseObjectUrl(runtimeConfig.publicUrl, candidatePath);
 
     try {
       const response = await fetchManagedRelease(assetUrl, {
@@ -398,7 +416,7 @@ async function fetchReleaseHtml(
       }
 
       htmlContent = injectProjectAnalytics(
-        injectMetaIntoHtml(htmlContent, { ...buildRuntimeMetaPayload(project, runtimeConfig), rolloutVariant: trackerOptions?.rolloutVariant }),
+        injectMetaIntoHtml(htmlContent, { ...buildRuntimeMetaPayload(project, runtimeConfig, trackerOptions?.rolloutVariant === 'preview'), rolloutVariant: trackerOptions?.rolloutVariant }),
         project,
         { releaseVersion: runtimeConfig.version, ...trackerOptions },
       );
@@ -510,7 +528,7 @@ async function fetchReleaseAssetStream(
   let lastError: unknown = null;
 
   for (const candidatePath of candidatePaths) {
-    const assetUrl = `${runtimeConfig.publicUrl}${candidatePath}`;
+    const assetUrl = releaseObjectUrl(runtimeConfig.publicUrl, candidatePath);
 
     try {
       const response = await fetchManagedRelease(assetUrl, {
@@ -558,8 +576,8 @@ async function renderFallbackHtml(res: Response, isolateRollout = false): Promis
       responseType: 'text',
     });
 
-    applyRuntimeHeaders(res, buildRuntimeMetaPayload(NOT_FOUND_PROJECT, runtimeConfig));
-    const html = injectMetaIntoHtml(response.data, buildRuntimeMetaPayload(NOT_FOUND_PROJECT, runtimeConfig));
+    applyRuntimeHeaders(res, buildRuntimeMetaPayload(NOT_FOUND_PROJECT, runtimeConfig, res.locals.isPreview));
+    const html = injectMetaIntoHtml(response.data, buildRuntimeMetaPayload(NOT_FOUND_PROJECT, runtimeConfig, res.locals.isPreview));
     res.status(404);
     applyErrorCacheHeaders(res, isolateRollout);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -584,6 +602,7 @@ function buildRuntimeMetaPayload(
         buildInfo?: Record<string, unknown> | null;
       }
     | null,
+  preview = false,
 ) {
   return {
     project,
@@ -593,15 +612,15 @@ function buildRuntimeMetaPayload(
     routingMode: runtimeConfig?.routingMode ?? '',
     liveDomain: runtimeConfig?.liveDomain ?? '',
     versionDomain: runtimeConfig?.versionDomain ?? '',
-    publicUrl: runtimeConfig?.publicUrl ?? '',
-    ossPrefix: runtimeConfig?.ossPrefix ?? '',
-    buildCommit:
+    publicUrl: preview ? '' : runtimeConfig?.publicUrl ?? '',
+    ossPrefix: preview ? '' : runtimeConfig?.ossPrefix ?? '',
+    buildCommit: preview ? '' :
       typeof runtimeConfig?.buildInfo?.gitCommit === 'string'
         ? runtimeConfig.buildInfo.gitCommit
         : typeof runtimeConfig?.buildInfo?.commit === 'string'
           ? runtimeConfig.buildInfo.commit
           : '',
-    buildBranch:
+    buildBranch: preview ? '' :
       typeof runtimeConfig?.buildInfo?.gitBranch === 'string'
         ? runtimeConfig.buildInfo.gitBranch
         : typeof runtimeConfig?.buildInfo?.branch === 'string'
@@ -692,27 +711,17 @@ function buildAuthGateMetaPayload(req: Request) {
 async function renderAuthGateHtml(
   req: Request,
   res: Response,
+  project: string,
 ): Promise<void> {
-  res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-  res.setHeader('Pragma', 'no-cache');
+  res.set({
+    'Cache-Control': 'private, no-store, max-age=0',
+    'Pragma': 'no-cache',
+    'X-Robots-Tag': 'noindex, nofollow, noarchive',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+  });
   res.vary('Cookie');
-  const authProject = authGateService.getAuthProject?.() || 'auth';
-  let authHtml: string | null = null;
-  try {
-    const runtimeConfig = await getRuntimeConfig(authProject);
-    if (runtimeConfig) {
-      authHtml = await fetchProjectHtml(authProject, runtimeConfig);
-    }
-  } catch {
-    authHtml = null;
-  }
-  // A deployed custom auth project overrides the built-in monochrome gate page.
-  if (!authHtml) {
-    authHtml = BUILTIN_AUTH_GATE_HTML;
-  }
-
-  const gateMeta = buildAuthGateMetaPayload(req);
-
   if (authGateService.hasInvalidAuthCookie(req.headers.cookie)) {
     res.clearCookie(
       authGateService.getCookieName(),
@@ -720,8 +729,26 @@ async function renderAuthGateHtml(
     );
   }
 
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.status(401).send(injectMetaIntoHtml(authHtml, gateMeta));
+  // Only an explicit absence of branding selects the legacy auth application.
+  // A settings read failure must never fall through to another site's scripts.
+  const brand = await getGateBrand(project).catch(() => DEFAULT_GATE_BRAND);
+  if (brand === null) {
+    try {
+      const authProject = authGateService.getAuthProject?.() || 'auth';
+      const runtime = await getRuntimeConfig(authProject);
+      const html = runtime && await fetchProjectHtml(authProject, runtime);
+      if (html) {
+        res.status(401).type('html').send(injectMetaIntoHtml(html, buildAuthGateMetaPayload(req)));
+        return;
+      }
+    } catch {
+      // A broken custom login page still requires a valid server-side session.
+    }
+  }
+
+  const nonce = randomBytes(18).toString('base64url');
+  res.set('Content-Security-Policy', gateCsp(nonce));
+  res.status(401).type('html').send(renderBrandedGate(brand ?? DEFAULT_GATE_BRAND, nonce));
 }
 
 function rejectProjectRequest(req: Request, res: Response): void {
@@ -1043,7 +1070,7 @@ router.post('/releases/builds/:id/finalize', async (req, res, next) => {
       buildInfo: req.body.buildInfo,
     });
 
-    res.json(successResponse({ ...release, ...buildDomainPayload(release.project, release.version) }, '构建发布成功'));
+    res.json(successResponse({ ...release, ...buildDomainPayload(release.project, release.version, release.previewId, release.buildInfo) }, '构建发布成功'));
   } catch (error) {
     next(error);
   }
@@ -1096,6 +1123,7 @@ router.get('/releases/projects/overview', async (_req, res, next) => {
         const base = {
           ...item,
           ...(!item.liveUrl && host ? { liveDomain: host, liveUrl: buildDomainUrl(host) } : {}),
+          ...(await isEnvironment(item.project) ? {isEnvironment:true} : {}),
           domainCount: domains.total,
           enabledDomainCount: domains.enabled,
         };
@@ -1106,6 +1134,8 @@ router.get('/releases/projects/overview', async (_req, res, next) => {
             buildMode: policy.buildMode,
             rolloutEnabled: Boolean(policy.enabled),
             rolloutCandidateVersion: policy.candidateBuild?.version ?? null,
+            rolloutCandidateLabel: policy.candidateBuild?.versionLabel ?? null,
+            rolloutCandidatePreviewId: policy.candidateBuild?.previewId ?? null,
             rolloutRuleCount: policy.rules?.groups?.length ?? 0,
           };
         } catch {
@@ -1195,7 +1225,7 @@ router.delete('/releases/projects/:project', async (req, res, next) => {
   try {
     const deleteRepository = Boolean(req.body?.deleteRepository);
     const result = await releaseService.deleteProject(req.params.project);
-    if (!deleteRepository) {
+    if (!deleteRepository || result.isEnvironment) {
       res.json(successResponse(result, '删除项目成功'));
       return;
     }
@@ -1262,7 +1292,7 @@ router.put('/releases/projects/:project/domain-bindings/:id', async (req, res, n
     const binding = await domainBindingService.updateBinding(Number(req.params.id), {
       host: req.body.host,
       enabled: req.body.enabled,
-    });
+    }, req.params.project);
     if (!binding) {
       res.status(404).json({ code: 404, message: '域名绑定不存在', data: null });
       return;
@@ -1275,7 +1305,7 @@ router.put('/releases/projects/:project/domain-bindings/:id', async (req, res, n
 
 router.delete('/releases/projects/:project/domain-bindings/:id', async (req, res, next) => {
   try {
-    const success = await domainBindingService.removeBinding(Number(req.params.id));
+    const success = await domainBindingService.removeBinding(Number(req.params.id), req.params.project);
     if (!success) {
       res.status(404).json({ code: 404, message: '域名绑定不存在', data: null });
       return;
@@ -1322,14 +1352,8 @@ router.get('/releases/projects/:project/builds', async (req, res, next) => {
       }
       const query = req.query.query;
       const search = typeof query === 'string' ? query.trim() : '';
-      const version = parseBuildHistoryVersion(search);
-      if ((query !== undefined && typeof query !== 'string') ||
-          (search && version == null && !/^[a-f\d]{4,64}$/i.test(search))) {
-        res.status(400).json({ code: 400, message: '请输入版本号或 4 到 64 位提交号', data: null });
-        return;
-      }
-      if (version != null && version < 1) {
-        res.status(400).json({ code: 400, message: '版本号必须是正整数', data: null });
+      if ((query !== undefined && typeof query !== 'string') || !isBuildHistorySearch(search)) {
+        res.status(400).json({ code: 400, message: '请输入有效的标签、提交号或预览标识', data: null });
         return;
       }
       const page = await releaseService.listBuildHistory(req.params.project, {
@@ -1350,7 +1374,7 @@ router.get('/releases/projects/:project/builds', async (req, res, next) => {
 
 router.get('/releases/projects/:project/builds/version/:version', async (req, res, next) => {
   try {
-    const build = await releaseService.getBuildDetail(req.params.project, Number(req.params.version));
+    const build = await releaseService.getBuildDetail(req.params.project, req.params.version);
     if (!build) {
       res.status(404).json({ code: 404, message: '构建不存在', data: null });
       return;
@@ -1614,7 +1638,12 @@ router.get('/releases/projects/:project/index', async (req, res, next) => {
 router.get('/releases/runtime', async (req, res, next) => {
   let isolateRollout = true;
   try {
-    const { project, version } = await resolveProjectOrThrow(req.headers.host);
+    const target = await resolveProject(req);
+    if (!target) {
+      res.set('Cache-Control', 'no-store').sendStatus(404);
+      return;
+    }
+    const { project, version } = target;
     isolateRollout = version === undefined;
     const runtimeSettings = await projectRuntimeConfigService.getResolvedConfig(project);
     if (runtimeSettings.accessPolicy === 'offline') {
@@ -1648,7 +1677,21 @@ router.get('/releases/runtime', async (req, res, next) => {
     }
 
     applyRolloutCookie(res, selection.cookieAction);
-    res.json(successResponse(runtimeConfig, '获取运行时发布配置成功'));
+    // Intentionally project the public contract. The build row, storage
+    // internals and metadata from CI belong to authenticated operators.
+    res.json(successResponse({
+      project: runtimeConfig.project,
+      version: runtimeConfig.version,
+      versionLabel: runtimeConfig.versionLabel,
+      previewId: runtimeConfig.previewId,
+      status: runtimeConfig.status,
+      isCurrent: runtimeConfig.isCurrent,
+      liveDomain: runtimeConfig.liveDomain,
+      liveUrl: runtimeConfig.liveUrl,
+      routingMode: runtimeConfig.routingMode,
+      indexFile: runtimeConfig.indexFile,
+      assetPrefixes: runtimeConfig.assetPrefixes,
+    }, '获取运行时发布配置成功'));
   } catch (error) {
     applyErrorCacheHeaders(res, isolateRollout);
     next(error);
@@ -1658,12 +1701,21 @@ router.get('/releases/runtime', async (req, res, next) => {
 router.get('/releases/index', async (req, res) => {
   let isolateRollout = true;
   try {
-    const { project, version } = await resolveProjectOrThrow(req.headers.host);
+    const target = await resolveProject(req);
+    if (!target) {
+      res.set('Cache-Control', 'no-store').sendStatus(404);
+      return;
+    }
+    const { project, version } = target;
     isolateRollout = version === undefined;
     const runtimeSettings = await projectRuntimeConfigService.getResolvedConfig(project);
+    if (runtimeSettings.accessPolicy === 'offline') {
+      renderOfflineHtml(res, project, runtimeSettings.displayName);
+      return;
+    }
     const isDocumentNavigation = isDocumentNavigationRequest(req);
     if (maybeRedirectToAuth(req, project, runtimeSettings, true)) {
-      await renderAuthGateHtml(req, res);
+      await renderAuthGateHtml(req, res, project);
       return;
     }
 
@@ -1692,7 +1744,7 @@ router.get('/releases/index', async (req, res) => {
         selection,
         isDocumentNavigation,
         (selectedRuntime, variant) => fetchProjectHtml(project, selectedRuntime, {
-          rolloutVariant: version !== undefined ? 'preview' : variant,
+          rolloutVariant: res.locals.isPreview || version !== undefined ? 'preview' : variant,
           config: runtimeSettings.analyticsConfig,
         }),
       );
@@ -1702,7 +1754,7 @@ router.get('/releases/index', async (req, res) => {
         return;
       }
 
-      applyRuntimeHeaders(res, buildRuntimeMetaPayload(project, htmlResult.runtimeConfig));
+      applyRuntimeHeaders(res, buildRuntimeMetaPayload(project, htmlResult.runtimeConfig, res.locals.isPreview));
       applyProjectHtmlCacheHeaders(
         res,
         project,
@@ -1735,11 +1787,16 @@ router.get('/*', async (req, res, next) => {
   let explicitVersion = false;
 
   try {
-    if (req.path.startsWith('/api/') || req.path.startsWith('/releases/')) {
+    if (res.locals.gatewayTarget === null || req.path.startsWith('/api/') || req.path.startsWith('/releases/')) {
       return next();
     }
 
-    const { project, version } = await resolveProjectOrThrow(req.headers.host);
+    const target = await resolveProject(req);
+    if (!target) {
+      res.set('Cache-Control', 'no-store').sendStatus(404);
+      return;
+    }
+    const { project, version } = target;
     explicitVersion = version !== undefined;
     const runtimeSettings = await projectRuntimeConfigService.getResolvedConfig(project);
     const isDocumentNavigation = isDocumentNavigationRequest(req);
@@ -1757,7 +1814,7 @@ router.get('/*', async (req, res, next) => {
     if (authGateService.shouldProtectProject(project, runtimeSettings)
       && !authGateService.hasAuthCookie(req.headers.cookie)) {
       if (servesProjectHtml && prefersHtml(req)) {
-        await renderAuthGateHtml(req, res);
+        await renderAuthGateHtml(req, res, project);
       } else {
         rejectProjectRequest(req, res);
       }
@@ -1798,7 +1855,7 @@ router.get('/*', async (req, res, next) => {
         selection,
         isDocumentNavigation,
         (selectedRuntime, variant) => fetchProjectHtml(project, selectedRuntime, {
-          rolloutVariant: explicitVersion ? 'preview' : variant,
+          rolloutVariant: res.locals.isPreview || explicitVersion ? 'preview' : variant,
           config: runtimeSettings.analyticsConfig,
         }),
       );
@@ -1808,7 +1865,7 @@ router.get('/*', async (req, res, next) => {
         return;
       }
 
-      applyRuntimeHeaders(res, buildRuntimeMetaPayload(project, htmlResult.runtimeConfig));
+      applyRuntimeHeaders(res, buildRuntimeMetaPayload(project, htmlResult.runtimeConfig, res.locals.isPreview));
       applyProjectHtmlCacheHeaders(
         res,
         project,
@@ -1835,7 +1892,7 @@ router.get('/*', async (req, res, next) => {
         selection,
         isDocumentNavigation,
         (selectedRuntime, variant) => fetchReleaseHtml(project, selectedRuntime, candidatePaths, {
-          rolloutVariant: explicitVersion ? 'preview' : variant,
+          rolloutVariant: res.locals.isPreview || explicitVersion ? 'preview' : variant,
           config: runtimeSettings.analyticsConfig,
         }),
       );
@@ -1849,7 +1906,7 @@ router.get('/*', async (req, res, next) => {
         return;
       }
 
-      applyRuntimeHeaders(res, buildRuntimeMetaPayload(project, htmlResult.runtimeConfig));
+      applyRuntimeHeaders(res, buildRuntimeMetaPayload(project, htmlResult.runtimeConfig, res.locals.isPreview));
       if (explicitHistoryHtml && explicitVersion && !authGateService.shouldProtectProject(project, runtimeSettings)) {
         // These files were already immutable at an explicit version address before injection.
         applyRolloutCacheHeaders(res, selection.cacheIsolation, 'asset');
@@ -1864,6 +1921,8 @@ router.get('/*', async (req, res, next) => {
     const { response } = await fetchReleaseAssetStream(runtimeConfig, candidatePaths);
 
     Object.entries(response.headers).forEach(([key, value]) => {
+      // An authorized preview inherits neither origin storage metadata nor its CORS policy.
+      if (res.locals.isPreview && !PREVIEW_ASSET_HEADERS.has(key.toLowerCase())) return;
       if (key.toLowerCase() === 'vary') {
         if (value) res.vary(String(value));
         return;
@@ -1897,6 +1956,11 @@ router.get('/*', async (req, res, next) => {
     });
     response.data.pipe(res);
   } catch (error) {
+    if (error instanceof UploadUrlValidationError || error instanceof URIError) {
+      applyErrorCacheHeaders(res, true);
+      res.sendStatus(404);
+      return;
+    }
     if (routeState) {
       try {
         const { project, runtimeSettings, selection } = routeState;
@@ -1906,12 +1970,12 @@ router.get('/*', async (req, res, next) => {
             selection,
             true,
             (selectedRuntime, variant) => fetchProjectHtml(project, selectedRuntime, {
-              rolloutVariant: explicitVersion ? 'preview' : variant,
+              rolloutVariant: res.locals.isPreview || explicitVersion ? 'preview' : variant,
               config: runtimeSettings.analyticsConfig,
             }),
           );
           if (htmlResult.htmlContent && htmlResult.runtimeConfig) {
-            applyRuntimeHeaders(res, buildRuntimeMetaPayload(project, htmlResult.runtimeConfig));
+            applyRuntimeHeaders(res, buildRuntimeMetaPayload(project, htmlResult.runtimeConfig, res.locals.isPreview));
             applyProjectHtmlCacheHeaders(
               res,
               project,

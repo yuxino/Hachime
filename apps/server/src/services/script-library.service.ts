@@ -1,3 +1,4 @@
+import { withSqliteConnection } from '../utils/project-release-lock';
 import { Repository } from 'typeorm';
 import { AppDataSource, ensureDataSourceInitialized } from '../config/database';
 import { ScriptLibrary, ScriptVariableDefinition } from '../entities/script-library.entity';
@@ -91,7 +92,7 @@ class ScriptLibraryService {
       defaultInjectPosition: input.defaultInjectPosition || 'head-end',
       defaultEnabled: input.defaultEnabled ?? false,
     });
-    const saved = await repository.save(script);
+    const saved = await withSqliteConnection(repository.manager?.connection, () => repository.save(script));
     saved.category = await this.categoryStore.set(saved.id, category);
     return saved;
   }
@@ -126,7 +127,7 @@ class ScriptLibraryService {
       script.defaultEnabled = input.defaultEnabled;
     }
 
-    const saved = await repository.save(script);
+    const saved = await withSqliteConnection(repository.manager?.connection, () => repository.save(script));
     if (input.category !== undefined) {
       saved.category = await this.categoryStore.set(saved.id, normalizeScriptCategory(input.category));
       return saved;
@@ -137,7 +138,7 @@ class ScriptLibraryService {
 
   async deleteScript(id: number): Promise<boolean> {
     const repository = await this.getRepository();
-    const result = await repository.delete(id);
+    const result = await withSqliteConnection(repository.manager?.connection, () => repository.delete(id));
     const deleted = result.affected ? result.affected > 0 : false;
     if (deleted) await this.categoryStore.delete(id);
     return deleted;

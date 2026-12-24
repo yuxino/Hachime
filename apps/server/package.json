@@ -13,11 +13,19 @@
     "migrate:analytics:check": "node dist/scripts/migrate-analytics.js --check",
     "migrate:analytics": "node dist/scripts/migrate-analytics.js --apply",
     "migrate:release-request-key:check": "node dist/scripts/migrate-release-request-key.js --check",
+    "migrate:preview-id:check": "node dist/scripts/migrate-preview-id.js --check",
+    "migrate:preview-id": "node dist/scripts/migrate-preview-id.js --apply",
     "migrate:release-request-key": "node dist/scripts/migrate-release-request-key.js --apply",
     "migrate:project-release-policy:check": "node dist/scripts/migrate-project-release-policy.js --check",
     "migrate:project-release-policy": "node dist/scripts/migrate-project-release-policy.js --apply",
     "migrate:script-state-model": "node scripts/migrate-script-state-model.mjs --apply",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "migrate:preview-grant:check": "node dist/scripts/migrate-preview-grant.js --check",
+    "migrate:preview-grant": "node dist/scripts/migrate-preview-grant.js --apply",
+    "migrate:project-environment:check": "node dist/scripts/migrate-project-environment.js --check",
+    "migrate:project-environment": "node dist/scripts/migrate-project-environment.js --apply",
+    "migrate:gate-brand": "node dist/scripts/migrate-gate-brand.js --apply",
+    "migrate:gate-brand:check": "node dist/scripts/migrate-gate-brand.js --check"
   },
   "keywords": [],
   "author": "",
@@ -32,6 +40,7 @@
     "express": "^4.18.2",
     "jose": "5.10.0",
     "mysql2": "^3.6.5",
+    "openid-client": "6.9.1",
     "reflect-metadata": "^0.1.13",
     "typeorm": "^0.3.17"
   },

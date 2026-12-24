@@ -1,4 +1,10 @@
 import 'reflect-metadata';
+import { ProjectEnvironment } from '../entities/project-environment.entity';
+import { PreviewGrant } from '../entities/preview-grant.entity';
+import { assertPreviewIdSchema, assertPreviewIdsPopulated, migrateSqlitePreviewId } from '../migrations/preview-id';
+import { assertProjectEnvironmentSchema } from '../migrations/project-environment';
+import { assertGateBrandSchema } from '../migrations/gate-brand';
+import { assertGrantSchema } from '../migrations/preview-grant';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DataSource } from 'typeorm';
@@ -24,6 +30,7 @@ import { assertAnalyticsVisitorsSchema } from '../migrations/analytics-visitors'
 import { assertAnalyticsBehaviorSchema } from '../migrations/analytics-behavior';
 
 const ENTITIES = [
+  ProjectEnvironment, PreviewGrant,
   BuildRelease,
   DomainBinding,
   ProjectRuntimeConfig,
@@ -91,6 +98,7 @@ async function validateRequiredSchema(dataSource: DataSource, environment = getE
         column.collation = undefined;
       }
     }
+    await migrateSqlitePreviewId(dataSource);
     await dataSource.synchronize();
     await dataSource.query('PRAGMA journal_mode = WAL');
     await dataSource.query('PRAGMA foreign_keys = ON');
@@ -110,6 +118,11 @@ async function validateRequiredSchema(dataSource: DataSource, environment = getE
     dataSource.query('SHOW TABLES LIKE ?', [PROJECT_RELEASE_POLICY_TABLE]),
   ]);
   assertReleaseRequestKeySchema(columns, indexes);
+  assertPreviewIdSchema(columns, indexes);
+  await assertPreviewIdsPopulated(dataSource);
+  await assertProjectEnvironmentSchema(dataSource);
+  await assertGrantSchema(dataSource);
+  await assertGateBrandSchema(dataSource);
   if (!Array.isArray(policyTables) || policyTables.length === 0) {
     throw new Error(`数据库迁移未完成：缺少 ${PROJECT_RELEASE_POLICY_TABLE} 表`);
   }

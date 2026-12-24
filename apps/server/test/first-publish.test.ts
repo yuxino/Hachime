@@ -63,7 +63,7 @@ it('keeps setup retryable, then serves the first local release through real gate
     }
     const release = await post(id + '/finalize').send({ buildInfo: { fileCount: files.length } }).expect(200);
     expect(release.body.data).toMatchObject({
-      liveUrl: 'http://demo.localhost:4321', versionUrl: 'http://demo-v1.localhost:4321',
+      liveUrl: 'http://demo.localhost:4321', versionUrl: expect.stringMatching(/^http:\/\/pv-[0-9a-f]{24}\.localhost:4321$/),
     });
     const list = await request(app).get('/api/v1/releases/projects/overview')
       .set('Authorization', 'Bearer ' + adminToken).expect(200);
@@ -72,8 +72,21 @@ it('keeps setup retryable, then serves the first local release through real gate
       .set('Authorization', 'Bearer ' + adminToken).send({ accessPolicy: 'passcode' }).expect(400);
     const page = await request(app).get('/article').set('Host', 'demo.localhost:4321').expect(200);
     expect(page.text).toContain('<body>demo</body>');
+    const preview = new URL(release.body.data.versionUrl);
+    await request(app).get('/').set('Host', preview.host).expect(404);
+    await request(app).get('/').set('Host', 'demo-v1.localhost:4321').expect(404);
+    const grant = await request(app).post('/api/v1/admin/previews')
+      .set('Authorization', 'Bearer ' + adminToken).set('Origin', origin)
+      .send({ project: 'demo', version: 1, mode: 'private' }).expect(200);
+    const access = new URL(grant.body.data.url);
+    expect(access.origin).toBe(preview.origin);
+    expect(access.hash).toMatch(/^#[A-Za-z0-9_-]{43}$/);
+    const exchange = await request(app).post('/__hachime/access')
+      .set('Host', access.host).set('Origin', access.origin)
+      .send({ token: access.hash.slice(1) }).expect(204);
+    const cookie = exchange.headers['set-cookie'][0].split(';')[0];
     for (const [file, type, content] of files.slice(1)) {
-      const response = await request(app).get('/' + file).set('Host', 'demo-v1.localhost:4321').expect(200);
+      const response = await request(app).get('/' + file).set('Host', preview.host).set('Cookie', cookie).expect(200);
       expect(response.headers['content-type']).toContain(type);
       expect(response.text).toEqual(content);
     }

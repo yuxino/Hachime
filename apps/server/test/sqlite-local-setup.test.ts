@@ -146,11 +146,10 @@ describe('zero-config setup wizard + SQLite + local storage end-to-end', () => {
       .send('console.log("ok")')
       .expect(200);
 
-    // 5. Local static artifact serving works
-    const served = await request(app)
+    // 5. Pending local uploads must remain private until publication.
+    await request(app)
       .get('/__local-releases/fe-build/ai-site/1/index.html')
-      .expect(200);
-    expect(served.text).toContain('Hello SQLite Hachime');
+      .expect(404);
 
     // 6. Finalize build
     const finalizeRes = await request(app)
@@ -160,6 +159,11 @@ describe('zero-config setup wizard + SQLite + local storage end-to-end', () => {
       .expect(200);
     expect(finalizeRes.body.data.status).toBe('active');
     expect(finalizeRes.body.data.isCurrent).toBe(true);
+
+    const served = await request(app)
+      .get('/__local-releases/fe-build/ai-site/1/index.html')
+      .expect(200);
+    expect(served.text).toContain('Hello SQLite Hachime');
 
     // 7. Admin overview shows deploySource='cli'
     const overviewRes = await request(app)

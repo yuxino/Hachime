@@ -8,6 +8,7 @@ const managedReleaseMocks = vi.hoisted(() => ({
   analyticsEnabled: false,
 }));
 
+vi.mock('../src/services/gate-brand-settings', () => ({ getGateBrand: async () => null }));
 vi.mock('../src/config/database', () => ({
   AppDataSource: {},
   ensureDataSourceInitialized: vi.fn(),
@@ -931,7 +932,9 @@ describe('public rollout routes', () => {
       .set('Accept', 'application/json')
       .expect(200);
 
-    expect(response.body.data).toMatchObject({ id: 21, version: 7 });
+    expect(response.body.data).toMatchObject({ project: 'mofu', version: 7 });
+    expect(response.body.data).not.toHaveProperty('id');
+    expect(response.body.data).not.toHaveProperty('buildInfo');
     expect(response.headers['cache-control']).toBe('private, no-store, max-age=0');
     expect(response.headers.vary).toContain('Cookie');
     expect(select).toHaveBeenCalledWith(expect.objectContaining({
@@ -1036,6 +1039,16 @@ it('keeps a signed sample across reloads and widening a cohort, including stable
   if (expanded.cookieAction?.type !== 'set') throw Error('Missing candidate cookie');
   const assigned = { [ROLLOUT_COOKIE_NAME]: expanded.cookieAction.value };
   expect((await service.select(rolloutContext({cookies:assigned,isDocumentNavigation:false,responseKind:'asset'}))).action).toBe('candidate');
+  view.revision++;
+  rule.percent = 50;
+  const afterWidening = await service.select(rolloutContext({ cookies:assigned, isDocumentNavigation:false, responseKind:'asset' }));
+  expect(afterWidening.action).toBe('candidate');
+  expect(afterWidening.runtimeConfig?.id).toBe(22);
+  rule.percent = 5;
+  view.revision++;
+  const afterReduction = await service.select(rolloutContext({ cookies:assigned, isDocumentNavigation:false,responseKind:'asset' }));
+  expect(afterReduction.runtimeConfig).toBeNull();
+  expect(afterReduction.reason).toBe('candidate-unavailable');
   expect(chooseBucket).toHaveBeenCalledTimes(1);
   expect((await service.select(rolloutContext({cookies:{[ROLLOUT_COOKIE_NAME]:'invalid'}}))).action).toBe('stable');
   expect(chooseBucket).toHaveBeenCalledTimes(2);

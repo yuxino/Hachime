@@ -1,5 +1,7 @@
 import { getGithubOwner, getBootstrapRepository, GITHUB_INTEGRATION_DISABLED_MESSAGE } from '../config/github';
 import { releaseService } from './release.service';
+import { isReservedPreviewLabel } from '../utils/project';
+import { ReleaseStateConflictError } from '../config/release-state';
 import {
   DispatchCorrelationError,
   DispatchTaskPersistenceError,
@@ -261,6 +263,9 @@ export class BootstrapDispatchService {
 
   async dispatchProjectCreation(input: DispatchBootstrapInput) {
     const project = normalizeProject(input.project);
+    if (isReservedPreviewLabel(project)) {
+      throw new ReleaseStateConflictError('项目名与版本预览的保留域名冲突');
+    }
     const displayName = input.displayName.trim() || project;
     const description = input.description?.trim() || '';
     const visibility = input.visibility === 'public' ? 'public' : 'private';

@@ -229,9 +229,21 @@ function stickyMatchesPolicy(
     sticky.project !== policy.project
     || sticky.stableBuildId !== stable.id
     || sticky.candidateBuildId !== policy.candidateBuildId
-    || sticky.revision !== policy.revision
   ) {
     return false;
+  }
+
+  if (sticky.revision !== policy.revision) {
+    // An in-flight page may still need a lazy chunk after the operator
+    // widens a simple percentage rule. Never infer intent for other rules.
+    const [rule] = policy.rules.groups;
+    const condition = rule?.conditions[0];
+    return sticky.revision < policy.revision
+      && policy.rules.groups.length === 1
+      && rule.enabled && rule.id === sticky.groupId && rule.action === 'candidate'
+      && rule.conditions.length === 1 && condition?.source === 'percentage'
+      && sticky.targetBuildId === policy.candidateBuildId
+      && sticky.bucket != null && sticky.bucket < condition.percent;
   }
 
   if (sticky.groupId === null) {
@@ -273,7 +285,8 @@ export class RolloutRequestService {
     const stable = await this.dependencies.runtimeReader.getRuntimeConfig(context.project);
     const verifiedSticky = this.verifyStickyForSubresource(context);
     const failClosedCandidate = !isExcludedRequest(context)
-      && hasCandidateIntent(verifiedSticky);
+      && hasCandidateIntent(verifiedSticky)
+      && verifiedSticky?.targetBuildId !== stable?.id;
     let policy: ProjectReleasePolicyView;
     try {
       policy = await this.dependencies.policyReader.getProjectPolicy(context.project);
@@ -381,7 +394,7 @@ export class RolloutRequestService {
       return this.selectForNavigation(context, stable, policy, match, bucket);
     }
 
-    return this.selectForSubresource(context, stable, policy, verifiedSticky);
+    return this.selectForSubresource(context, stable, { ...policy, rules }, verifiedSticky);
   }
 
   private async selectForNavigation(

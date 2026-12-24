@@ -1,6 +1,8 @@
 import 'reflect-metadata';
 import { DataSource, type QueryRunner } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DomainBinding } from '../src/entities/domain-binding.entity';
+import { ProjectRuntimeConfig } from '../src/entities/project-runtime-config.entity';
 import { BuildRelease } from '../src/entities/build-release.entity';
 import { ReleaseReservationService } from '../src/services/release-reservation.service';
 import { buildProjectReleaseLockName } from '../src/utils/project-release-lock';
@@ -138,6 +140,9 @@ class FakeReservationDatabase {
         throw new Error(`Unexpected query: ${sql}`);
       },
       manager: {
+        existsBy: async (target: unknown, where: { project: string }) => (
+          target === BuildRelease && this.releases.some(item => item.project === where.project)
+        ),
         getRepository: () => repository,
         createQueryBuilder: () => queryBuilder,
       },
@@ -198,6 +203,8 @@ describe('release reservation concurrency', () => {
 
     expect(new Set(results.map((release) => release.id))).toEqual(new Set([1]));
     expect(database.releases).toHaveLength(1);
+    expect(new Set(results.map(release => release.previewId)).size).toBe(1);
+    expect(results[0].previewId).toMatch(/^[0-9a-f]{24}$/);
     expect(database.releases[0]).toMatchObject({
       project: 'mofu',
       version: 1,
@@ -221,6 +228,7 @@ describe('release reservation concurrency', () => {
     expect(results.map((release) => release.version).sort((a, b) => a - b)).toEqual(
       Array.from({ length: 20 }, (_, index) => index + 1),
     );
+    expect(new Set(results.map(release => release.previewId)).size).toBe(20);
     expect(new Set(database.releases.map((release) => release.requestKey)).size).toBe(20);
   });
 
@@ -247,6 +255,7 @@ describe('release reservation concurrency', () => {
       project: 'mofu',
       version: 7,
       requestKey: null,
+      previewId: null,
       status: 'pending',
       ossPrefix: 'fe-build/mofu/7/',
       ossBucket: 'mofu-test',
@@ -268,6 +277,7 @@ describe('release reservation concurrency', () => {
     });
 
     expect(release.id).toBe(40);
+    expect(release.previewId).toBeNull();
     expect(release.requestKey).toBe('github:mofu:legacy-overlap');
     expect(database.releases).toHaveLength(1);
   });
@@ -330,7 +340,7 @@ describe.skipIf(!runMySqlIntegration)('release reservation against MySQL', () =>
       type: 'mysql',
       url: integrationUrl,
       charset: 'utf8mb4',
-      entities: [BuildRelease],
+      entities: [BuildRelease, DomainBinding, ProjectRuntimeConfig],
       synchronize: true,
       dropSchema: true,
     });
@@ -362,6 +372,7 @@ describe.skipIf(!runMySqlIntegration)('release reservation against MySQL', () =>
     )));
 
     expect(new Set(sameKey.map((release) => release.id)).size).toBe(1);
+    expect(new Set([...sameKey, ...distinctKeys].map(release => release.previewId)).size).toBe(11);
     expect(distinctKeys.map((release) => release.version).sort((a, b) => a - b)).toEqual(
       Array.from({ length: 10 }, (_, index) => index + 2),
     );

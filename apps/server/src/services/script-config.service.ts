@@ -1,3 +1,4 @@
+import { withSqliteConnection } from '../utils/project-release-lock';
 import { Repository } from 'typeorm';
 import { AppDataSource, ensureDataSourceInitialized } from '../config/database';
 import { InjectPosition, ProjectScriptConfig } from '../entities/project-script-config.entity';
@@ -291,7 +292,7 @@ class ScriptConfigService {
       variableValues: normalizeVariableValues(input.variableValues, script),
     });
 
-    return repository.save(config);
+    return withSqliteConnection(repository.manager?.connection, () => repository.save(config));
   }
 
   async updateProjectScript(project: string, configId: number, input: UpdateProjectScriptInput): Promise<ProjectScriptConfig | null> {
@@ -313,22 +314,20 @@ class ScriptConfigService {
       config.variableValues = normalizeVariableValues(input.variableValues, script || undefined);
     }
 
-    return repository.save(config);
+    return withSqliteConnection(repository.manager?.connection, () => repository.save(config));
   }
 
   async removeScriptFromProject(project: string, configId: number): Promise<boolean> {
     const normalizedProject = normalizeProject(project);
     const repository = await this.getRepository();
-    const result = await repository.delete({
-      id: configId,
-      project: normalizedProject,
-    });
+    const result = await withSqliteConnection(repository.manager?.connection, () =>
+      repository.delete({ id: configId, project: normalizedProject }));
     return result.affected ? result.affected > 0 : false;
   }
 
   async removeScriptConfigsByScriptId(scriptId: number): Promise<void> {
     const repository = await this.getRepository();
-    await repository.delete({ scriptId });
+    await withSqliteConnection(repository.manager?.connection, () => repository.delete({ scriptId }));
   }
 }
 

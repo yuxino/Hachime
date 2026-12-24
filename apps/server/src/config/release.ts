@@ -1,4 +1,5 @@
 import { getEnvironment } from './env';
+import { isPreviewId } from '../utils/project';
 
 function trimTrailingSlash(value: string): string {
   return value.replace(/\/+$/, '');
@@ -146,13 +147,17 @@ export function buildProjectDomain(project: string): string | null {
   return `${normalizeReleaseProject(project)}.${stripProtocol(rootDomain)}`;
 }
 
-export function buildVersionDomain(project: string, version: number): string | null {
+export function buildVersionDomain(project: string, version: number, previewId: string | null): string | null {
   const rootDomain = getReleaseRootDomain();
   if (!rootDomain) {
     return null;
   }
 
-  return `${normalizeReleaseProject(project)}-v${normalizeReleaseVersion(version)}.${stripProtocol(rootDomain)}`;
+  // Missing or malformed metadata must never turn a new build into a numeric preview.
+  normalizeReleaseProject(project);
+  normalizeReleaseVersion(version);
+  if (!isPreviewId(previewId)) throw new Error('无效的预览标识，请检查版本数据与数据库迁移');
+  return `pv-${previewId}.${stripProtocol(rootDomain)}`;
 }
 
 export function buildDomainUrl(domain: string | null): string | null {

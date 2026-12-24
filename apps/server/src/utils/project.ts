@@ -1,5 +1,13 @@
 const HOST_WITHOUT_PORT_PATTERN = /:\d+$/;
 
+export function isPreviewId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{24}$/.test(value);
+}
+
+export function isReservedPreviewLabel(label: string): boolean {
+  return label.startsWith('pv-') && isPreviewId(label.slice(3));
+}
+
 export function extractHostname(host?: string | null): string {
   return (host || '').trim().replace(HOST_WITHOUT_PORT_PATTERN, '').toLowerCase();
 }

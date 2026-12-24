@@ -4,6 +4,7 @@ import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const upstream = vi.hoisted(() => ({ fetch: vi.fn(), analyticsEnabled: false }));
+vi.mock('../src/services/gate-brand-settings', () => ({ getGateBrand: async () => null }));
 vi.mock('../src/config/database', () => ({ AppDataSource: {}, ensureDataSourceInitialized: vi.fn() }));
 vi.mock('../src/config/env', () => ({ getEnvironment: () => ({
   nodeEnv: 'test', analyticsEnabled: upstream.analyticsEnabled,

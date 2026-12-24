@@ -454,6 +454,7 @@ describe('release finalization build mode', () => {
         sql.includes('GET_LOCK') ? [{ acquired: 1 }] : [{ released: 1 }]
       )),
       manager: {
+        existsBy: vi.fn(async () => false),
         getRepository: vi.fn(() => ({
           find: vi.fn(async () => []),
         })),

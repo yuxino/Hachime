@@ -140,3 +140,58 @@ export async function acquireProjectReleaseLock(
     },
   };
 }
+
+// TypeORM returns the same SQLite query runner to every project. Acquire this
+// connection slot only AFTER taking all project locks, never once per project.
+// MySQL has independent connection/transaction state and needs no extra lock.
+const sqliteSlots = new WeakMap<object, string>();
+let nextSqliteSlot = 0;
+
+async function acquireSqliteSlot(connection: QueryRunner['connection'], timeoutSeconds = DEFAULT_PROJECT_RELEASE_LOCK_TIMEOUT_SECONDS) {
+  if (!isSqliteDriver({ connection })) return null;
+  let name = sqliteSlots.get(connection);
+  if (!name) {
+    name = `sqlite:transaction:${++nextSqliteSlot}`;
+    sqliteSlots.set(connection, name);
+  }
+  return acquireInProcessLock(name, 'SQLite', timeoutSeconds);
+}
+
+// Implicit repository.save() transactions and standalone statements must not
+// join an unrelated writer's transaction or get undone by its rollback.
+export async function withSqliteConnection<T>(connection: QueryRunner['connection'], operation: () => Promise<T>): Promise<T> {
+  const slot = await acquireSqliteSlot(connection);
+  try {
+    return await operation();
+  } finally {
+    await slot?.release();
+  }
+}
+
+export type ReleaseTransaction = Pick<ProjectReleaseLock, 'release'> & { rollback: () => Promise<void> };
+
+export async function beginReleaseTransaction(runner: QueryRunner, timeoutSeconds?: number): Promise<ReleaseTransaction> {
+  const slot = await acquireSqliteSlot(runner.connection, timeoutSeconds);
+  const alreadyActive = runner.isTransactionActive;
+  try {
+    if (slot && alreadyActive) throw new ProjectReleaseLockBusyError('SQLite');
+    await runner.startTransaction();
+  } catch (error) {
+    // A driver hook may reject after BEGIN. Only clean up our own transition.
+    try {
+      if (!alreadyActive && runner.isTransactionActive) await runner.rollbackTransaction();
+    } finally {
+      await slot?.release();
+    }
+    throw error;
+  }
+
+  // isTransactionActive alone cannot establish ownership on a shared runner.
+  // A timed-out waiter or a failed BEGIN never receives this handle.
+  return {
+    rollback: async () => {
+      if (runner.isTransactionActive) await runner.rollbackTransaction();
+    },
+    release: async () => { await slot?.release(); },
+  };
+}

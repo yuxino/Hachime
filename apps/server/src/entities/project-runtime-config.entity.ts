@@ -44,6 +44,10 @@ export class ProjectRuntimeConfig {
     collectAutoEvents: boolean;
   } | null;
 
+  // Excluded from normal reads, including hot-path site routing.
+  @Column({ type: 'simple-json', nullable: true, select: false })
+  gateBrand!: import('../services/gate-brand').GateBrand | null;
+
   @CreateDateColumn()
   createdAt!: Date;
 

@@ -1,4 +1,5 @@
 import type { EntityManager, Repository } from 'typeorm';
+import { versionLabel } from '../utils/version-label';
 import {
   ConditionalRolloutValidationError,
   evaluateConditionalRolloutRules,
@@ -10,7 +11,7 @@ import {
   type RolloutDeviceClass,
 } from '../config/conditional-rollout';
 import { AppDataSource, ensureDataSourceInitialized } from '../config/database';
-import { normalizeReleaseProject } from '../config/release';
+import { buildDomainUrl, buildVersionDomain, normalizeReleaseProject } from '../config/release';
 import { BuildRelease, type BuildReleaseStatus } from '../entities/build-release.entity';
 import {
   ProjectReleasePolicy,
@@ -18,6 +19,9 @@ import {
 } from '../entities/project-release-policy.entity';
 import {
   acquireProjectReleaseLock,
+  beginReleaseTransaction,
+  withSqliteConnection,
+  type ReleaseTransaction,
   getPessimisticWriteLockOption,
   type ProjectReleaseLock,
 } from '../utils/project-release-lock';
@@ -41,6 +45,9 @@ export type ProjectReleaseBuildSummary = {
   id: number;
   project: string;
   version: number;
+  previewId: string | null;
+  versionLabel: string | null;
+  versionUrl: string | null;
   status: BuildReleaseStatus;
   isCurrent: boolean;
   publicUrl: string | null;
@@ -278,6 +285,10 @@ function summarizeBuild(release: BuildRelease | null): ProjectReleaseBuildSummar
     id: release.id,
     project: release.project,
     version: release.version,
+    previewId: release.previewId,
+    versionLabel: versionLabel(release.previewId, release.buildInfo),
+    versionUrl: release.previewId
+      ? buildDomainUrl(buildVersionDomain(release.project, release.version, release.previewId)) : null,
     status: normalizePresentationStatus(release),
     isCurrent: release.isCurrent,
     publicUrl: release.publicUrl,
@@ -415,7 +426,7 @@ export class ProjectReleasePolicyService {
 
   async withTransaction<T>(operation: (manager: EntityManager) => Promise<T>): Promise<T> {
     await ensureDataSourceInitialized();
-    return AppDataSource.transaction(operation);
+    return withSqliteConnection(AppDataSource, () => AppDataSource.transaction(operation));
   }
 
   async getProjectPolicy(project: string): Promise<ProjectReleasePolicyView> {
@@ -636,23 +647,23 @@ export class ProjectReleasePolicyService {
     const queryRunner = AppDataSource.createQueryRunner();
     await queryRunner.connect();
     let projectLock: ProjectReleaseLock | null = null;
+    let transaction: ReleaseTransaction | undefined;
 
     try {
       projectLock = await acquireProjectReleaseLock(queryRunner, project);
-      await queryRunner.startTransaction();
+      transaction = await beginReleaseTransaction(queryRunner);
       const result = await operation(queryRunner.manager);
       await queryRunner.commitTransaction();
       return result;
     } catch (error) {
-      if (queryRunner.isTransactionActive) {
-        await queryRunner.rollbackTransaction();
-      }
+      await transaction?.rollback();
       if (error instanceof ProjectReleasePolicyError) throw error;
       if (isConcurrentMutationError(error)) {
         return policyError('发布策略同时被其他请求更新，请刷新后重试', 409);
       }
       throw error;
     } finally {
+      await transaction?.release();
       await projectLock?.release();
       await queryRunner.release();
     }

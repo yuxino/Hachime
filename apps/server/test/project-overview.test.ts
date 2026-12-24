@@ -35,6 +35,7 @@ function release(
     id: version,
     project: 'mofu',
     version,
+    previewId: version.toString(16).repeat(24).slice(0,24),
     status,
     isCurrent: false,
     ossPrefix: `fe-build/mofu/${version}/`,
@@ -97,19 +98,35 @@ describe('project overview latest available version', () => {
       expect.objectContaining({
         project: 'mofu',
         currentVersion: 4,
-        currentVersionUrl: 'https://mofu-v4.sites.example.com',
+        currentVersionUrl: 'https://pv-' + '4'.repeat(24) + '.sites.example.com',
         lastBuildVersion: 8,
         lastBuildStatus: 'pending',
         latestAvailableVersion: 6,
-        latestAvailableUrl: 'https://mofu-v6.sites.example.com',
+        latestAvailableUrl: 'https://pv-' + '6'.repeat(24) + '.sites.example.com',
       }),
     ]);
     expect(repository.find).not.toHaveBeenCalled();
     const availableQuery = repository.findOne.mock.calls.find(([options]) => (
       (options.where as FindOptionsWhere<BuildRelease>).status instanceof FindOperator
     ))?.[0];
-    expect(availableQuery).toMatchObject({ order: { version: 'DESC' }, select: ['version'] });
+    expect(availableQuery).toMatchObject({ order: { version: 'DESC' }, select: ['version', 'previewId', 'buildInfo'] });
     expect(mocks.resolveReleaseIconUrl).not.toHaveBeenCalled();
+  });
+
+  it('keeps version numbers separate from the live and staged preview addresses', async () => {
+    const { service } = installOverviewHarness([
+      release(4, 'active', { isCurrent: true, previewId: 'a'.repeat(24) }),
+      release(6, 'uploaded', { previewId: 'b'.repeat(24), buildInfo: { gitCommit: '123456789abcdef' } }),
+      release(8, 'failed', { previewId: 'c'.repeat(24), buildInfo: { tag: 'stable-rc2' } }),
+    ]);
+    expect((await service.getProjectOverviews())[0]).toMatchObject({
+      currentVersion: 4, latestAvailableVersion: 6,
+      currentPreviewId: 'a'.repeat(24), currentVersionLabel: 'a'.repeat(10),
+      latestAvailablePreviewId: 'b'.repeat(24), latestAvailableLabel: '12345678',
+      lastBuildPreviewId: 'c'.repeat(24), lastBuildLabel: 'stable-rc2',
+      currentVersionUrl: 'https://pv-' + 'a'.repeat(24) + '.sites.example.com',
+      latestAvailableUrl: 'https://pv-' + 'b'.repeat(24) + '.sites.example.com',
+    });
   });
 
   it('uses the highest completed version number instead of creation time or current status', async () => {
@@ -121,7 +138,7 @@ describe('project overview latest available version', () => {
     expect((await service.getProjectOverviews())[0]).toMatchObject({
       currentVersion: 9,
       latestAvailableVersion: 10,
-      latestAvailableUrl: 'https://mofu-v10.sites.example.com',
+      latestAvailableUrl: 'https://pv-' + 'a'.repeat(24) + '.sites.example.com',
     });
   });
 
@@ -135,7 +152,7 @@ describe('project overview latest available version', () => {
     expect((await service.getProjectOverviews())[0]).toMatchObject({
       currentVersion: 3,
       latestAvailableVersion: 6,
-      latestAvailableUrl: 'https://mofu-v6.sites.example.com',
+      latestAvailableUrl: 'https://pv-' + '6'.repeat(24) + '.sites.example.com',
     });
   });
 
@@ -145,7 +162,7 @@ describe('project overview latest available version', () => {
     expect((await service.getProjectOverviews())[0]).toMatchObject({
       currentVersion: 4,
       latestAvailableVersion: 4,
-      latestAvailableUrl: 'https://mofu-v4.sites.example.com',
+      latestAvailableUrl: 'https://pv-' + '4'.repeat(24) + '.sites.example.com',
     });
   });
 

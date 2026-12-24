@@ -1,4 +1,14 @@
 import 'reflect-metadata';
+import {loadOidc} from './services/oidc-provider';
+import {createOidcGateway} from './routes/oidc';
+import {gateBrandRouter} from './routes/gate-brand';
+import { trustedProxies } from './config/trusted-proxies';
+import { createPreviewRouter, previewBoundary } from './routes/preview-access';
+import { releaseService } from './services/release.service';
+import { isEnvironment } from './services/project-environment.service';
+import { authGateService } from './services/auth-gate.service';
+import { projectRuntimeConfigService } from './services/project-runtime-config.service';
+import { createProjectEnvironmentRouter } from './routes/project-environment';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { Request, Response, NextFunction } from 'express';
@@ -23,11 +33,12 @@ import { ProjectReleasePolicyError } from './services/project-release-policy.ser
 import { ProjectReleaseLockBusyError } from './utils/project-release-lock';
 
 export const app = express();
-// Only a reverse proxy connected over loopback may influence req.ip. Express walks the
-// X-Forwarded-For chain from right to left, so client-supplied entries before the real peer
-// cannot create a fresh rate-limit identity.
-app.set('trust proxy', 'loopback');
+// Accept forwarded client IPs and HTTPS only from the configured proxy peers.
+app.set('trust proxy', trustedProxies(process.env.HACHIME_TRUSTED_PROXY_IPS));
 
+const provider=loadOidc();
+const oidcGateway=provider?createOidcGateway(provider):null;
+if(oidcGateway) app.use(oidcGateway.callbacks);
 
 app.use(
   createCorsMiddleware({
@@ -51,7 +62,7 @@ app.get(['/livez', '/api/v1/livez'], livenessHandler);
 app.get(['/readyz', '/api/v1/readyz', '/health', '/api/v1/health'], readinessHandler);
 
 // Serve local-disk release artifacts when STORAGE_DRIVER=local
-app.get('/__local-releases/*', (req, res) => {
+app.get('/__local-releases/*', async (req, res) => {
   const env = getEnvironment();
   if (env.storage.driver !== 'local') {
     res.sendStatus(404);
@@ -65,10 +76,18 @@ app.get('/__local-releases/*', (req, res) => {
       res.sendStatus(404);
       return;
     }
+    const canonical=path.relative(env.storage.localRootDir,targetPath).split(path.sep).join('/');
+    const match=canonical.match(/^fe-build\/([a-z0-9][a-z0-9-]{0,62})\/([1-9]\d*)\//);
+    if (!match) {res.sendStatus(404);return;}
+    const project=match[1];
+    const target=await releaseService.findVersionTarget(project,Number(match[2]));
+    if (provider?.rules.has(project) || !target || (!target.isCurrent && !target.legacyPreview) || await isEnvironment(project)) {res.sendStatus(404);return;}
+    const settings=await projectRuntimeConfigService.getResolvedConfig(project);
+    if(settings.accessPolicy==='offline'||authGateService.shouldProtectProject(project,settings)) {res.sendStatus(404);return;}
     const isEntry = targetPath.endsWith('index.html') || targetPath.endsWith('.json');
     res.setHeader(
       'Cache-Control',
-      isEntry ? 'no-store' : 'public, max-age=31536000, immutable',
+      isEntry ? 'no-store' : 'private, no-cache',
     );
     // A raw artifact may share an origin with the console. Only the gateway
     // should run a site's scripts in a document.
@@ -105,6 +124,11 @@ app.use('/api/v1/setup', createSetupRouter());
 app.use('/api/v1/integrations/github-release', createGithubReleaseRouter());
 
 // API 路由
+app.use('/api/v1', createPreviewRouter());
+app.use('/api/v1', createProjectEnvironmentRouter());
+app.use('/api/v1', gateBrandRouter(provider));
+app.use(previewBoundary);
+if(oidcGateway) app.use(oidcGateway.guard);
 app.use('/api/v1', routes);
 
 // Bundled Admin Console SPA (used in single-container self-hosted Docker deployments)

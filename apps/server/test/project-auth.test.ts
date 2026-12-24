@@ -4,6 +4,11 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSignedCookieValue, verifySignedCookieValue } from '../src/utils/signed-cookie';
 
+// This fixture represents a legacy production project, not an environment.
+vi.mock('../src/services/project-environment.service', () => ({
+  getEnvironmentKey: async () => null, isEnvironment: async () => false,
+}));
+vi.mock('../src/services/gate-brand-settings', () => ({ getGateBrand: async () => null }));
 vi.mock('../src/config/database', () => ({ AppDataSource: {}, ensureDataSourceInitialized: vi.fn() }));
 const upstream = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock('../src/utils/managed-release-http', () => ({ fetchManagedRelease: upstream.fetch }));
@@ -41,6 +46,9 @@ afterAll(() => vi.unstubAllEnvs());
 beforeEach(() => {
   vi.restoreAllMocks();
   upstream.fetch.mockReset();
+  vi.spyOn(releases, 'findVersionTarget').mockImplementation(async (project, version) => ({
+    project, version, previewId:'123456789abcde123456789a', legacyPreview:true, isCurrent:false,
+  }));
   vi.spyOn(domains, 'resolveProjectByHost').mockResolvedValue(null);
   vi.spyOn(scripts, 'getEnabledProjectScripts').mockResolvedValue([]);
   vi.spyOn(runtimeSettings, 'getResolvedConfig').mockResolvedValue({ accessPolicy: 'passcode', routingMode: 'static', indexFile: 'index.html', assetPrefixes: ['assets'] } as never);

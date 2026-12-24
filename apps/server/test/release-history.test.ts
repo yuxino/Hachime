@@ -8,10 +8,10 @@ vi.mock('../src/config/env', () => ({ getEnvironment: () => ({ releaseRootDomain
 vi.mock('../src/services/oss-cleanup.service', () => ({ ossCleanupService: {} }));
 vi.mock('../src/utils/release-icon', () => ({ resolveReleaseIconUrl: mocks.resolveReleaseIconUrl }));
 
-import { ReleaseService } from '../src/services/release.service';
+import { isBuildHistorySearch, ReleaseService } from '../src/services/release.service';
 
 function build(version: number, overrides: Partial<BuildRelease> = {}) {
-  return { id: version, project: 'mofu', version, status: 'uploaded', isCurrent: false, ossPrefix: `fe-build/mofu/${version}/`, publicUrl: `https://cdn.example.com/fe-build/mofu/${version}/`, buildInfo: null, createdAt: new Date(), ...overrides } as BuildRelease;
+  return { id: version, project: 'mofu', version, previewId: version.toString(16).repeat(24).slice(0,24), status: 'uploaded', isCurrent: false, ossPrefix: `fe-build/mofu/${version}/`, publicUrl: `https://cdn.example.com/fe-build/mofu/${version}/`, buildInfo: null, createdAt: new Date(), ...overrides } as BuildRelease;
 }
 
 function historyHarness(rows: BuildRelease[]) {
@@ -29,9 +29,11 @@ function historyHarness(rows: BuildRelease[]) {
         if (row.project !== p.project || (p.beforeVersion != null && row.version >= Number(p.beforeVersion))) return false;
         if (p.status && row.status !== p.status) return false;
         if (Array.isArray(p.statuses) && !p.statuses.includes(row.status)) return false;
-        if (p.version != null && row.version !== p.version) return false;
-        if (p.commit && !['commit', 'sha', 'gitCommit'].some((key) => String(row.buildInfo?.[key] ?? '').startsWith(String(p.commit).slice(0, -1)))) return false;
-        return true;
+        if (!p.prefix || p.version === row.version) return true;
+        const prefix = String(p.prefix).slice(0, -1);
+        return ['tag', 'gitTag', 'releaseTag', 'commit', 'sha', 'gitCommit']
+          .some(key => String(row.buildInfo?.[key] ?? '').toLowerCase().startsWith(prefix))
+          || Boolean(row.previewId?.startsWith(prefix));
       }).sort((left, right) => right.version - left.version).slice(0, query.take),
     };
     return builder;
@@ -79,7 +81,7 @@ describe('release history cursor paging', () => {
     expect(exact.items.map((row) => row.version)).toEqual([1]);
     const commits = await service.listBuildHistory('mofu', { query: 'ABCD', status: 'ready' });
     expect(commits.items.map((row) => row.version)).toEqual([3, 1]);
-    expect(queries.at(-1)?.params).toMatchObject({ project: 'mofu', commit: 'abcd%' });
+    expect(queries.at(-1)?.params).toMatchObject({ project: 'mofu', prefix: 'abcd%' });
     expect(queries.at(-1)?.clauses.join(' ')).toContain('JSON_EXTRACT');
     expect(queries.at(-1)?.clauses.join(' ')).toContain("JSON_UNQUOTE(JSON_EXTRACT(release.buildInfo, '$.gitCommit'))");
   });
@@ -94,7 +96,16 @@ describe('release history cursor paging', () => {
     for (const query of [gitCommit.slice(0, 11), gitCommit]) {
       const page = await service.listBuildHistory('mofu', { query });
       expect(page.items.map((row) => row.version)).toEqual([1]);
-      expect(queries.at(-1)?.params).toMatchObject({ commit: query + '%' });
+      expect(queries.at(-1)?.params).toMatchObject({ prefix: query + '%' });
+    }
+  });
+
+  it('accepts real tags, short display labels and legacy references without wildcard or invalid version input', () => {
+    for (const query of ['', 'v123', 'rc_0.4.2+test', '发行/测试-1', 'a'.repeat(64)]) {
+      expect(isBuildHistorySearch(query)).toBe(true);
+    }
+    for (const query of ['%', '_', 'v0', '0000000000', 'v12345678901', 'v' + '9'.repeat(40), 'a'.repeat(65)]) {
+      expect(isBuildHistorySearch(query)).toBe(false);
     }
   });
 
@@ -108,6 +119,6 @@ describe('release history cursor paging', () => {
     const { service } = historyHarness([build(1, { publicUrl: 'https://legacy.example.net/site/' }), build(2)]);
     const page = await service.listBuildHistory('mofu');
     expect(page.items).toHaveLength(2);
-    expect(page.items[1]).toMatchObject({ version: 1, publicUrl: null, versionUrl: 'https://mofu-v1.sites.example.com' });
+    expect(page.items[1]).toMatchObject({ version: 1, publicUrl: null, versionUrl: 'https://pv-' + '1'.repeat(24) + '.sites.example.com' });
   });
 });

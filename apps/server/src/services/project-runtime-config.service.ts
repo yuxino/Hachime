@@ -1,3 +1,4 @@
+import { withSqliteConnection } from '../utils/project-release-lock';
 import { Repository } from 'typeorm';
 import {
   normalizeProjectRuntimeSettings,
@@ -9,6 +10,7 @@ import {
 import type { ProjectAnalyticsConfig } from '../analytics/telemetry';
 import { AppDataSource, ensureDataSourceInitialized } from '../config/database';
 import { ProjectRuntimeConfig } from '../entities/project-runtime-config.entity';
+import { assertProjectLabelAvailable } from './preview-label';
 
 type UpdateProjectRuntimeConfigInput = {
   routingMode?: ProjectRoutingMode;
@@ -66,6 +68,7 @@ class ProjectRuntimeConfigService {
     const normalizedProject = normalizeProject(project);
     const repository = await this.getRepository();
     const current = await repository.findOne({ where: { project: normalizedProject } });
+    if (!current) await assertProjectLabelAvailable(repository.manager, normalizedProject);
     const definedInput = omitUndefined(input);
     const { analyticsConfig: inputAnalyticsConfig, ...restInput } = definedInput;
     const mergedAnalyticsConfig = inputAnalyticsConfig === undefined
@@ -103,7 +106,7 @@ class ProjectRuntimeConfigService {
       analyticsConfig: nextConfig.analyticsConfig ?? current?.analyticsConfig ?? null,
     });
 
-    await repository.save(entity);
+    await withSqliteConnection(repository.manager?.connection, () => repository.save(entity));
     return this.getResolvedConfig(normalizedProject);
   }
 }

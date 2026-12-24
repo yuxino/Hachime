@@ -32,6 +32,12 @@ describe('release history route contract', () => {
     expect(response.body.data).toEqual(page);
     expect(history).toHaveBeenCalledWith('mofu', { beforeVersion: 96, status: 'ready', query: 'abcd', limit: 25 });
   });
+  it.each(['v1.0.0_rc1', '发行/测试-1', 'rc+demo', 'a1b2c3d4e5'])('accepts the displayed release identifier %s', async query => {
+    const history = vi.spyOn(releases, 'listBuildHistory').mockResolvedValue({ items: [], hasMore: false, nextCursor: null });
+    await request(app).get('/api/v1/releases/projects/mofu/builds?pagination=cursor&query=' + encodeURIComponent(query))
+      .set('Authorization', 'Bearer ' + ADMIN).expect(200);
+    expect(history).toHaveBeenCalledWith('mofu', expect.objectContaining({ query }));
+  });
   it.each([11, 40, 64])('passes a %i-digit commit prefix intact to history search', async (length) => {
     const query = '9'.repeat(length);
     const history = vi.spyOn(releases, 'listBuildHistory').mockResolvedValue({ items: [], hasMore: false, nextCursor: null });

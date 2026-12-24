@@ -1,3 +1,5 @@
+import { assertNoProjectEnvironments } from './project-environment.service';
+import { ProjectEnvironment } from '../entities/project-environment.entity';
 import { In, IsNull, Not, Repository } from 'typeorm';
 import { AppDataSource, ensureDataSourceInitialized, isSqliteDataSource } from '../config/database';
 import {
@@ -11,6 +13,8 @@ import {
   resolveReleasePublicUrl,
 } from '../config/release';
 import { getEnvironment } from '../config/env';
+import { isPreviewId } from '../utils/project';
+import { isVersionTag, versionLabel } from '../utils/version-label';
 import {
   ReleaseStateConflictError,
   classifyActivateTransition,
@@ -34,6 +38,8 @@ import {
 import { projectReleasePolicyService } from './project-release-policy.service';
 import {
   acquireProjectReleaseLock,
+  beginReleaseTransaction,
+  type ReleaseTransaction,
   getPessimisticWriteLockOption,
   type ProjectReleaseLock,
 } from '../utils/project-release-lock';
@@ -63,7 +69,11 @@ function mergeBuildInfo(
   const safeCurrentValue = { ...(currentValue || {}) };
   const safeNextValue = { ...(nextValue || {}) };
   delete safeCurrentValue.activationModeSnapshot;
+  delete safeCurrentValue.previewId;
+  delete safeCurrentValue.legacyPreview;
   delete safeNextValue.releaseRequestKey;
+  delete safeNextValue.previewId;
+  delete safeNextValue.legacyPreview;
   delete safeNextValue.activationModeSnapshot;
 
   return {
@@ -97,12 +107,16 @@ function shouldRefreshStoredIconUrl(release: BuildRelease): boolean {
   }
 }
 
-export function buildDomainPayload(project: string, version: number) {
+export function buildDomainPayload(
+  project: string, version: number, previewId: string | null, info?: BuildRelease['buildInfo'],
+) {
   const liveDomain = buildProjectDomain(project);
-  const versionDomain = buildVersionDomain(project, version);
+  const versionDomain = buildVersionDomain(project, version, previewId);
 
   return {
     liveDomain,
+    previewId,
+    versionLabel: versionLabel(previewId, info),
     liveUrl: buildDomainUrl(liveDomain),
     versionDomain,
     versionUrl: buildDomainUrl(versionDomain),
@@ -163,7 +177,8 @@ function buildRuntimePayload(release: BuildRelease) {
     updatedAt: release.updatedAt,
     failureReason: release.failureReason,
     iconUrl: typeof release.buildInfo?.iconUrl === 'string' ? release.buildInfo.iconUrl : null,
-    ...buildDomainPayload(release.project, release.version),
+    legacyPreview: release.legacyPreview,
+    ...buildDomainPayload(release.project, release.version, release.previewId, release.buildInfo),
   };
 }
 
@@ -177,13 +192,19 @@ type ProjectOverview = {
   liveDomain: string | null;
   liveUrl: string | null;
   currentVersion: number | null;
+  currentPreviewId: string | null;
+  currentVersionLabel: string | null;
   currentVersionDomain: string | null;
   currentVersionUrl: string | null;
   latestAvailableVersion: number | null;
+  latestAvailablePreviewId: string | null;
+  latestAvailableLabel: string | null;
   latestAvailableUrl: string | null;
   currentStatus: BuildReleaseStatus | null;
   iconUrl: string | null;
   lastBuildVersion: number | null;
+  lastBuildPreviewId: string | null;
+  lastBuildLabel: string | null;
   lastBuildStatus: BuildReleaseStatus | null;
   lastBuildActivatedAt: Date | null;
   lastBuildAt: Date | null;
@@ -195,6 +216,14 @@ const PROJECT_OVERVIEW_CONCURRENCY = 3;
 // An all-numeric commit prefix can start with zero. Keep it as text beyond the version limit.
 export function parseBuildHistoryVersion(search: string): number | null {
   return /^v?\d{1,10}$/i.test(search) ? Number(search.replace(/^v/i, '')) : null;
+}
+
+export function isBuildHistorySearch(search: string): boolean {
+  if (!search) return true;
+  const version = parseBuildHistoryVersion(search);
+  if (version != null) return version >= 1;
+  if (/^v\d+$/i.test(search)) return false;
+  return isVersionTag(search) || /^[a-f\d]{4,64}$/i.test(search);
 }
 
 export type BuildHistoryOptions = {
@@ -258,6 +287,7 @@ export class ReleaseService {
     const queryRunner = AppDataSource.createQueryRunner();
     await queryRunner.connect();
     let projectLock: ProjectReleaseLock | null = null;
+    let transaction: ReleaseTransaction | undefined;
 
     try {
       const repository = queryRunner.manager.getRepository(BuildRelease);
@@ -270,7 +300,7 @@ export class ReleaseService {
       }
 
       projectLock = await acquireProjectReleaseLock(queryRunner, releaseIdentity.project);
-      await queryRunner.startTransaction();
+      transaction = await beginReleaseTransaction(queryRunner);
 
       // All release mutations lock in this order: project advisory mutex, project policy,
       // target build, then current builds. The advisory mutex also protects projects that do
@@ -329,11 +359,10 @@ export class ReleaseService {
       await queryRunner.commitTransaction();
       return savedRelease;
     } catch (error) {
-      if (queryRunner.isTransactionActive) {
-        await queryRunner.rollbackTransaction();
-      }
+      await transaction?.rollback();
       throw error;
     } finally {
+      await transaction?.release();
       await projectLock?.release();
       await queryRunner.release();
     }
@@ -343,9 +372,10 @@ export class ReleaseService {
     await ensureDataSourceInitialized();
     const queryRunner = AppDataSource.createQueryRunner();
     await queryRunner.connect();
+    let transaction: ReleaseTransaction | undefined;
 
     try {
-      await queryRunner.startTransaction();
+      transaction = await beginReleaseTransaction(queryRunner);
       const repository = queryRunner.manager.getRepository(BuildRelease);
       const release = await repository.findOne({
         where: { id },
@@ -370,11 +400,10 @@ export class ReleaseService {
       await queryRunner.commitTransaction();
       return savedRelease;
     } catch (error) {
-      if (queryRunner.isTransactionActive) {
-        await queryRunner.rollbackTransaction();
-      }
+      await transaction?.rollback();
       throw error;
     } finally {
+      await transaction?.release();
       await queryRunner.release();
     }
   }
@@ -396,10 +425,11 @@ export class ReleaseService {
     const queryRunner = AppDataSource.createQueryRunner();
     await queryRunner.connect();
     let projectLock: ProjectReleaseLock | null = null;
+    let transaction: ReleaseTransaction | undefined;
 
     try {
       projectLock = await acquireProjectReleaseLock(queryRunner, normalizedProject);
-      await queryRunner.startTransaction();
+      transaction = await beginReleaseTransaction(queryRunner);
       const lockedPolicy = await projectReleasePolicyService.lockProjectPolicy(
         normalizedProject,
         queryRunner.manager,
@@ -464,11 +494,10 @@ export class ReleaseService {
       await queryRunner.commitTransaction();
       return savedRelease;
     } catch (error) {
-      if (queryRunner.isTransactionActive) {
-        await queryRunner.rollbackTransaction();
-      }
+      await transaction?.rollback();
       throw error;
     } finally {
+      await transaction?.release();
       await projectLock?.release();
       await queryRunner.release();
     }
@@ -480,6 +509,43 @@ export class ReleaseService {
     }
     const repository = await this.getRepository();
     return repository.findOne({ where: { id } });
+  }
+
+  async findPreviewTarget(previewId: string): Promise<{
+    project: string; version: number; previewId: string;
+  } | null> {
+    if (!isPreviewId(previewId)) return null;
+    const repository = await this.getRepository();
+    const release = await repository.findOne({
+      where: { previewId, status: In(['active', 'uploaded']) },
+      select: ['project', 'version', 'previewId'],
+    });
+    return release?.previewId === previewId
+      ? { project: release.project, version: release.version, previewId }
+      : null;
+  }
+
+  async findVersionTarget(project: string, version: number): Promise<{
+    project: string; version: number; previewId: string; legacyPreview: boolean; isCurrent: boolean;
+  } | null> {
+    if (!Number.isSafeInteger(version) || version < 1) return null;
+    let normalizedProject: string;
+    try {
+      normalizedProject = normalizeProject(project);
+    } catch {
+      return null;
+    }
+    const repository = await this.getRepository();
+    const release = await repository.findOne({
+      where: { project: normalizedProject, version, status: In(['active', 'uploaded']) },
+      select: ['project', 'version', 'previewId', 'legacyPreview', 'isCurrent', 'status'],
+    });
+    if (!release || !isPreviewId(release.previewId)) return null;
+    return {
+      project: release.project, version: release.version, previewId: release.previewId,
+      legacyPreview: release.legacyPreview === true,
+      isCurrent: release.isCurrent && release.status === 'active',
+    };
   }
 
   async getCurrentBuild(project: string): Promise<BuildRelease | null> {
@@ -525,7 +591,7 @@ export class ReleaseService {
       deploySource: resolveDeploySource(release.buildInfo),
       publicUrl: resolveReleasePublicUrl(release),
       iconUrl: typeof release.buildInfo?.iconUrl === 'string' ? release.buildInfo.iconUrl : null,
-      ...buildDomainPayload(release.project, release.version),
+      ...buildDomainPayload(release.project, release.version, release.previewId, release.buildInfo),
     }));
   }
 
@@ -547,18 +613,23 @@ export class ReleaseService {
     const search = options.query?.trim();
     if (search) {
       const version = parseBuildHistoryVersion(search);
-      if (version != null) {
-        query.andWhere('release.version = :version', { version });
-      } else {
-        // SQLite already returns text for JSON strings and has no JSON_UNQUOTE function.
-        const sqlite = isSqliteDataSource();
-        const matches = ['commit', 'sha', 'gitCommit'].map((field) => {
-          const value = `JSON_EXTRACT(release.buildInfo, '$.${field}')`;
-          const text = sqlite ? value : `JSON_UNQUOTE(${value})`;
-          return `LOWER(${text}) LIKE :commit`;
-        });
-        query.andWhere(`(${matches.join(' OR ')})`, { commit: `${search.toLowerCase()}%` });
-      }
+      // Match identifiers inside the project/status/cursor scope. A numeric
+      // commit or locator prefix can also be a legacy release number.
+      const sqlite = isSqliteDataSource();
+      const fields = ['tag', 'gitTag', 'releaseTag'];
+      const hashPrefix = /^[a-f\d]{4,64}$/i.test(search);
+      if (hashPrefix) fields.push('commit', 'sha', 'gitCommit');
+      const matches = fields.map((field) => {
+        const value = `JSON_EXTRACT(release.buildInfo, '$.${field}')`;
+        const text = sqlite ? value : `JSON_UNQUOTE(${value})`;
+        return `LOWER(${text}) LIKE :prefix ESCAPE '!'`;
+      });
+      if (hashPrefix && search.length <= 24) matches.push('release.previewId LIKE :prefix');
+      if (version != null) matches.push('release.version = :version');
+      query.andWhere(`(${matches.join(' OR ')})`, {
+        prefix: search.toLowerCase().replace(/[!_%]/g, '!$&') + '%',
+        ...(version != null ? { version } : {}),
+      });
     }
     const releases = await query.getMany();
     const hasMore = releases.length > limit;
@@ -575,7 +646,7 @@ export class ReleaseService {
         deploySource: resolveDeploySource(release.buildInfo),
         publicUrl,
         iconUrl: typeof release.buildInfo?.iconUrl === 'string' ? release.buildInfo.iconUrl : null,
-        ...buildDomainPayload(release.project, release.version),
+        ...buildDomainPayload(release.project, release.version, release.previewId, release.buildInfo),
       };
     });
     return { items, hasMore, nextCursor: hasMore ? String(page[page.length - 1].version) : null };
@@ -622,7 +693,7 @@ export class ReleaseService {
           repository.findOne({
             where: { project: normalizeProject(project), status: In(['uploaded', 'active']) },
             order: { version: 'DESC' },
-            select: ['version'],
+            select: ['version', 'previewId', 'buildInfo'],
           }),
         ]);
 
@@ -631,7 +702,7 @@ export class ReleaseService {
           : null;
 
         const currentVersionDomain = currentReleaseWithMeta
-          ? buildVersionDomain(project, currentReleaseWithMeta.version)
+          ? buildVersionDomain(project, currentReleaseWithMeta.version, currentReleaseWithMeta.previewId)
           : null;
 
         return {
@@ -644,17 +715,25 @@ export class ReleaseService {
           liveDomain: buildProjectDomain(project),
           liveUrl: buildDomainUrl(buildProjectDomain(project)),
           currentVersion: currentReleaseWithMeta?.version ?? null,
+          currentPreviewId: currentReleaseWithMeta?.previewId ?? null,
+          currentVersionLabel: currentReleaseWithMeta
+            ? versionLabel(currentReleaseWithMeta.previewId, currentReleaseWithMeta.buildInfo) : null,
           currentVersionDomain,
           currentVersionUrl: buildDomainUrl(currentVersionDomain),
           latestAvailableVersion: latestAvailableRelease?.version ?? null,
+          latestAvailablePreviewId: latestAvailableRelease?.previewId ?? null,
+          latestAvailableLabel: latestAvailableRelease
+            ? versionLabel(latestAvailableRelease.previewId, latestAvailableRelease.buildInfo) : null,
           latestAvailableUrl: latestAvailableRelease
-            ? buildDomainUrl(buildVersionDomain(project, latestAvailableRelease.version))
+            ? buildDomainUrl(buildVersionDomain(project, latestAvailableRelease.version, latestAvailableRelease.previewId))
             : null,
           currentStatus: currentReleaseWithMeta?.status ?? null,
           iconUrl: typeof currentReleaseWithMeta?.buildInfo?.iconUrl === 'string'
             ? currentReleaseWithMeta.buildInfo.iconUrl
             : null,
           lastBuildVersion: lastRelease?.version ?? null,
+          lastBuildPreviewId: lastRelease?.previewId ?? null,
+          lastBuildLabel: lastRelease ? versionLabel(lastRelease.previewId, lastRelease.buildInfo) : null,
           lastBuildStatus: lastRelease?.status ?? null,
           lastBuildActivatedAt: lastRelease?.activatedAt ?? null,
           lastBuildAt: lastRelease?.createdAt ?? null,
@@ -690,15 +769,21 @@ export class ReleaseService {
   async getRuntimeConfigByVersion(project: string, version: number) {
     const release = await this.getBuildByVersion(project, version);
 
-    if (!release) {
+    if (!release || (release.status !== 'uploaded' && release.status !== 'active')) {
       return null;
     }
 
     return buildRuntimePayload(await this.ensureBuildPresentationMeta(release));
   }
 
-  async getBuildDetail(project: string, version: number) {
-    const release = await this.getBuildByVersion(project, version);
+  async getBuildDetail(project: string, reference: number | string) {
+    const locator = isPreviewId(reference);
+    if (!locator && (!/^[1-9]\d{0,9}$/.test(String(reference)) || !Number.isSafeInteger(Number(reference)))) {
+      return null;
+    }
+    const release = locator
+      ? await (await this.getRepository()).findOneBy({ project: normalizeProject(project), previewId: reference })
+      : await this.getBuildByVersion(project, Number(reference));
 
     if (!release) {
       return null;
@@ -713,9 +798,12 @@ export class ReleaseService {
     const queryRunner = AppDataSource.createQueryRunner();
     await queryRunner.connect();
     let projectLock: ProjectReleaseLock | null = null;
+    let transaction: ReleaseTransaction | undefined;
 
     try {
       projectLock = await acquireProjectReleaseLock(queryRunner, normalizedProject);
+      await assertNoProjectEnvironments(queryRunner.manager, normalizedProject);
+      const environment = await queryRunner.manager.existsBy(ProjectEnvironment, { project: normalizedProject });
       const builds = await queryRunner.manager.getRepository(BuildRelease).find({
         where: { project: normalizedProject },
         select: ['id', 'version', 'ossPrefix'],
@@ -730,7 +818,7 @@ export class ReleaseService {
         );
       }
 
-      await queryRunner.startTransaction();
+      transaction = await beginReleaseTransaction(queryRunner);
       const deletedReleasePolicyResult = await queryRunner.manager.delete(ProjectReleasePolicy, {
         project: normalizedProject,
       });
@@ -751,6 +839,7 @@ export class ReleaseService {
 
       return {
         project: normalizedProject,
+        ...(environment ? { isEnvironment: true } : {}),
         deletedReleasePolicyCount: deletedReleasePolicyResult.affected || 0,
         deletedBuildCount: deletedBuildResult.affected || 0,
         deletedDomainBindingCount: deletedDomainBindingResult.affected || 0,
@@ -759,11 +848,10 @@ export class ReleaseService {
         deletedOssObjectCount,
       };
     } catch (error) {
-      if (queryRunner.isTransactionActive) {
-        await queryRunner.rollbackTransaction();
-      }
+      await transaction?.rollback();
       throw error;
     } finally {
+      await transaction?.release();
       await projectLock?.release();
       await queryRunner.release();
     }
@@ -794,10 +882,11 @@ export class ReleaseService {
     const queryRunner = AppDataSource.createQueryRunner();
     await queryRunner.connect();
     let projectLock: ProjectReleaseLock | null = null;
+    let transaction: ReleaseTransaction | undefined;
 
     try {
       projectLock = await acquireProjectReleaseLock(queryRunner, release.project);
-      await queryRunner.startTransaction();
+      transaction = await beginReleaseTransaction(queryRunner);
       const repository = queryRunner.manager.getRepository(BuildRelease);
       const lockedRelease = await repository.findOne({
         where: { id: release.id, project: release.project },
@@ -817,14 +906,13 @@ export class ReleaseService {
       await queryRunner.commitTransaction();
       return savedRelease;
     } catch {
-      if (queryRunner.isTransactionActive) {
-        await queryRunner.rollbackTransaction();
-      }
+      await transaction?.rollback();
       // Icon discovery is presentation-only. A busy project or transient database failure must
       // not make runtime/read endpoints unavailable, and must never write a stale full entity.
       console.warn(`保存构建图标失败，已仅用于本次响应: ${release.project}@v${release.version}`);
       return presentationRelease;
     } finally {
+      await transaction?.release();
       await projectLock?.release();
       await queryRunner.release();
     }
