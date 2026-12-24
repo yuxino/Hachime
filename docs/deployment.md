@@ -108,7 +108,7 @@ Suppose the console is at `hachime.example.com` and the release root domain is `
 | Hostname | Purpose |
 | --- | --- |
 | `hachime.example.com` | Console and API. Set `MOFU_ADMIN_ORIGIN=https://hachime.example.com` |
-| `*.example.com` | Project hosts and previews, such as `demo-site.example.com` and `demo-site-v3.example.com` |
+| `*.example.com` | Production and environment domains, plus `pv-` hosts for [private previews](previews.md) |
 | Custom domain | Resolve to the same proxy after adding a project domain binding |
 
 Point these names at the reverse proxy and forward them to `127.0.0.1:2003`. Wildcard certificates normally require DNS-01 validation. Caddy's automatic HTTPS needs the appropriate DNS provider plugin to issue a certificate for `*.example.com`. Alternatively issue one with your cloud provider or `acme.sh` and configure Nginx. If you use a dedicated release root such as `apps.example.com`, adjust the proxy names and certificate scope to include `*.apps.example.com`.
@@ -116,10 +116,12 @@ Point these names at the reverse proxy and forward them to `127.0.0.1:2003`. Wil
 Check each proxy rule before switching traffic.
 
 - Preserve the original `Host` header. Hachime identifies the console, project and version from it. Do not rewrite every request to `localhost`.
-- Forward `X-Forwarded-For`, `X-Forwarded-Proto` and related headers. Hachime trusts forwarded information only from loopback peers.
-- Disable shared caching for management APIs, the console and protected sites. Never cache `401` or `503` gate responses as public content.
+- Forward the real scheme in `X-Forwarded-Proto` and maintain `X-Forwarded-For`. Strip client-supplied forwarding headers at the trusted edge. Hachime trusts loopback proxies by default.
+- Disable shared caching for private pages, assets, API responses and the console. Never cache `401`, `404` or `503` gate responses. Preserve POST bodies and the Origin and Cookie headers on `/__hachime/access`.
 - Keep the original `Host` for custom domains too, and include them in proxy listeners and certificate SANs.
 - Ensure only a trusted proxy can reach Hachime's port, so clients cannot bypass the proxy and forge forwarding headers.
+
+**Docker and remote proxies.** If Hachime sees the proxy on a bridge or a private network, add only its actual peer IPs to `HACHIME_TRUSTED_PROXY_IPS`. For example, `HACHIME_TRUSTED_PROXY_IPS=172.19.0.2,172.19.0.3` lists two specific proxies. Replace the example with your addresses. Use commas, never CIDR blocks. Set it on the server process or under `services.hachime.environment` in Compose. Restart or recreate the service after a change. An untrusted proxy can make the gateway see HTTP and reject a private HTTPS preview with `404`. Confirm the original host and protocol before debugging credentials.
 
 Start from the [Caddy example](../deploy/Caddyfile.example) and [Nginx example](../deploy/nginx.example.conf). Both use `example.com` as a placeholder. They do not modify real DNS or replace certificate paths for you. Adapt them and verify console, project, preview and custom-domain access before going live.
 
@@ -132,6 +134,9 @@ The table uses the server's `MOFU_*` names. The launcher and setup also accept `
 | `PORT` | `2003` | Server listening port. |
 | `MOFU_DATA_DIR` | See “Data and persistence” | Persistent data directory. |
 | `MOFU_ADMIN_ORIGIN` | Derived at startup | Public console origin, for example `https://hachime.example.com`. Used to recognize console requests and allow management origins. |
+| `HACHIME_OIDC_CONFIG` | Unset | Server-only JSON with the issuer, endpoints, client ID and project origins. See [Project gates and SSO](access.md). |
+| `HACHIME_OIDC_CLIENT_SECRET` | Unset | Separate server-side credential. Configure both OIDC settings together. Invalid settings stop startup. |
+| `HACHIME_TRUSTED_PROXY_IPS` | Loopback only | Additional trusted proxy IPs, separated by commas. No CIDR ranges. |
 | `MOFU_SETUP_ENABLED` | `true` | Enables setup while the instance has no saved configuration and no token pair. Once initialized, setup is permanently locked. |
 | `MOFU_SETUP_TOKEN` | Generated and printed | Optional fixed one-time Setup Token. Leave unset to generate one and print it on first start. |
 | `MOFU_ADMIN_TOKEN` | Generated or chosen during setup | At least 10 printable ASCII characters without spaces. Manages projects, domains, access policies and analytics. |
@@ -163,11 +168,11 @@ curl -fsS http://127.0.0.1:2003/readyz
 
 To change the active version of one site, follow [site rollback](usage.md#activate-roll-back-and-remove). The steps here cover the Hachime instance itself.
 
-1. **Record the current state.** Keep the current commit or image, Compose project name, configuration paths, source of environment variables and data paths. Save a live URL and one historical preview URL from an existing project.
+1. **Record the current state.** Keep the current commit or image, Compose project name, configuration paths, environment and data paths. Record the live URL and a known build for testing. Keep share credentials out of notes.
 2. **Take a consistent backup.** Pause deployments and stop the application process. Copy the entire data directory and custom paths. Export MySQL separately and back up artifacts stored in remote buckets. Restrict access to backups and verify you can restore them in isolation.
-3. **Prepare the release.** Build the selected source version using the matching commands below. Follow its migration notes. For analytics, check the [schema migration](usage.md#visit-analytics).
-4. **Switch and verify.** Start with the original environment and data paths. Check all three endpoints, log in, inspect the project list and history, and open both saved URLs. Resume deployments after these checks.
-5. **Recover if needed.** Stop the new service. If the schema remains compatible, switch back to the previous application and configuration. For a data restore, use the matching database snapshot, instance files, artifacts and application version. Preserve the upgraded state first to avoid losing changes since the backup.
+3. **Prepare the release.** Build the matching version and follow the preview migration steps below. For analytics, check the [schema migration](usage.md#visit-analytics).
+4. **Switch and verify.** Start with the original environment and data paths. Check all three health endpoints, the project list and history. Confirm production still works. Open a new private preview in the console and test its bare address in a separate browser session. Expect `404` without authorization. Resume writes only after verifying the upgrade.
+5. **Recover if needed.** Stop the new service and preserve its current state. Restore the matching application, configuration, database and artifacts together. Never send private traffic to a gateway that lacks these access checks.
 
 For a source deployment, run the following in the new checkout. The smoke test uses a disposable instance.
 
@@ -177,9 +182,69 @@ npm run build
 npm run test:smoke
 ```
 
-For Docker, run the following in the original `deploy/` directory. Replace `docker-compose.yml` with `docker-compose.mysql.yml` if you use bundled MySQL.
+For SQLite, startup updates the core schema and checks preview identifiers automatically. For a SQLite Compose deployment, use the original `deploy/` directory and persistent volume.
 
 ```bash
 docker compose -f docker-compose.yml build --pull hachime
 docker compose -f docker-compose.yml up -d hachime
 ```
+
+### Upgrade an existing MySQL 8 database
+
+**Stop writes and back up first.** Use the matching gateway build. Keep all gateway instances and CI jobs stopped until the checks pass. Leave MySQL running. Choose either the Node.js or Compose path below. Fresh databases initialized with this release already include these core tables.
+
+The four migrations backfill random preview IDs and prepare storage for environments, preview grants and gate appearance. They preserve existing builds and do not adopt projects based on suffixes. The first step marks eligible older builds for legacy URL compatibility. Check [legacy preview access](previews.md) before sharing.
+
+**Node.js.** From the repository root after building, supply the existing instance’s `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` and `DB_NAME` securely. Preview the changes.
+
+```bash
+cd apps/server &&
+node dist/scripts/migrate-preview-id.js &&
+node dist/scripts/migrate-project-environment.js &&
+node dist/scripts/migrate-preview-grant.js &&
+node dist/scripts/migrate-gate-brand.js
+```
+
+After reviewing the plan, stay in `apps/server` and apply each migration with its check.
+
+```bash
+npm run migrate:preview-id && npm run migrate:preview-id:check &&
+npm run migrate:project-environment && npm run migrate:project-environment:check &&
+npm run migrate:preview-grant && npm run migrate:preview-grant:check &&
+npm run migrate:gate-brand && npm run migrate:gate-brand:check
+```
+
+**MySQL Compose.** In the original `deploy/` directory, keep the existing Compose project name and both MySQL password variables. Export `DB_PASSWORD` securely using the existing application password. Build the new image.
+
+```bash
+docker compose -f docker-compose.mysql.yml build --pull hachime
+```
+
+Preview the changes in one-off containers.
+
+```bash
+(
+  for job in preview-id project-environment preview-grant gate-brand; do
+    docker compose -f docker-compose.mysql.yml run --rm \
+      -e DB_HOST=mysql -e DB_PORT=3306 -e DB_USER=hachime \
+      -e DB_PASSWORD -e DB_NAME=hachime \
+      hachime node "dist/scripts/migrate-$job.js" || exit "$?"
+  done
+)
+```
+
+After reviewing all four plans, apply and check each change.
+
+```bash
+(
+  for job in preview-id project-environment preview-grant gate-brand; do
+    docker compose -f docker-compose.mysql.yml run --rm \
+      -e DB_HOST=mysql -e DB_PORT=3306 -e DB_USER=hachime \
+      -e DB_PASSWORD -e DB_NAME=hachime \
+      hachime sh -ec 'node "$1" --apply && node "$1" --check' \
+      sh "dist/scripts/migrate-$job.js" || exit "$?"
+  done
+)
+```
+
+If any command fails, stop and resolve the error before restarting. After all four checks pass, run `docker compose -f docker-compose.mysql.yml up -d hachime` for Compose, or restart your Node.js process. Follow the verification steps above.

@@ -11,7 +11,7 @@
   </p>
 </div>
 
-把博客、文档站或单页应用构建成 `dist/`，在浏览器里选中这个目录就能发布。每次上传都有独立的版本地址。你可以把 v2 发给同事预览，让访客继续看 v1，确认后再切换。需要回滚时，旧文件还在，无需重新构建。
+把博客、文档站或单页应用构建成 `dist/`，在浏览器里选中这个目录就能发布。想先让同事验收时，上传候选构建，发一条有时限的预览链接。确认后再切换线上流量，回滚也无需重新构建。
 
 ![Hachime 项目工作台，查看各站点的线上版本与发布状态](docs/images/projects.png)
 
@@ -46,21 +46,23 @@ npm start
 <!doctype html>
 <meta charset="utf-8">
 <title>Hachime Demo</title>
-<h1>你好，v1</h1>
+<h1>早上好</h1>
 ```
 
 在工作台点击 **发布站点**，项目标识填 `demo-site`，选择包含 `index.html` 的文件夹，输入发布密钥并点击 **上传并发布**。首次发布默认公开，请只选准备对外提供的文件。
 
 ### 3. 看看版本切换
 
-把页面里的 v1 改为 v2，从项目页点击 **发布新版本**，再次上传。默认自动上线。对比两个地址就能看到区别。
+把标题改为「晚上好」，在同一项目点击 **发布新版本** 并再次上传。沿用默认自动上线策略时，可以对照两次构建。
 
-| 本机地址 | 第二次发布后 |
+| 在哪里打开 | 第二次发布后看到什么 |
 | --- | --- |
-| [demo-site.localhost:2003](http://demo-site.localhost:2003) | 跟随线上版本，显示 v2 |
-| [demo-site-v1.localhost:2003](http://demo-site-v1.localhost:2003) | 固定预览 v1 |
+| [demo-site.localhost:2003](http://demo-site.localhost:2003) | 项目地址跟随线上版本，显示「晚上好」 |
+| 第一条版本记录的 **私密预览** | 固定查看首次构建，仍显示「早上好」 |
 
-在版本时间线上选回 v1，切换后刷新第一个地址。若希望后续版本先预览再上线，可在项目的灰度设置中选择 **开启候选发布**。这项设置不能撤销，试用时可保持默认值。访问本机子域名遇到问题可查[域名与 HTTPS](docs/usage.zh-CN.md#域名与-https)。
+从时间线切回第一次构建，刷新项目地址就能看到变化。若希望后续构建先验收再上线，可以在灰度设置里**开启候选发布**。此设置不能撤销，体验时可保持默认值。
+
+预览域名以 `pv-` 开头，直接复制地址并不授予访问权限。用控制台生成 [24 小时分享链接](docs/previews.zh-CN.md)，需要时可撤销。长期验收可以先创建[独立环境](docs/environments.zh-CN.md)，例如 `demo-site-stg`，使用原发布命令单独部署。
 
 ## 下一版先开放 10%
 
@@ -89,6 +91,8 @@ node packages/cli/dist/cli.js versions demo-site
 | 我想做什么 | 去哪里看 |
 | --- | --- |
 | 在主分支合并后自动发布 | [GitLab CI](packages/cli/README.md#gitlab-ci) · [GitHub Actions](packages/cli/README.md#github-actions) · [其他 CI](docs/usage.zh-CN.md#在-ci-中发布) |
+| 分享某次构建或维护测试站点 | [私密预览与撤销](docs/previews.zh-CN.md) · [独立环境](docs/environments.zh-CN.md) |
+| 定制中英文登录页、接入组织账号 | [项目门禁与 OIDC 单点登录](docs/access.zh-CN.md) |
 | 绑定域名、设置口令、分批上线或回滚 | [日常发布与访问控制](docs/usage.zh-CN.md) |
 | 跨站点管理脚本，按项目覆盖参数与注入位置 | [共享脚本](docs/usage.zh-CN.md#共享脚本) |
 | 查看来源、设备和访客路径 | [访问统计](docs/usage.zh-CN.md#访问统计) 需 MySQL 8，默认关闭 |

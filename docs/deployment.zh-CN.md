@@ -108,7 +108,7 @@ MySQL 容器会在新数据卷首次启动时自动执行建表脚本。已有�
 | 主机名 | 用途 |
 | --- | --- |
 | `hachime.example.com` | 控制台和 API，设置 `MOFU_ADMIN_ORIGIN=https://hachime.example.com` |
-| `*.example.com` | 项目主域名及版本预览，如 `demo-site.example.com`、`demo-site-v3.example.com` |
+| `*.example.com` | 生产项目、环境项目和 `pv-` 开头的[私密预览](previews.zh-CN.md)域名 |
 | 自定义域名 | 项目绑定后同样解析到代理 |
 
 把上述记录解析到反向代理主机。代理负责证书并把流量转发到 `127.0.0.1:2003`。泛域名证书通常需要 DNS-01 验证。Caddy 的自动 HTTPS 只有在配置了相应 DNS 插件后才能为 `*.example.com` 自动签发。也可以使用云厂商证书或 `acme.sh` 签发后交给 Nginx。若使用专门的发布根域（如 `apps.example.com`），把代理主机名和证书覆盖范围相应改为 `*.apps.example.com`。
@@ -116,10 +116,12 @@ MySQL 容器会在新数据卷首次启动时自动执行建表脚本。已有�
 代理配置请逐项核对。
 
 - 透传或保留原始 `Host`，Hachime 根据它识别控制台、项目和版本。不要统一改写为 `localhost`。
-- 传递 `X-Forwarded-For`、`X-Forwarded-Proto` 等标准转发头。Hachime 只信任来自回环地址的代理转发信息。
-- 为管理 API、控制台和受保护站点关闭共享缓存。不要把服务端 `401`/`503` 页面缓存为公开内容。
+- 边缘代理要清理客户端伪造的转发头，正确传递 `X-Forwarded-Proto` 和 `X-Forwarded-For`。Hachime 默认信任回环地址上的代理。
+- 禁止共享缓存私有页面、资源、管理接口和控制台，也不要缓存授权相关的 `401`、`404`、`503` 响应。转发 `/__hachime/access` 时保留 POST 请求体、Origin 和 Cookie。
 - 自定义域名也要保留原始 `Host`，并加入代理监听和证书 SAN。
 - 只有受信任的反向代理能访问 Hachime 端口，否则客户端可以绕过代理伪造转发信息。
+
+**Docker 和非本机代理。** 如果 Hachime 看到的上游是网桥或内网地址，在服务端配置 `HACHIME_TRUSTED_PROXY_IPS`，仅填可信代理实际连接到网关的 IP。例如 `HACHIME_TRUSTED_PROXY_IPS=172.19.0.2,172.19.0.3` 表示两台代理。请替换为实际地址，多项用逗号分隔，不支持 CIDR 网段。Compose 用户可写入 `services.hachime.environment`，修改后重启进程或重新创建容器。如果网关不信任代理，它可能把外部 HTTPS 识别为 HTTP，导致私密预览返回 `404`。先核对原始主机名和协议再检查授权。
 
 可从仓库中的 [Caddy 示例](../deploy/Caddyfile.example) 和 [Nginx 示例](../deploy/nginx.example.conf) 开始修改。两者都以根域 `example.com` 为占位，示例不会自动替换域名、证书路径或配置你的真实 DNS。启用之前逐项替换并验证项目域名、预览域名和自定义域名。
 
@@ -132,6 +134,9 @@ MySQL 容器会在新数据卷首次启动时自动执行建表脚本。已有�
 | `PORT` | `2003` | 服务监听端口。 |
 | `MOFU_DATA_DIR` | 见“数据与持久化” | 持久化数据目录。 |
 | `MOFU_ADMIN_ORIGIN` | 启动时的推导值 | 控制台公开来源，例如 `https://hachime.example.com`。用于识别控制台请求和允许的后台跨域来源。 |
+| `HACHIME_OIDC_CONFIG` | 未设置 | 仅限服务端的 JSON，包含身份提供方、端点、客户端标识和项目来源。详见[项目门禁与单点登录](access.zh-CN.md)。 |
+| `HACHIME_OIDC_CLIENT_SECRET` | 未设置 | 单独保存的服务端凭据。两项 OIDC 配置需要同时提供，配置无效会中止启动。 |
+| `HACHIME_TRUSTED_PROXY_IPS` | 仅回环地址 | 额外信任的代理 IP，多个地址用逗号分隔，不支持 CIDR。 |
 | `MOFU_SETUP_ENABLED` | `true` | 未初始化且未设置两枚令牌时启用引导页。初始化成功后引导不会重复可用。 |
 | `MOFU_SETUP_TOKEN` | 随机生成并打印 | 可选的固定一次性 Setup Token。留空则首次启动生成并输出到日志。 |
 | `MOFU_ADMIN_TOKEN` | 引导中生成或自定义 | 管理员密钥，至少 10 个可打印 ASCII 字符，不能含空格。用于项目、域名、访问策略和统计管理。 |
@@ -163,11 +168,11 @@ curl -fsS http://127.0.0.1:2003/readyz
 
 **项目回滚**只切换某个站点的版本。[切换站点版本](usage.zh-CN.md#切换回滚与删除)无需升级网关。下列步骤针对 Hachime 实例本身。
 
-1. **记录现状。** 记录当前代码提交或镜像、Compose 项目名、配置文件、环境变量来源及现用数据路径。选一个有历史版本的项目，记下线上和预览 URL。
+1. **记录现状。** 记录当前代码提交或镜像、Compose 项目名、配置路径、环境变量来源和数据路径。选一个项目记下线上地址和验收构建，避免记录分享凭据。
 2. **建立一致备份。** 暂停发布并停止应用进程。复制整个数据目录及自定义路径。MySQL 实例还要导出数据库，对象存储需要单独备份产物。备份中含密钥，限制读取权限并在隔离环境验证可恢复。
-3. **准备新版本。** 使用选定的源码版本，按下方对应方式构建。根据升级说明处理迁移。已启用统计时先核对[统计表迁移](usage.zh-CN.md#访问统计)。
-4. **切换与验收。** 使用原环境和数据路径启动服务。确认以上三个检查通过，再登录控制台，检查项目列表和版本记录，分别打开之前记下的线上及预览 URL。核对完成再恢复发布。
-5. **需要恢复时。** 停止新服务。若数据库结构仍兼容，可以切回原程序和原配置。若结构或数据已改变，请恢复同一时间点的数据库、数据目录和远端产物，再启动匹配的原版本。先保留升级后的现场，避免丢失备份之后的新发布。
+3. **准备新版本。** 构建匹配的版本，按下文完成预览和环境迁移。启用统计的实例还需检查[统计表迁移](usage.zh-CN.md#访问统计)。
+4. **切换与验收。** 用原环境和数据路径启动，核对三个健康检查、项目列表、版本记录和线上站点。通过控制台打开一次新预览，在独立浏览器会话中访问不含授权信息的预览地址，应返回 `404`。核验后再恢复写入。
+5. **必要时恢复。** 停止新服务并保留当前状态，配套恢复应用、配置、数据库和产物。不要把私有流量切回缺少授权检查的旧网关。
 
 源码部署在新版本工程根目录构建。`npm run test:smoke` 使用一次性实例，与现有项目数据隔离。
 
@@ -177,9 +182,69 @@ npm run build
 npm run test:smoke
 ```
 
-Docker 部署从原 `deploy/` 目录运行。下面的文件名适用于默认配置，配套 MySQL 部署请替换为 `docker-compose.mysql.yml`，并继续提供两枚 MySQL 密码变量。
+SQLite 在启动时自动同步核心表并检查预览标识。SQLite Compose 用户在原 `deploy/` 目录使用原数据卷执行以下命令。
 
 ```bash
 docker compose -f docker-compose.yml build --pull hachime
 docker compose -f docker-compose.yml up -d hachime
 ```
+
+### 升级已有的 MySQL 8 数据库
+
+**先停写并备份。** 使用本次构建的网关，停止所有网关实例和 CI 发布任务，保留 MySQL 运行。下面的 Node.js 与 Compose 两种方式任选一种。使用当前版本初始化的新数据库已包含这些核心表。
+
+四项迁移依次补齐随机预览标识、增加环境关联表和预览授权表，并添加项目门禁外观字段。现有构建会保留，不会按项目名后缀自动关联环境。第一项还会标记兼容旧地址的历史构建，分享前请检查[历史预览权限](previews.zh-CN.md)。
+
+**Node.js 部署。** 完成源码构建后，在仓库根目录安全配置原实例的 `DB_HOST`、`DB_PORT`、`DB_USER`、`DB_PASSWORD` 和 `DB_NAME`，先预演。
+
+```bash
+cd apps/server &&
+node dist/scripts/migrate-preview-id.js &&
+node dist/scripts/migrate-project-environment.js &&
+node dist/scripts/migrate-preview-grant.js &&
+node dist/scripts/migrate-gate-brand.js
+```
+
+确认预演结果后，留在 `apps/server` 中依次执行并检查。
+
+```bash
+npm run migrate:preview-id && npm run migrate:preview-id:check &&
+npm run migrate:project-environment && npm run migrate:project-environment:check &&
+npm run migrate:preview-grant && npm run migrate:preview-grant:check &&
+npm run migrate:gate-brand && npm run migrate:gate-brand:check
+```
+
+**MySQL Compose 部署。** 在原 `deploy/` 目录中保留 Compose 项目名和两枚 MySQL 密码变量，通过安全配置导出 `DB_PASSWORD`，使用现有数据库应用密码。先构建新镜像。
+
+```bash
+docker compose -f docker-compose.mysql.yml build --pull hachime
+```
+
+使用一次性容器预演。
+
+```bash
+(
+  for job in preview-id project-environment preview-grant gate-brand; do
+    docker compose -f docker-compose.mysql.yml run --rm \
+      -e DB_HOST=mysql -e DB_PORT=3306 -e DB_USER=hachime \
+      -e DB_PASSWORD -e DB_NAME=hachime \
+      hachime node "dist/scripts/migrate-$job.js" || exit "$?"
+  done
+)
+```
+
+核对四项预演结果后依次执行并检查。
+
+```bash
+(
+  for job in preview-id project-environment preview-grant gate-brand; do
+    docker compose -f docker-compose.mysql.yml run --rm \
+      -e DB_HOST=mysql -e DB_PORT=3306 -e DB_USER=hachime \
+      -e DB_PASSWORD -e DB_NAME=hachime \
+      hachime sh -ec 'node "$1" --apply && node "$1" --check' \
+      sh "dist/scripts/migrate-$job.js" || exit "$?"
+  done
+)
+```
+
+任意命令失败，请先排查原因，暂缓启动。四项检查全部通过后，Compose 用户运行 `docker compose -f docker-compose.mysql.yml up -d hachime`，Node.js 用户重新启动服务。按上文步骤验收。

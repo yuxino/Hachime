@@ -11,7 +11,7 @@
   </p>
 </div>
 
-Build a blog, documentation site or single-page app and select its `dist/` folder in your browser. Each release gets its own URL. Share v2 with teammates while visitors still see v1, then switch when ready. Hachime keeps previous files available for rollback.
+Build a blog, documentation site or single-page app and select its `dist/` folder in your browser. To review changes before going live, stage the build and send a time-limited preview link. Switch production when ready or roll back without rebuilding.
 
 ![Project workspace showing each site's live version and release status](docs/images/projects-en.png)
 
@@ -46,21 +46,23 @@ For a minimal example, create a `demo-site/` folder and save this as `index.html
 <!doctype html>
 <meta charset="utf-8">
 <title>Hachime Demo</title>
-<h1>Hello, v1</h1>
+<h1>Good morning</h1>
 ```
 
-Choose **发布站点** (Publish site), enter `demo-site` as the project ID, select the folder containing `index.html`, then enter the release token and click **上传并发布** (Upload and publish). First releases are public by default. Include only files intended for visitors.
+Choose **Deploy site**, enter `demo-site` as the project ID, select the folder containing `index.html`, then enter the Release Token and click **Upload and deploy**. First releases are public by default. Include only files intended for visitors.
 
 ### 3. Switch versions
 
-Change the heading to v2, open the project and choose **发布新版本** (Publish new version). The default policy activates the new release immediately. Open both URLs to see the difference.
+Change the heading to “Good evening”. Choose **Deploy version** in the same project and upload the folder again. The default policy activates the new release immediately.
 
-| Local URL | After the second release |
+| Where to look | After the second deploy |
 | --- | --- |
-| [demo-site.localhost:2003](http://demo-site.localhost:2003) | Follows the live version, now v2 |
-| [demo-site-v1.localhost:2003](http://demo-site-v1.localhost:2003) | Always previews v1 |
+| [demo-site.localhost:2003](http://demo-site.localhost:2003) | The live site now says “Good evening” |
+| **Private preview** on the first build | That build still says “Good morning” |
 
-Activate v1 from the timeline and refresh the first URL. To preview future releases first, choose **开启候选发布** (Enable staged releases) in the project's rollout settings. This change is permanent. Keep the default for a trial. See [Domains and HTTPS](docs/usage.md#domains-and-https) if local subdomains fail to resolve.
+Switch back to the first build in the timeline and reload the project URL. To review future builds before activation, choose **Enable staged releases** in rollout settings. This setting is permanent. Leave the default in place while trying Hachime.
+
+Preview hosts start with `pv-`. Copying the hostname grants no access. Use the console to create a [24-hour share link](docs/previews.md) and revoke it when needed. For ongoing testing, create a [private environment](docs/environments.md) such as `demo-site-stg` and deploy to that project separately.
 
 ## Try a release with 10% of browsers
 
@@ -89,7 +91,9 @@ The [npm release](https://www.npmjs.com/package/hachime) provides a global comma
 | Task | Guide |
 | --- | --- |
 | Publish after a merge | [GitLab CI template](packages/cli/examples/gitlab-ci.yml) · [GitHub Actions and other CI systems](docs/usage.md#deploy-from-ci) |
-| Bind domains, protect previews, roll out changes or roll back | [Publishing and access policies](docs/usage.md) |
+| Share one build or run a test site | [Private previews and revocation](docs/previews.md) · [Optional environments](docs/environments.md) |
+| Customize the bilingual gate or require company sign-in | [Project gates and OIDC](docs/access.md) |
+| Bind domains, set a passcode, roll out changes or roll back | [Publishing and access policies](docs/usage.md) |
 | Share scripts across sites and customize parameters and injection points | [Shared scripts](docs/usage.md#shared-scripts) |
 | Explore traffic sources, devices and visitor journeys | [Visit analytics](docs/usage.md#visit-analytics) requires MySQL 8 and is off by default |
 | Configure HTTPS, storage, backups and upgrades | [Deployment](docs/deployment.md) · [Security](SECURITY.md) |

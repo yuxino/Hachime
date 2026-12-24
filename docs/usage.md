@@ -9,10 +9,10 @@ For a first deployment, follow the [quick start](../README.en.md#quick-start). T
 | Concept | Meaning |
 | --- | --- |
 | Project | One published site identified by its project name. Use lowercase letters, digits and hyphens, starting with a letter or digit, up to 63 characters (for example `demo-site`). |
-| Version | Each reservation takes a version number, even if the deploy fails. Switching versions leaves the files intact. |
+| Version | Identify a build by tag, short commit and time. Use its random `pv-` identifier to distinguish repeated builds. Switching versions leaves files intact. |
 | Live version | The version served on the project's primary domain. A normal deploy activates the new version when it completes. |
-| Preview URL | With a release root domain configured, each version can be viewed at `<project>-v<version>.<root domain>`, for example `demo-site-v3.example.com`. |
-| Access policy | The same `public`, `passcode` or `offline` policy applies to live and preview URLs. |
+| Preview URL | Open a [private preview](previews.md) from history. The `pv-` label and 24 hexadecimal digits identify one build. The hostname grants no access. |
+| Access policy | Choose public, passcode or offline. Private previews and [environments](environments.md) also require an access grant. |
 
 ## Publish and update
 
@@ -20,12 +20,12 @@ For a first deployment, follow the [quick start](../README.en.md#quick-start). T
 
 Save both tokens after setup. The console keeps the admin token in session storage and asks separately for the release token when uploading. This works without a GitHub integration.
 
-1. Choose **发布站点** (Publish site) on an empty workspace, **新建项目 → 上传目录** (New project → Upload folder) for additional projects or **发布新版本** (Publish new version) inside an existing project.
+1. Choose **Deploy site** on an empty workspace, **New project → Upload folder** for additional projects or **Deploy version** inside an existing project.
 2. Enter a project name and select only the public output folder. The default entry is `index.html`. Local disk uploads allow 50 MiB per file. The uploader skips `node_modules` and hidden files except `.well-known`. Hachime reserves the root `meta.json` for its manifest.
-3. Enter the release token and publish. If the final response is lost, choose **重新确认版本** to confirm the same version without uploading again.
+3. Enter the release token and publish. If the final response is lost, choose **Check version again** to confirm the same version without uploading again.
 4. Inspect the files and preview. Immediate mode switches the live version automatically. Staged builds require activation. The passcode protects gateway requests. See [Security](../SECURITY.md) for the separate storage boundary.
 
-With a blank root domain and an HTTP console on `localhost` or `127.0.0.1`, browsers supporting `*.localhost` can open `http://demo-site.localhost:2003` and `http://demo-site-v1.localhost:2003`. Configure real domains and HTTPS for external access.
+With a blank root domain and an HTTP console on `localhost` or `127.0.0.1`, browsers supporting `*.localhost` can open `http://demo-site.localhost:2003`. Use the console to open a [private preview](previews.md) of a specific build. Configure real domains and HTTPS for team access.
 
 ![Release timeline and version previews](images/versions.png)
 
@@ -38,7 +38,7 @@ Hachime records the policy when it reserves a version. Changing the policy leave
 | Immediate (`immediate`) | The new release goes live | Personal sites and documentation |
 | Staged (`stage`) | The preview becomes available and the live version stays in place | Reviews and targeted rollouts |
 
-Choose **开启候选发布** (Enable staged releases) in the project's rollout settings and confirm. **This change is permanent.** For subsequent releases, check the version preview, refresh a deep link and inspect static assets before activation. Activate a version to switch all traffic. To test with a subset of visitors, select a candidate and define rules by path, domain, query parameter, cookie, request header, device class, IP range or traffic percentage. Enabling staged releases alone keeps traffic on the live version.
+Choose **Enable staged releases** in the project's rollout settings and confirm. **This change is permanent.** For subsequent releases, check the version preview, refresh a deep link and inspect static assets before activation. Activate a version to switch all traffic. To test with a subset of visitors, select a candidate and define rules by path, domain, query parameter, cookie, request header, device class, IP range or traffic percentage. Enabling staged releases alone keeps traffic on the live version.
 
 ### Try a rollout link
 
@@ -81,7 +81,7 @@ With only the mobile 10% rule above, expect `data.action` to be `candidate`. Cha
 
 ### Compare and release
 
-[Visit analytics](usage.md#visit-analytics) requires MySQL 8. Rollout quality reports use UTC dates and compare the selected versions by the stable or candidate group recorded at visit time. Fixed previews contribute only to per-version totals. The JS error rate counts occurrences per 100 page views. Test critical paths directly when samples are small, collection is blocked or data is missing.
+[Visit analytics](usage.md#visit-analytics) requires MySQL 8. Rollout quality reports use UTC dates and compare the selected versions by the stable or candidate group recorded at visit time. Hachime excludes new visits to fixed previews and private environments. Production rollouts still count when collection is enabled. The JS error rate counts occurrences per 100 page views. Test critical paths directly when samples are small, collection is blocked or data is missing.
 
 - **Pause** sends new visits to stable and keeps the candidate and rules.
 - **End** keeps the current live version. The candidate stays in history. End the active rollout before changing candidates.
@@ -123,14 +123,16 @@ The CLI runs `npm run build` with `BUILD_VERSION`, `RELEASE_PROJECT` and `BUILD_
 
 ### Activate, roll back and remove
 
-Check the current version and the intended preview before switching.
+Check the target using its [private preview](previews.md). `versions` shows the last 20 builds and marks the live release with `*`. Tags and short commits are display labels. Copy the `pv-` selector when switching.
 
 ```bash
 hachime ls
 hachime versions demo-site
 ```
 
-With the matching CLI and server from this source tree, `hachime rollback demo-site` selects the most recently active alternative. If v1 was live, v2 is live now and v3 is a new preview, rollback selects v1. For older servers without this endpoint, verify the version and specify it explicitly with `hachime rollback demo-site 1`. An explicit version can also activate a staged build that has never been live. Refresh history if the live build changed during rollback. Specify the target explicitly if activation times are tied. A full switch ends the active rollout.
+`hachime rollback demo-site` selects the previous activation, skipping untested uploads. Check the live marker afterwards. Running it twice can bring the original release back.
+
+To choose a specific build, replace the selector in `hachime rollback demo-site pv-38c0187a4d`. This can activate a candidate that has never been live. The CLI checks the full history and stops on an ambiguous prefix. In that case, use the complete `pv-` label with 24 hexadecimal digits from the preview hostname. Older gateways still accept `hachime rollback demo-site v3`. Refresh history if the live state changes. A full switch ends the rollout.
 
 **Deletion is permanent.** `hachime rm demo-site` removes a project and its artifacts. Interactive use requires the project name to confirm. Non-interactive use requires `--force`. To pause access, use `hachime pass demo-site offline`.
 
@@ -140,7 +142,7 @@ With the matching CLI and server from this source tree, `hachime rollback demo-s
 | --- | --- |
 | The console is unlocked but uploads reject the token | Use the release token for uploads. The admin token unlocks the console. |
 | Browser lost the reservation response | Retry in the same dialog with the original project and selected folder to reuse the reservation key. |
-| Browser upload completed but confirmation timed out | Choose **重新确认版本** (Confirm again) or inspect the version status in the same dialog. If you closed it, check the timeline first. |
+| Browser upload completed but confirmation timed out | Choose **Check version again** or inspect the version status in the same dialog. If you closed it, check the timeline first. |
 | The source CLI cannot confirm the release | Keep `.release-build.json` in the working directory. Run the same `deploy` command there against the same instance and project. A pending final confirmation retries only the finalize step. |
 | The CLI uploads successfully but browser uploads fail | Inspect the failing `PUT`, [bucket CORS](deployment.md#object-storage) and proxy upload limits. |
 | Upload succeeded but the old version is live | Check staged mode and rollout rules. Compare live and preview addresses before investigating proxy caches. |
@@ -153,20 +155,19 @@ These options live in a project's runtime settings and take effect immediately w
 
 ## Domains and HTTPS
 
-For a local installation on the default port with no root domain configured, test host routing from the gateway machine. This example assumes `demo-site` already has a v1.
+For local setup on the default port with a blank root domain, test a published project from the gateway machine.
 
 ```bash
 curl -i -H 'Host: demo-site.localhost:2003' http://127.0.0.1:2003/
-curl -i -H 'Host: demo-site-v1.localhost:2003' http://127.0.0.1:2003/
 ```
 
-If both commands work but the browser fails, check how the browser or proxy resolves `*.localhost`. A browser treats `localhost` as its own machine. Configure a real domain for remote access.
+If this works but the browser fails, check how your browser or proxy resolves `*.localhost`. It points at the browser’s own machine. Open previews from the console. Direct requests to a private preview without a grant return `404`.
 
 For a release root of `example.com` and console at `hachime.example.com`, Hachime derives two kinds of hostnames.
 
 ```text
 demo-site.example.com      -> the live version of demo-site
-demo-site-v3.example.com   -> the v3 preview of demo-site
+pv-38c0187a4ddbaf23e8fb0ec1.example.com   -> fixed preview requiring a grant
 ```
 
 Point `hachime.example.com` and `*.example.com` at a reverse proxy. The proxy terminates HTTPS and forwards the original `Host` header to Hachime. The same root can also be set through `RELEASE_ROOT_DOMAIN`. Hachime does not manage DNS records or obtain TLS certificates for you.
@@ -179,17 +180,17 @@ Hachime uses one shared site passcode across protected projects. Enable the gate
 
 ```bash
 hachime pass demo-site on        # require the passcode
-hachime pass demo-site off       # make public
+hachime pass demo-site off       # remove the project passcode
 hachime pass demo-site offline   # return 503
 ```
 
-`deploy --pass` requires both tokens. The CLI applies `on` or `offline` after upload and before confirming the version. It applies `off` after confirmation. The policy affects the live release and all previews, even when staging a build. Requests for protected pages and resources through Hachime receive `401` until verification succeeds. The `auth` and `404` projects are always excluded.
+`deploy --pass` requires both tokens. The CLI applies `on` or `offline` after upload and before confirming the version. It applies `off` after confirmation. The policy affects the live release and all previews, even when staging a build. Preview authorization comes first. The passcode gate then returns `401` until verification succeeds. The `auth` and `404` projects are always excluded.
 
 This gate is a simple restriction for demos and internal previews, not a user-account system or per-user authorization. **It does not change the ACL of an object storage bucket, CDN or public storage URL.** Anyone who knows the underlying artifact URL can bypass the gateway. Keep sensitive data in an authenticated backend, or arrange private origins and signed access separately.
 
 ### Custom gate page
 
-To replace the built-in monochrome gate, deploy a project named `auth`. When a request for a passcode-protected project has not been verified, Hachime returns `401` using the HTML of the `auth` project and injects two meta tags into `<head>`.
+To change the theme, logo or bilingual text, open [Sign-in design](access.md). It also covers OpenID Connect. Existing sites can keep their `auth` project as a fallback for the passcode page. Without a per-project override, Hachime can serve its HTML with `401` and add two meta tags inside `<head>`.
 
 - `mofu:authGate` is always `true`.
 - `mofu:authRedirect` contains the full URL originally requested by the visitor.
