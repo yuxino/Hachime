@@ -166,7 +166,10 @@ describe('upload consistency', () => {
     return events;
   }
 
-  it('deploys with a user-facing label and keeps internal IDs and authorization tickets out of output', async () => {
+  it.each(['cli', 'github'] as const)('deploys from %s with a label and keeps private metadata out of public output', async (deploySource) => {
+    vi.stubEnv('GITLAB_CI', '');
+    vi.stubEnv('GITHUB_REPOSITORY', deploySource === 'github' ? 'fixture/private-repo' : '');
+    vi.stubEnv('GITHUB_RUN_ID', deploySource === 'github' ? '8123' : '');
     vi.stubEnv('HACHIME_GIT_TAG', 'spring-27');
     const previewId = 'a7b3c41234eabbcdeff12345';
     const events = await setup({}, async () => new Response(null, { status: 200 }), {
@@ -181,7 +184,8 @@ describe('upload consistency', () => {
     const meta = request.mock.calls.find(([url]) => String(url).endsWith('/meta.json'))!;
     const payload = JSON.parse(new TextDecoder().decode(meta[1]?.body as Uint8Array));
     expect(payload.previewId).toBe(previewId);
-    expect(payload.buildInfo).toEqual({ deploySource: 'cli', createdAt: expect.any(String) });
+    expect(payload.buildInfo).toEqual({ deploySource, createdAt: expect.any(String) });
+    expect(JSON.stringify(payload)).not.toContain('fixture/private-repo');
     expect(JSON.stringify(payload)).not.toContain('spring-27');
     expect(payload).not.toHaveProperty('version');
     expect(payload).not.toHaveProperty('ossPrefix');
