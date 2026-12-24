@@ -56,7 +56,7 @@ it('keeps the same session, route, query, hash, raw project data and component i
   fireEvent.click(screen.getByRole('button', {name: 'Switch to English'}));
   expect(screen.getByRole('button', {name: 'Open project 项目'})).toBe(link);
   expect(link.textContent).toContain('灰度');
-  expect(screen.getByRole('heading', {name: 'Project workspace'})).toBeTruthy();
+  expect(screen.getByRole('heading', {name: 'Workspace'})).toBeTruthy();
   expect(screen.getByRole('navigation', {name: 'Main navigation'}).textContent).toContain('Projects');
   expect(screen.getByRole('button', {name: 'New project'})).toBeTruthy();
   expect(document.documentElement.lang).toBe('en');

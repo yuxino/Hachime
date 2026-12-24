@@ -21,8 +21,8 @@
   "按比例发布的候选版本": "Candidate for percentage rollout",
   "候选流量比例": "Candidate traffic",
   "停止灰度 · 0%": "Stop rollout · 0%",
-  "100% 仍是灰度。线上版本保持不变，随时可以停止；要替换线上版本，请选择全量发布。": "At 100%, the rollout is still active and you can stop it at any time. Promote the candidate to replace the live version.",
-  "按浏览器分配。比例是分流目标，实际访问量可能不同。调整后在下次打开页面时生效。": "Each browser is assigned to a version. Actual visits may differ from the target. Changes take effect on the next page load.",
+  "100% 仍是灰度，可随时停止。全量发布才会替换线上版。": "You can stop a 100% rollout. Only promotion replaces the live version.",
+  "按浏览器分流，下次打开页面时生效。实际比例可能偏离目标。": "Browsers get assigned on the next page load. Actual traffic may differ from the target.",
   "更新灰度比例": "Update percentage",
   "按比例开始灰度": "Start percentage rollout",
   "操作没有完成，请稍后重试。": "Couldn’t complete the action. Try again later.",
@@ -41,7 +41,7 @@
   "选择候选版本和访问条件，未命中的访问仍使用线上版本。": "Select a candidate and define who sees it. Everyone else stays on the live version.",
   "关闭灰度设置": "Close rollout settings",
   "开启后，构建不再自动上线": "New builds will stop going live automatically",
-  "后续构建会先成为候选版本，确认灰度或全量发布后才改变线上流量。保存后不提供切回入口。": "Future builds will be staged until you start a rollout or promote them. Once saved, this setting is permanent.",
+  "新构建先成为候选版，灰度或全量发布后才接收流量。此设置不可撤销。": "New builds stay staged until rollout or promotion. This change is permanent.",
   "我确认开启候选发布，并了解此设置不能撤销": "I understand that enabling staged releases is permanent",
   "选择候选版本": "Select a candidate",
   "预览 v": "Preview v",
@@ -258,5 +258,5 @@
   "按版本和灰度分组汇总，可能包含调整比例前的访问。": "Results are grouped by version and rollout group. They can include traffic from before the split changed.",
   "缺少浏览量或异常率，暂时无法比较。请核对分流与采集设置，两组都有实际访问后再刷新。预览不计入。": "Missing page views or error rates. Check the split and tracking settings, then refresh once both groups have live visits. Previews are excluded.",
   "参与度详情": "Engagement details",
-  "服务端统计未启用。请联系管理员核对配置后再查看版本对比。": "Analytics is disabled on the server. Ask an administrator to check the configuration before comparing versions."
+  "服务端统计未启用。请联系管理员开启后再对比。": "Ask an administrator to enable server analytics to compare versions."
 }

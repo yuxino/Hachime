@@ -212,7 +212,7 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
       <div className="w-full max-w-[400px]">
         <div className="mb-7 flex flex-col items-center text-center">
           <div className="flex h-[88px] w-[88px] items-center justify-center rounded-[26px] border border-edge/10 bg-panel p-2 shadow-[var(--sheet-shadow)]">
-            <img src={import.meta.env.BASE_URL + 'favicon.svg'} alt="" width={74} height={74} className="h-[74px] w-[74px] object-contain" />
+            <img src={import.meta.env.BASE_URL + 'avatar.png'} alt="" width={74} height={74} className="h-[74px] w-[74px] object-contain" />
           </div>
           <p className="mt-4 max-w-full truncate font-mono text-xs tracking-wide text-ink-tertiary">
             {window.location.host}
@@ -221,7 +221,7 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
             {state === 'locked' ? '解锁 Hachime 控制台' : '暂时无法验证'}
           </h1>
           {state === 'locked' && <p className="mt-2 max-w-[320px] text-[13px] leading-5 text-ink-secondary">
-            使用初始化时保存的管理员密钥。发布密钥仅用于上传站点。
+            用初始化时的管理员密钥登录。发布密钥仅供上传。
           </p>}
         </div>
 
@@ -290,7 +290,7 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
                 <span>解锁控制台</span>
                 <ArrowRight className="h-4 w-4 opacity-75" aria-hidden="true" />
               </button>
-              <p className="text-center text-xs leading-5 text-ink-secondary">登录状态随当前标签页关闭而清除。</p>
+              <p className="text-center text-xs leading-5 text-ink-secondary">关闭此标签页即退出。</p>
             </form>
           )}
         </section>

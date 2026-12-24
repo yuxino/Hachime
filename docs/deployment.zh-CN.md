@@ -37,11 +37,11 @@
 ## 使用 Node.js 运行
 
 ```bash
-git clone https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.3 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&
-HACHIME_BIND_HOST=127.0.0.1 npm start
+PORT=2003 HACHIME_BIND_HOST=127.0.0.1 npm start
 ```
 
 在 Bash 或 zsh 的私密终端运行。此命令将服务限制在本机 IPv4 回环地址。旧版本可能不识别 `HACHIME_BIND_HOST`，启动前请核对版本和防火墙。未设置时保留原有的全接口监听方式。已有实例或端口被占用时先停止安装，核实数据目录和运行中的服务。
@@ -61,7 +61,7 @@ HACHIME_BIND_HOST=127.0.0.1 PORT=8080 MOFU_DATA_DIR=/var/lib/hachime npm start
 ## 使用 Docker Compose
 
 ```bash
-git clone https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.3 https://github.com/yuxino/Hachime.git &&
 cd Hachime/deploy &&
 export HACHIME_PUBLISHED_PORT=127.0.0.1:2003 &&
 docker compose up -d --build &&

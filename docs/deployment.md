@@ -37,11 +37,11 @@ The root launcher runs the server from `apps/server`. Use absolute paths for cus
 ## Run with Node.js
 
 ```bash
-git clone https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.3 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&
-HACHIME_BIND_HOST=127.0.0.1 npm start
+PORT=2003 HACHIME_BIND_HOST=127.0.0.1 npm start
 ```
 
 Run this in a private Bash or zsh terminal. This command binds to IPv4 loopback. Older builds may ignore `HACHIME_BIND_HOST`, so check the version and firewall first. Leaving it unset keeps the original all-interface behavior. If the port is taken or another instance exists, stop and check its service and data directory.
@@ -61,7 +61,7 @@ The server does not load a `.env` file automatically. Use systemd `Environment=`
 ## Run with Docker Compose
 
 ```bash
-git clone https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.3 https://github.com/yuxino/Hachime.git &&
 cd Hachime/deploy &&
 export HACHIME_PUBLISHED_PORT=127.0.0.1:2003 &&
 docker compose up -d --build &&

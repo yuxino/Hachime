@@ -112,7 +112,6 @@ export function BuildArtifactPanel({
           <ArtifactMessage
             icon={<Loader2 className="h-6 w-6 animate-spin" />}
             title="正在读取产物清单"
-            description="从该版本自己的发布目录读取真实文件路径。"
           />
         ) : manifest ? (
           <>
@@ -148,7 +147,7 @@ export function BuildArtifactPanel({
               <ArtifactMessage
                 icon={<Search className="h-6 w-6" />}
                 title={manifest.files.length === 0 ? '产物清单为空' : '没有匹配的资源'}
-                description={manifest.files.length === 0 ? '已成功读取清单，但里面没有文件。' : '调整文件名、目录或类型筛选。'}
+                description={manifest.files.length ? '调整文件名、目录或类型筛选。' : undefined}
               />
             ) : (
               <div className="mt-3 rounded-lg border border-edge/15">
@@ -176,7 +175,7 @@ export function BuildArtifactPanel({
             description={build.status === 'failed'
               ? build.failureReason || '构建失败，未生成可发布的版本资源。'
               : error || (recordedFileCount != null
-                ? `构建记录确认共有 ${recordedFileCount} 个文件，但这个旧版本没有保存逐项清单。`
+                ? `此版本只记录了文件数（${recordedFileCount}），未保存清单。`
                 : '这个版本没有公开的资源清单。')}
             action={onRefresh && build.status !== 'failed' ? (
               <button type="button" onClick={onRefresh} className="mofu-btn-ghost mt-4 h-10 px-3">
@@ -252,14 +251,14 @@ function ArtifactMessage({
 }: {
   icon: ReactNode;
   title: string;
-  description: string;
+  description?: string;
   action?: ReactNode;
 }) {
   return (
     <div className="flex min-h-52 flex-col items-center justify-center border border-dashed border-edge/20 bg-canvas px-6 text-center">
       <span className="text-ink/25">{icon}</span>
       <p className="mt-3 text-sm font-semibold text-ink">{title}</p>
-      <p className="mt-1 max-w-md text-sm leading-6 text-ink/40">{description}</p>
+      {description && <p className="mt-1 max-w-md text-sm leading-6 text-ink/40">{description}</p>}
       {action}
     </div>
   );

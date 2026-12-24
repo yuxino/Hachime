@@ -102,7 +102,7 @@ export function RolloutComparisonCard({
       schema={data?.unavailableReason === 'schema'} retry={initialData ? undefined : () => void query.refetch()} />;
   }
   if (data && !data.enabled) {
-    return <p role="status" className="text-sm text-ink-secondary">服务端统计未启用。请联系管理员核对配置后再查看版本对比。</p>;
+    return <p role="status" className="text-sm text-ink-secondary">服务端统计未启用。请联系管理员开启后再对比。</p>;
   }
   const guidance = data && observation(data, rolloutActive, analyticsConfig?.collectErrors !== false);
   const generated = data?.generatedAt && Date.parse(data.generatedAt);

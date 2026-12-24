@@ -1,12 +1,12 @@
 <div align="center">
-  <img src="docs/images/logo.svg" width="96" alt="">
+  <img src="docs/images/logo.png" width="128" alt="">
   <h1>Hachime</h1>
   <p><strong>Self-host your SPA. Test a release with a sample of visitors, compare builds and roll back without rebuilding.</strong></p>
   <p><a href="https://hachime.yuxino.cn/en.html">Website</a> · <a href="https://hachime.yuxino.cn/docs/en/deployment.html">Docs</a> · <a href="#quick-start">Quick start</a> · <a href="docs/usage.md">User guide</a> · <a href="docs/deployment.md">Deployment and upgrades</a> · <a href="README.md">简体中文</a></p>
   <p>
     <a href="https://github.com/yuxino/Hachime/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/yuxino/Hachime/ci.yml?branch=main&amp;label=CI" alt="CI on main"></a>
     <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A522.12-417e38" alt="Node.js 22.12+"></a>
-    <a href="https://www.npmjs.com/package/hachime"><img src="https://img.shields.io/npm/v/hachime?label=CLI" alt="Published CLI version"></a>
+    <a href="https://github.com/yuxino/Hachime/releases/latest"><img src="https://img.shields.io/github/v/release/yuxino/Hachime?label=Release" alt="Latest release"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-555" alt="MIT license"></a>
   </p>
 </div>
@@ -24,11 +24,11 @@ One Node.js process serves the console and gateway. SQLite and local disk work o
 Use Node.js 22.12 or later. If you downloaded a source archive, start at `npm ci` in its root directory. [Docker Compose](docs/deployment.md#run-with-docker-compose) is also supported.
 
 ```bash
-git clone https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.3 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&
-HACHIME_BIND_HOST=127.0.0.1 npm start
+PORT=2003 HACHIME_BIND_HOST=127.0.0.1 npm start
 ```
 
 Use Bash or zsh in a private terminal. Keep any existing instance and data directory intact. Open [localhost:2003](http://localhost:2003) and enter the one-time **Setup Token** from the terminal. For a local trial, keep the storage defaults and leave the root domain blank. Save both tokens shown at the end of setup. You will see them only once.
@@ -49,7 +49,7 @@ For a minimal example, create a `demo-site/` folder and save this as `index.html
 <h1>Good morning</h1>
 ```
 
-Choose **Upload build folder** (**Deploy site** in 0.2.1), enter `demo-site` as the project ID, select the folder containing `index.html`, review the files and access policy, then enter the deploy key and click **Upload and deploy**. First releases are public by default. Include only files intended for visitors.
+Choose **Upload build folder**, enter `demo-site` as the project ID, select the folder containing `index.html`, review the files and access policy, then enter the deploy key and click **Upload and deploy**. First releases are public by default. Include only files intended for visitors.
 
 ### 3. Switch versions
 
@@ -84,7 +84,7 @@ node packages/cli/dist/cli.js deploy ./demo-site --project demo-site
 node packages/cli/dist/cli.js versions demo-site
 ```
 
-Use the matching source and CLI attachments only when a signed [GitHub Release](https://github.com/yuxino/Hachime/releases) is available. Verify each with `gh attestation verify FILE --repo yuxino/Hachime --source-ref refs/tags/TAG`, substituting its actual tag. If only a tag exists, build from source as shown above. The [npm release](https://www.npmjs.com/package/hachime) provides a global command and ships separately from this source tree. See the [CLI reference](packages/cli/README.md) for version compatibility, flags and CI.
+Download matching source and CLI packages from [GitHub Releases](https://github.com/yuxino/Hachime/releases). Verify each with `gh attestation verify FILE --repo yuxino/Hachime`. If the release has no matching package, build from source.
 
 ## Next steps
 

@@ -336,7 +336,7 @@ function SettingsDrawer({
               <div className="rounded-xl border border-pending/25 bg-pending/10 px-4 py-3">
                 <p className="text-sm font-medium text-ink">开启后，构建不再自动上线</p>
                 <p className="mt-1 text-xs leading-5 text-ink/50">
-                  后续构建会先成为候选版本，确认灰度或全量发布后才改变线上流量。保存后不提供切回入口。
+                  新构建先成为候选版，灰度或全量发布后才接收流量。此设置不可撤销。
                 </p>
                 <label className="mt-3 flex items-start gap-2.5 border-t border-edge/15 pt-3 text-xs leading-5 text-ink/60">
                   <input

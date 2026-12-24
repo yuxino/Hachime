@@ -92,8 +92,8 @@ export function CanaryControls({ policy, builds, stable, configured, preselected
       {policy.enabled && <button type="button" onClick={event => onPause(event.currentTarget)} className="mofu-btn-ghost min-h-10 px-3 text-xs sm:ml-auto">停止灰度 · 0%</button>}
     </div>
     <p className="text-xs leading-5 text-ink-secondary" id={description}>{percent === 100
-      ? '100% 仍是灰度。线上版本保持不变，随时可以停止；要替换线上版本，请选择全量发布。'
-      : '按浏览器分配。比例是分流目标，实际访问量可能不同。调整后在下次打开页面时生效。'}</p>
+      ? '100% 仍是灰度，可随时停止。全量发布才会替换线上版。'
+      : '按浏览器分流，下次打开页面时生效。实际比例可能偏离目标。'}</p>
     <div className="flex flex-wrap items-center justify-end gap-2">
       {dirty && <button type="button" className="mofu-btn-ghost min-h-11 px-3" onClick={() => { setSelection(policy.candidateBuildId); setPercent(start); }}>还原</button>}
       <button type="button" className="mofu-btn-primary min-h-11 px-4" onClick={event => review(event.currentTarget)}
