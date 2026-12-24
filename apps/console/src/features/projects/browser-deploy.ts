@@ -39,6 +39,7 @@ function contentType(path: string, file: File) {
   if (/\.css$/i.test(path)) return 'text/css';
   if (/\.html?$/i.test(path)) return 'text/html; charset=utf-8';
   if (/\.wasm$/i.test(path)) return 'application/wasm';
+  if (/\.avif$/i.test(path) && (!file.type || /^(?:application|binary)\/octet-stream(?:\s*;|$)/i.test(file.type))) return 'image/avif';
   return file.type || 'application/octet-stream';
 }
 

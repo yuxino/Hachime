@@ -73,6 +73,17 @@ function createBuildInfo() {
 }
 
 describe('artifact upload headers', () => {
+  it.each(['cover.avif', 'images/HERO.AVIF', 'a/雪.AvIf'])('sets the AVIF upload type for %s', filePath => {
+    expect(buildHeaders(filePath)).toEqual({
+      'Content-Type': 'image/avif',
+      'Cache-Control': 'public, max-age=31536000, immutable',
+    });
+  });
+
+  it('keeps unknown extensions generic', () => {
+    expect(buildHeaders('cover.avif.part')['Content-Type']).toBe('application/octet-stream');
+  });
+
   it.each(['sitemap.xml', 'feeds/rss.xml', 'SITEMAP.XML'])(
     'uploads %s as XML while preserving immutable version caching',
     (filePath) => {

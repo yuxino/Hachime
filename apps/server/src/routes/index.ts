@@ -39,6 +39,7 @@ import {
   getProjectHtmlCacheHeaders,
 } from '../utils/html-cache';
 import { fetchManagedRelease } from '../utils/managed-release-http';
+import { avifContentTypeFallback } from '../utils/avif-content-type';
 import { authVerifyRateLimiter } from '../middleware/auth-verify-rate-limit';
 import { createAnalyticsRouter } from '../analytics/routes';
 import { injectAnalyticsTracker, type AnalyticsTrackerOptions } from '../analytics/tracker';
@@ -1983,7 +1984,7 @@ router.get('/*', async (req, res, next) => {
       return res.send(htmlResult.htmlContent);
     }
 
-    const { response } = await fetchReleaseAssetStream(runtimeConfig, candidatePaths);
+    const { response, assetPath } = await fetchReleaseAssetStream(runtimeConfig, candidatePaths);
 
     const privateAsset = isProtected || res.locals.isPreview || res.locals.requiresOidc?.(project);
     Object.entries(response.headers).forEach(([key, value]) => {
@@ -2001,6 +2002,8 @@ router.get('/*', async (req, res, next) => {
       }
     });
 
+    const fallback = avifContentTypeFallback(decodeURIComponent(assetPath), res.getHeader('Content-Type'));
+    if (fallback) res.setHeader('Content-Type', fallback);
     applyRolloutCacheHeaders(res, selection.cacheIsolation, 'asset');
     // Stable document URLs can outlive a release. Keep crawler files fresh as well
     // as HTML, without shortening explicitly versioned assets or media caching.

@@ -142,6 +142,25 @@ describe('managed HTML cache policy', () => {
     expect(after.headers['cache-control']).toBe('public, max-age=60');
   });
 
+  it.each([
+    ['/assets/lake.avif', 'application/octet-stream', 'image/avif'],
+    ['/assets/lake.AVIF?v=2', 'Application/Octet-Stream; charset=binary', 'image/avif'],
+    ['/assets/lake.avif', 'binary/octet-stream', 'image/avif'],
+    ['/assets/lake.avif', undefined, 'image/avif'],
+    ['/assets/lake.avif', 'image/avif-sequence', 'image/avif-sequence'],
+    ['/assets/lake.avif.bin', 'application/octet-stream', 'application/octet-stream'],
+  ])('repairs only missing or generic AVIF metadata for %s (%s)', async (path, original, expected) => {
+    upstream.fetch.mockImplementation(async () => ({
+      data: Readable.from([Buffer.from('fixture')]),
+      headers: original ? { 'content-type': original } : {},
+    }));
+    for (const method of ['get', 'head'] as const) {
+      const result = await load(path, 'satori.example.com', method).expect(200);
+      expect(result.headers['content-type']).toBe(expected);
+      expect(result.headers['cache-control']).toBe('public, no-cache');
+    }
+  });
+
   it.each(['/sitemap.xml', '/robots.txt', '/llms.txt'])('retains immutable crawler content on an explicit version at %s', async (path) => {
     response(path.endsWith('.xml') ? 'application/xml' : 'text/plain');
     const result = await load(path, 'satori-v10.example.com').expect(200);

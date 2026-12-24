@@ -55,13 +55,20 @@ it('keeps setup retryable, then serves the first local release through real gate
       ['data.json', 'application/json', JSON.stringify({ text: '你好'.repeat(20000) })],
       ['assets/empty.txt', 'text/plain', ''],
     ];
+    const image = { path: 'assets/lake.AVIF', contentType: 'application/octet-stream' };
+    const bytes = Buffer.from('00000018667479706176696600000000617669666d696631', 'hex');
     const batch = await post(id + '/upload-urls')
-      .send({ files: files.map(([path, contentType]) => ({ path, contentType })) }).expect(200);
+      .send({ files: [...files.map(([path, contentType]) => ({ path, contentType })), image] }).expect(200);
     for (const [index, [, type, content]] of files.entries()) {
       const url = new URL(batch.body.data.urls[index].url);
       await request(app).put(url.pathname + url.search).set('Content-Type', type).send(content).expect(200);
     }
-    const release = await post(id + '/finalize').send({ buildInfo: { fileCount: files.length } }).expect(200);
+    const signed = batch.body.data.urls[files.length];
+    expect.soft(signed.headers['Content-Type']).toBe('image/avif');
+    const imageUrl = new URL(signed.url);
+    // Older clients uploaded with the generic type. Those files must work unchanged.
+    await request(app).put(imageUrl.pathname + imageUrl.search).set('Content-Type', image.contentType).send(bytes).expect(200);
+    const release = await post(id + '/finalize').send({ buildInfo: { fileCount: files.length + 1 } }).expect(200);
     expect(release.body.data).toMatchObject({
       liveUrl: 'http://demo.localhost:4321', versionUrl: expect.stringMatching(/^http:\/\/pv-[0-9a-f]{24}\.localhost:4321$/),
     });
@@ -72,8 +79,18 @@ it('keeps setup retryable, then serves the first local release through real gate
       .set('Authorization', 'Bearer ' + adminToken).send({ accessPolicy: 'passcode' }).expect(400);
     const page = await request(app).get('/article').set('Host', 'demo.localhost:4321').expect(200);
     expect(page.text).toContain('<body>demo</body>');
+    const liveImage = await request(app).get('/' + image.path + '?v=1').set('Host', 'demo.localhost:4321').expect(200);
+    expect.soft(liveImage.headers['content-type']).toBe('image/avif');
+    expect(liveImage.body).toEqual(bytes);
+    expect(liveImage.headers['cache-control']).toBe('public, no-cache');
+    const raw = await request(app).get('/__local-releases/' + signed.objectKey).expect(200);
+    expect.soft(raw.headers['content-type']).toBe('image/avif');
+    expect(raw.headers['content-security-policy']).toBe("sandbox; default-src 'none'");
+    expect(raw.headers['x-content-type-options']).toBe('nosniff');
+    expect(raw.headers['cache-control']).toBe('private, no-cache');
     const preview = new URL(release.body.data.versionUrl);
     await request(app).get('/').set('Host', preview.host).expect(404);
+    await request(app).get('/' + image.path).set('Host', preview.host).expect(404);
     await request(app).get('/').set('Host', 'demo-v1.localhost:4321').expect(404);
     const grant = await request(app).post('/api/v1/admin/previews')
       .set('Authorization', 'Bearer ' + adminToken).set('Origin', origin)
@@ -85,6 +102,10 @@ it('keeps setup retryable, then serves the first local release through real gate
       .set('Host', access.host).set('Origin', access.origin)
       .send({ token: access.hash.slice(1) }).expect(204);
     const cookie = exchange.headers['set-cookie'][0].split(';')[0];
+    const privateImage = await request(app).get('/' + image.path).set('Host', preview.host).set('Cookie', cookie).expect(200);
+    expect.soft(privateImage.headers['content-type']).toBe('image/avif');
+    expect(privateImage.headers['cache-control']).toContain('no-store');
+    expect(privateImage.body).toEqual(bytes);
     for (const [file, type, content] of files.slice(1)) {
       const response = await request(app).get('/' + file).set('Host', preview.host).set('Cookie', cookie).expect(200);
       expect(response.headers['content-type']).toContain(type);
