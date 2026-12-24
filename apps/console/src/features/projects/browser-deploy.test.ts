@@ -81,7 +81,7 @@ it.each([undefined, 'abcdef1234567890abcdef12'])('uses only the public identity 
   expect(metadata).not.toHaveProperty(previewId ? 'version' : 'previewId');
   expect(metadata.buildInfo).toEqual({ deploySource: 'console' });
   expect(source).not.toMatch(/release-key|Dawn|artifactDir/);
-  expect(JSON.parse(String(requests.mock.calls[0][1].body)).buildInfo).toMatchObject({ artifactDir: 'dist', tag: 'Dawn' });
+  expect(JSON.parse(String(requests.mock.calls[0][1].body)).buildInfo).toMatchObject({ artifactDir: 'dist', tag: 'Dawn', manifestRequired: true });
 });
 
 it('reports an incomplete upload without making it current', async () => {
@@ -149,4 +149,13 @@ it('does not send a partial batch when the storage service returns duplicate pat
     .mockResolvedValueOnce(ok({ buildId: 17, urls: [signed, signed] }));
   await expect(deployFolder('demo', folder(), 'key', vi.fn())).rejects.toThrow('上传地址');
   expect(events).toEqual(['fail']);
+});
+
+it('distinguishes an incomplete artifact from a transient storage failure', async () => {
+  const { requests } = service();
+  requests.mockResolvedValueOnce(Response.json({ code: 409, data: { reason: 'artifact_mismatch' } }, { status: 409 }));
+  await expect(confirmRelease(17, 3, 'key', 3)).rejects.toThrow('重新选择');
+  requests.mockResolvedValueOnce(Response.json({ code: 409, data: null }, { status: 409 }));
+  await expect(confirmRelease(17, 3, 'key', 3)).rejects.toBeInstanceOf(UnconfirmedRelease);
+  expect(requests).toHaveBeenCalledTimes(2);
 });

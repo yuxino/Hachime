@@ -33,6 +33,10 @@ vi.mock('../src/config/env', () => ({
   }),
 }));
 
+// These tests isolate transaction and policy ordering. Storage is exercised
+// through the real gateway in release-integrity.test.ts.
+vi.mock('../src/services/release-integrity', () => ({ assertReleaseArtifacts: vi.fn() }));
+
 vi.mock('../src/services/oss-cleanup.service', () => ({
   ossCleanupService: {
     removeReleasePrefix: ossMocks.removeReleasePrefix,
@@ -134,7 +138,8 @@ describe('release failure transaction cleanup', () => {
 
     expect(queryRunner.release).toHaveBeenCalledOnce();
     expect(queryRunner.rollbackTransaction).not.toHaveBeenCalled();
-    expect(repository.findOne).not.toHaveBeenCalled();
+    expect(repository.findOne).toHaveBeenCalledExactlyOnceWith({ where: { id: release.id }, select: { project: true } });
+    expect(repository.save).not.toHaveBeenCalled();
     expect(release.status).toBe('pending');
   });
 
@@ -153,7 +158,8 @@ describe('release failure transaction cleanup', () => {
 
     expect(queryRunner.rollbackTransaction).toHaveBeenCalledOnce();
     expect(queryRunner.release).toHaveBeenCalledOnce();
-    expect(repository.findOne).not.toHaveBeenCalled();
+    expect(repository.findOne).toHaveBeenCalledExactlyOnceWith({ where: { id: release.id }, select: { project: true } });
+    expect(repository.save).not.toHaveBeenCalled();
     expect(release.status).toBe('pending');
   });
 
@@ -455,6 +461,7 @@ describe('release finalization build mode', () => {
       )),
       manager: {
         existsBy: vi.fn(async () => false),
+        findOneBy: vi.fn(async () => null),
         getRepository: vi.fn(() => ({
           find: vi.fn(async () => []),
         })),

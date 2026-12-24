@@ -1,6 +1,8 @@
 import { assertNoProjectEnvironments } from './project-environment.service';
+import { PreviewGrant } from '../entities/preview-grant.entity';
+import { environmentAudience, versionAudience } from './preview-grant.service';
 import { ProjectEnvironment } from '../entities/project-environment.entity';
-import { In, IsNull, Not, Repository } from 'typeorm';
+import { In, IsNull, MoreThan, Not, Repository } from 'typeorm';
 import { AppDataSource, ensureDataSourceInitialized, isSqliteDataSource } from '../config/database';
 import {
   assertManagedReleasePrefix,
@@ -29,6 +31,8 @@ import { ProjectReleasePolicy } from '../entities/project-release-policy.entity'
 import type { ProjectAccessPolicy } from '../config/project-runtime';
 import { projectRuntimeConfigService } from './project-runtime-config.service';
 import { resolveReleaseIconUrl } from '../utils/release-icon';
+import { assertReleaseArtifacts } from './release-integrity';
+import { storageDriverService } from './storage-driver.service';
 import { ossCleanupService } from './oss-cleanup.service';
 import type { ProjectDeleteResult } from '../entities/project-delete-result';
 import {
@@ -39,6 +43,7 @@ import { projectReleasePolicyService } from './project-release-policy.service';
 import {
   acquireProjectReleaseLock,
   beginReleaseTransaction,
+  withSqliteConnection,
   type ReleaseTransaction,
   getPessimisticWriteLockOption,
   type ProjectReleaseLock,
@@ -58,6 +63,16 @@ function normalizeProject(project: string): string {
   return normalizeReleaseProject(project);
 }
 
+// Cleanup is not part of the commit. A failed cleanup or later PUT can only
+// leave an unreachable upload; retry on cancellation or project deletion.
+async function cleanStaging(release: BuildRelease) {
+  try {
+    await storageDriverService.removeStagedRelease(release.previewId);
+  } catch {
+    console.warn('构建状态已保存，临时上传清理未完成，请核对云存储生命周期规则。');
+  }
+}
+
 function mergeBuildInfo(
   currentValue: Record<string, unknown> | null,
   nextValue?: Record<string, unknown>,
@@ -75,6 +90,8 @@ function mergeBuildInfo(
   delete safeNextValue.previewId;
   delete safeNextValue.legacyPreview;
   delete safeNextValue.activationModeSnapshot;
+  delete safeNextValue.stagedUpload;
+  if (safeCurrentValue.manifestRequired === true) delete safeNextValue.manifestRequired;
 
   return {
     ...safeCurrentValue,
@@ -282,6 +299,54 @@ export class ReleaseService {
     return release;
   }
 
+  // Make the transport and manifest requirements durable before exposing
+  // any URL. A new signature batch may only strengthen prior requirements.
+  async recordUploadRequirements(build: BuildRelease, manifestRequired: boolean): Promise<void> {
+    const cloud = getEnvironment().storage.driver !== 'local';
+    if (!cloud && !manifestRequired) return;
+    await this.withPendingUpload(build, async (pending, repository) => {
+      const info = pending.buildInfo ?? {};
+      if ((!cloud || info.stagedUpload === true) && (!manifestRequired || info.manifestRequired === true)) return;
+      const updated = await withSqliteConnection(AppDataSource, () => repository.update(
+        { id: pending.id, status: 'pending' },
+        { buildInfo: { ...info, ...(cloud && { stagedUpload: true }), ...(manifestRequired && { manifestRequired: true }) } },
+      ));
+      if (updated.affected !== 1) throw new ReleaseStateConflictError('构建状态已变更，请重新核对版本。');
+    });
+  }
+
+  async writePendingLocalObject(build: BuildRelease, relativePath: string, content: Buffer): Promise<string> {
+    return this.withPendingUpload(build, async pending => {
+      const objectKey = assertManagedReleasePrefix(pending.project, pending.version, pending.ossPrefix) + relativePath;
+      await storageDriverService.writeLocalObject(objectKey, content);
+      return objectKey;
+    });
+  }
+
+  private async withPendingUpload<T>(
+    build: BuildRelease, operation: (pending: BuildRelease, repository: Repository<BuildRelease>) => Promise<T>,
+  ): Promise<T> {
+    // A PUT may have passed its initial status check before finalize or delete.
+    // A signed URL authorizes a pending upload only, never a later overwrite.
+    const runner = AppDataSource.createQueryRunner();
+    let lock: ProjectReleaseLock | undefined;
+    await runner.connect();
+    try {
+      lock = await acquireProjectReleaseLock(runner, build.project);
+      const repository = runner.manager.getRepository(BuildRelease);
+      const pending = await repository.findOneBy({
+        id: build.id, project: build.project, status: 'pending',
+      });
+      if (!pending || pending.previewId !== build.previewId) {
+        throw new ReleaseStateConflictError('构建已完成或已失效，无法继续上传。');
+      }
+      return await operation(pending, repository);
+    } finally {
+      await lock?.release();
+      await runner.release();
+    }
+  }
+
   async finalizeBuild(id: number, input: FinalizeBuildInput): Promise<BuildRelease> {
     await ensureDataSourceInitialized();
     const queryRunner = AppDataSource.createQueryRunner();
@@ -300,6 +365,12 @@ export class ReleaseService {
       }
 
       projectLock = await acquireProjectReleaseLock(queryRunner, releaseIdentity.project);
+      // Verify before opening a write transaction. A slow object store must
+      // not occupy SQLite's shared transaction slot or lock the current row.
+      const pending = await repository.findOne({ where: { id, project: releaseIdentity.project } });
+      if (pending?.status === 'pending') {
+        await assertReleaseArtifacts(pending, queryRunner.manager, input.buildInfo);
+      }
       transaction = await beginReleaseTransaction(queryRunner);
 
       // All release mutations lock in this order: project advisory mutex, project policy,
@@ -318,7 +389,7 @@ export class ReleaseService {
         throw new Error(`未找到构建记录: ${id}`);
       }
 
-      const transition = classifyFinalizeTransition(release);
+      let transition = classifyFinalizeTransition(release);
       if (transition === 'idempotent') {
         await queryRunner.commitTransaction();
         return release;
@@ -326,6 +397,21 @@ export class ReleaseService {
 
       assertManagedReleasePrefix(release.project, release.version, release.ossPrefix);
 
+      if (!pending || release.previewId !== pending.previewId) {
+        throw new ReleaseStateConflictError('构建记录已变化，无法完成发布。');
+      }
+      if (transition === 'activate') {
+        // A slow pipeline must not implicitly undo a later release (including
+        // one that was itself rolled back). Keep it available for review.
+        const newer = await repository.findOne({
+          where: {
+            project: release.project, version: MoreThan(release.version),
+            status: In(['active', 'uploaded']), activatedAt: Not(IsNull()),
+          },
+          select: { version: true },
+        });
+        if (newer && newer.version > release.version) transition = 'stage';
+      }
       if (transition === 'activate') {
         await repository.update(
           { project: release.project, isCurrent: true },
@@ -357,6 +443,11 @@ export class ReleaseService {
         );
       }
       await queryRunner.commitTransaction();
+      if (release.buildInfo?.stagedUpload === true) {
+        await transaction.release();
+        transaction = undefined;
+        await cleanStaging(release);
+      }
       return savedRelease;
     } catch (error) {
       await transaction?.rollback();
@@ -373,37 +464,40 @@ export class ReleaseService {
     const queryRunner = AppDataSource.createQueryRunner();
     await queryRunner.connect();
     let transaction: ReleaseTransaction | undefined;
+    let projectLock: ProjectReleaseLock | undefined;
 
     try {
-      transaction = await beginReleaseTransaction(queryRunner);
       const repository = queryRunner.manager.getRepository(BuildRelease);
+      const identity = await repository.findOne({ where: { id }, select: { project: true } });
+      if (!identity) throw new Error(`未找到构建记录: ${id}`);
+      projectLock = await acquireProjectReleaseLock(queryRunner, identity.project);
+      transaction = await beginReleaseTransaction(queryRunner);
       const release = await repository.findOne({
-        where: { id },
+        where: { id, project: identity.project },
         ...getPessimisticWriteLockOption(queryRunner.manager),
       });
+      if (!release) throw new Error(`未找到构建记录: ${id}`);
 
-      if (!release) {
-        throw new Error(`未找到构建记录: ${id}`);
+      if (classifyFailTransition(release) === 'transition') {
+        release.status = 'failed';
+        release.failureReason = input.failureReason;
+        release.buildInfo = mergeBuildInfo(release.buildInfo, input.buildInfo);
+        release.isCurrent = false;
+        await repository.save(release);
       }
-
-      if (classifyFailTransition(release) === 'idempotent') {
-        await queryRunner.commitTransaction();
-        return release;
-      }
-
-      release.status = 'failed';
-      release.failureReason = input.failureReason;
-      release.buildInfo = mergeBuildInfo(release.buildInfo, input.buildInfo);
-      release.isCurrent = false;
-
-      const savedRelease = await repository.save(release);
       await queryRunner.commitTransaction();
-      return savedRelease;
+      if (release.buildInfo?.stagedUpload === true) {
+        await transaction.release();
+        transaction = undefined;
+        await cleanStaging(release);
+      }
+      return release;
     } catch (error) {
       await transaction?.rollback();
       throw error;
     } finally {
       await transaction?.release();
+      await projectLock?.release();
       await queryRunner.release();
     }
   }
@@ -476,6 +570,7 @@ export class ReleaseService {
         return release;
       }
 
+      await assertReleaseArtifacts(release, queryRunner.manager);
       await repository.update(
         { project: normalizedProject, isCurrent: true },
         { isCurrent: false, status: 'uploaded' },
@@ -792,49 +887,80 @@ export class ReleaseService {
     return buildRuntimePayload(await this.ensureBuildPresentationMeta(release));
   }
 
-  async deleteProject(project: string): Promise<ProjectDeleteResult> {
+  async deleteProject(project: string, options?: { deleteRepository?: boolean }): Promise<ProjectDeleteResult> {
     const normalizedProject = normalizeProject(project);
     await ensureDataSourceInitialized();
     const queryRunner = AppDataSource.createQueryRunner();
     await queryRunner.connect();
     let projectLock: ProjectReleaseLock | null = null;
     let transaction: ReleaseTransaction | undefined;
+    let cleanupPending = false;
+    const scope = { project: normalizedProject };
 
     try {
       projectLock = await acquireProjectReleaseLock(queryRunner, normalizedProject);
-      await assertNoProjectEnvironments(queryRunner.manager, normalizedProject);
-      const environment = await queryRunner.manager.existsBy(ProjectEnvironment, { project: normalizedProject });
-      const builds = await queryRunner.manager.getRepository(BuildRelease).find({
-        where: { project: normalizedProject },
-        select: ['id', 'version', 'ossPrefix'],
+      transaction = await beginReleaseTransaction(queryRunner);
+      const { manager } = queryRunner;
+      await assertNoProjectEnvironments(manager, normalizedProject);
+      const environment = await manager.findOneBy(ProjectEnvironment, scope);
+      if (options?.deleteRepository) {
+        const latest = await manager.getRepository(BuildRelease).findOne({
+          where: scope, order: { isCurrent: 'DESC', version: 'DESC' }, select: ['buildInfo'],
+        });
+        if (environment || !latest || resolveDeploySource(latest.buildInfo) !== 'github') {
+          throw new ReleaseStateConflictError('当前项目无法关联此仓库，请取消勾选删除仓库后重试。');
+        }
+      }
+      const builds = await manager.getRepository(BuildRelease).find({
+        where: scope, order: { version: 'ASC' }, select: ['id', 'version', 'ossPrefix', 'status', 'previewId', 'buildInfo'],
       });
-
-      let deletedOssObjectCount = 0;
       for (const build of builds) {
-        deletedOssObjectCount += await ossCleanupService.removeReleasePrefix(
-          normalizedProject,
-          build.version,
-          build.ossPrefix,
-        );
+        assertManagedReleasePrefix(normalizedProject, build.version, build.ossPrefix);
+      }
+      if (builds.some(b => b.status === 'deleting') && builds.some(b => b.status !== 'deleting')) {
+        throw new ReleaseStateConflictError('项目同时存在待清理与其他版本，已停止删除，请核对数据。');
+      }
+      const deletedReleasePolicyResult = await manager.delete(ProjectReleasePolicy, scope);
+      // Revoke both unredeemed links and signed sessions in the same
+      // transaction as unpublishing. Keep below SQLite's bind limit.
+      const audiences = builds.flatMap(b => b.previewId ? [versionAudience(b.previewId)] : []);
+      if (environment) audiences.push(environmentAudience(environment.environmentKey));
+      for (let i = 0; i < audiences.length; i += 400) {
+        await manager.delete(PreviewGrant, { audience: In(audiences.slice(i, i + 400)) });
+      }
+      let deletedOssObjectCount = 0;
+
+      if (builds.length) {
+        // Object stores cannot roll back deletes. First commit an unreachable
+        // project, with its original prefixes still reserved for cleanup.
+        // No storage writes happen if this transaction fails. Retain runtime
+        // and environment ownership until a retry has completed every prefix.
+        await manager.update(BuildRelease, scope, {
+          status: 'deleting', isCurrent: false, failureReason: '项目存储待清理，请重试删除。',
+        });
+        await queryRunner.commitTransaction();
+        cleanupPending = true;
+        await transaction.release();
+        transaction = undefined;
+
+        for (const build of builds) {
+          if (build.buildInfo?.stagedUpload === true) {
+            deletedOssObjectCount += await storageDriverService.removeStagedRelease(build.previewId);
+          }
+          deletedOssObjectCount += await ossCleanupService.removeReleasePrefix(
+            normalizedProject, build.version, build.ossPrefix,
+          );
+        }
+        transaction = await beginReleaseTransaction(queryRunner);
       }
 
-      transaction = await beginReleaseTransaction(queryRunner);
-      const deletedReleasePolicyResult = await queryRunner.manager.delete(ProjectReleasePolicy, {
-        project: normalizedProject,
-      });
-      const deletedBuildResult = await queryRunner.manager.delete(BuildRelease, {
-        project: normalizedProject,
-      });
-      const deletedDomainBindingResult = await queryRunner.manager.delete(DomainBinding, {
-        project: normalizedProject,
-      });
-      const deletedScriptConfigResult = await queryRunner.manager.delete(ProjectScriptConfig, {
-        project: normalizedProject,
-      });
-      const deletedRuntimeConfigResult = await queryRunner.manager.delete(ProjectRuntimeConfig, {
-        project: normalizedProject,
-      });
-
+      const deletedBuildResult = await manager.delete(BuildRelease, { ...scope, status: 'deleting' });
+      if ((deletedBuildResult.affected ?? 0) !== builds.length) {
+        throw new ReleaseStateConflictError('项目记录已变化，已停止删除。');
+      }
+      const deletedDomainBindingResult = await manager.delete(DomainBinding, scope);
+      const deletedScriptConfigResult = await manager.delete(ProjectScriptConfig, scope);
+      const deletedRuntimeConfigResult = await manager.delete(ProjectRuntimeConfig, scope);
       await queryRunner.commitTransaction();
 
       return {
@@ -849,6 +975,9 @@ export class ReleaseService {
       };
     } catch (error) {
       await transaction?.rollback();
+      if (cleanupPending) {
+        throw new ReleaseStateConflictError('站点已停止服务，清理尚未确认完成。请核对存储和项目状态后重试删除。');
+      }
       throw error;
     } finally {
       await transaction?.release();
@@ -858,7 +987,7 @@ export class ReleaseService {
   }
 
   private async ensureBuildPresentationMeta(release: BuildRelease): Promise<BuildRelease> {
-    if (!shouldRefreshStoredIconUrl(release)) {
+    if (release.status === 'deleting' || !shouldRefreshStoredIconUrl(release)) {
       return release;
     }
 
@@ -866,8 +995,8 @@ export class ReleaseService {
 
     try {
       iconUrl = await resolveReleaseIconUrl(release);
-    } catch (error) {
-      console.warn(`刷新构建图标失败，已跳过: ${release.project}@v${release.version}`, error);
+    } catch {
+      console.warn(`刷新构建图标失败，已跳过: ${release.project}`);
       return release;
     }
 

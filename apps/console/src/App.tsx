@@ -861,6 +861,8 @@ function App({ adminAuthRequired = true }: AppProps) {
   const projectOverviews = projectOverviewsQuery.data ?? EMPTY_PROJECT_OVERVIEWS;
   const selectedProjectOverview =
     projectOverviews.find((item) => item.project === selectedProject) || null;
+  const canRemoveRepository = capabilities.githubIntegrationEnabled === true && Boolean(githubOwner)
+    && selectedProjectOverview?.deploySource === 'github' && !selectedProjectOverview.isEnvironment;
   const useDirectPublish = capabilities.githubIntegrationEnabled === false ||
     (selectedProjectOverview?.deploySource != null && selectedProjectOverview.deploySource !== 'github');
   const ciTasks = ciTasksQuery.data ?? EMPTY_CI_TASKS;
@@ -1921,6 +1923,7 @@ function App({ adminAuthRequired = true }: AppProps) {
   }
 
   function openDeleteProjectDialog() {
+    setError(null);
     setDeleteProjectDraft('');
     setDeleteProjectAcknowledged(false);
     setDeleteProjectRepositoryToo(false);
@@ -1942,7 +1945,8 @@ function App({ adminAuthRequired = true }: AppProps) {
       setDeleteProjectPending(true);
       setError(null);
       const result = await deleteProject(selectedProject, {
-        deleteRepository: deleteProjectRepositoryToo,
+        deleteRepository: canRemoveRepository && deleteProjectRepositoryToo,
+        expectedRepository: canRemoveRepository && deleteProjectRepositoryToo ? `${githubOwner}/${selectedProject}` : undefined,
       });
       setIsDeleteProjectDialogOpen(false);
       setDeleteProjectDraft('');
@@ -1962,6 +1966,11 @@ function App({ adminAuthRequired = true }: AppProps) {
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : '删除项目失败');
+      // Deletion may already have taken the project offline before storage cleanup failed.
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: ['project-overviews'] }),
+        queryClient.invalidateQueries({ queryKey: ['project-builds', selectedProject] }),
+      ]);
     } finally {
       setDeleteProjectPending(false);
     }
@@ -2836,7 +2845,7 @@ function App({ adminAuthRequired = true }: AppProps) {
       }
 
       if (isDeleteProjectDialogOpen) {
-        if (!deleteProjectPending) setIsDeleteProjectDialogOpen(false);
+        if (!deleteProjectPending) { setError(null); setIsDeleteProjectDialogOpen(false); }
         return;
       }
 
@@ -3671,6 +3680,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                               : null
                       }
                       analyticsEnabled={capabilities.analyticsEnabled}
+                      onResumeCleanup={openDeleteProjectDialog}
                       onPublish={selectedProjectOverview ? () => setPublishTarget(selectedProjectOverview) : undefined}
                       onDispatchBuild={useDirectPublish ? undefined : () => {
                         setIsBuildDispatchRetryConfirm(false);
@@ -4547,22 +4557,23 @@ function App({ adminAuthRequired = true }: AppProps) {
             if (deleteProjectPending) {
               return;
             }
+            setError(null);
             setIsDeleteProjectDialogOpen(false);
           }}
         >
           <div
             role="dialog" aria-modal="true" aria-label="删除项目"
-            className="flex w-full max-w-xl flex-col overflow-hidden rounded-xl border border-edge/15 bg-panel shadow-[var(--modal-shadow)]"
+            className="flex max-h-full w-full max-w-xl flex-col overflow-y-auto rounded-xl border border-edge/15 bg-panel shadow-[var(--modal-shadow)]"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4 border-b border-edge/15 px-5 py-4">
               <div className="min-w-0">
                 <p className="truncate text-lg font-semibold text-ink">删除项目</p>
-                <p className="mt-1 text-sm text-ink/70">这会删除版本记录、运行配置、额外域名、项目脚本配置和 OSS 资源。</p>
+                <p className="mt-1 text-sm text-ink/70">这会删除版本记录、运行配置、额外域名、项目脚本配置和构建文件。</p>
               </div>
               <button
                 type="button"
-                onClick={() => setIsDeleteProjectDialogOpen(false)}
+                onClick={() => { setError(null); setIsDeleteProjectDialogOpen(false); }}
                 disabled={deleteProjectPending}
                 aria-label="关闭删除项目"
                 className="mofu-icon-button disabled:opacity-40"
@@ -4572,6 +4583,9 @@ function App({ adminAuthRequired = true }: AppProps) {
             </div>
 
             <div className="space-y-4 px-5 py-5">
+              {error && <p role="alert" className="text-sm text-danger-text">{error}</p>}
+              {!error && selectedProjectOverview?.lastBuildStatus === 'deleting' &&
+                <p role="status" className="text-sm text-ink-secondary">站点已停止服务，请重试删除以完成清理。</p>}
               <div className="rounded-lg border border-danger/30 bg-danger/10 px-4 py-4">
                 <p className="text-sm leading-6 text-danger-text">
                   删除后不能恢复。脚本库本身不会被删，但当前项目关联的脚本配置会一起移除。
@@ -4597,7 +4611,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                 />
                 <span>我知道这会永久删除项目资源和记录，删除后不能恢复。</span>
               </label>
-              <label className="flex items-start gap-3 rounded-lg border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger-text">
+              {canRemoveRepository && <label className="flex items-start gap-3 rounded-lg border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger-text">
                 <input
                   type="checkbox"
                   checked={deleteProjectRepositoryToo}
@@ -4605,13 +4619,13 @@ function App({ adminAuthRequired = true }: AppProps) {
                   className="mt-1 h-4 w-4 rounded border-danger/40 bg-transparent"
                 />
                 <span>同时永久删除 GitHub 仓库 {githubOwner || 'GitHub 组织'}/{selectedProject}（独立操作，默认不选）。</span>
-              </label>
+              </label>}
             </div>
 
             <div className="flex justify-end gap-2 border-t border-edge/15 px-5 py-4">
               <button
                 type="button"
-                onClick={() => setIsDeleteProjectDialogOpen(false)}
+                onClick={() => { setError(null); setIsDeleteProjectDialogOpen(false); }}
                 disabled={deleteProjectPending}
                 className="mofu-btn-ghost min-h-11 px-4"
               >
@@ -4648,7 +4662,7 @@ function App({ adminAuthRequired = true }: AppProps) {
           </div>
         </div>
       ) : null}
-      {error ? (
+      {error && !isDeleteProjectDialogOpen ? (
         <div className="pointer-events-none fixed inset-x-0 top-4 z-[80] flex justify-center px-4">
           <div role="alert" className="pointer-events-auto flex w-full max-w-xl items-start gap-3 rounded-xl border border-danger/30 bg-panel px-4 py-3 text-sm text-danger-text shadow-[var(--toast-shadow)]">
             <div className="min-w-0 flex-1">

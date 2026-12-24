@@ -133,6 +133,48 @@ try {
   assert.match(await site('demo'), /Version 2/);
   assert.match(await preview(3), /Unpublished/);
 
+  // A missing chunk must block both starting a rollout and promoting a
+  // previously verified candidate. Never mutate traffic on a failed check.
+  const candidateInfo = await fetch(api + '/releases/projects/demo/builds/version/3', { headers: admin });
+  assert.equal(candidateInfo.status, 200);
+  const candidate = (await candidateInfo.json()).data;
+  const staged = (await (await fetch(policyUrl, { headers: admin })).json()).data;
+  const rollout = {
+    buildMode: 'stage', enabled: true, candidateBuildId: candidate.id, expectedRevision: staged.revision,
+    rules: { schemaVersion: 1, groups: [{
+      id: 'review', name: 'review', enabled: true, action: 'candidate', match: 'all',
+      conditions: [{source: 'percentage', percent: 10}],
+    }] },
+  };
+  const mutate = (suffix, method, payload) => fetch(policyUrl + suffix, {
+    method, headers: admin, body: JSON.stringify(payload),
+  });
+  const chunk = 'releases/fe-build/demo/3/app.js';
+  const contents = await readFile(chunk);
+  await rm(chunk);
+  assert.equal((await mutate('', 'PUT', rollout)).status, 409);
+  assert.match(await site('demo'), /Version 2/);
+  await writeFile(chunk, contents);
+  const started = await mutate('', 'PUT', rollout);
+  assert.equal(started.status, 200);
+  const enabled = (await started.json()).data;
+  const confirm = { expectedRevision: enabled.revision };
+  assert.equal((await mutate('', 'PUT', rollout)).status, 409);
+  await rm(chunk);
+  const rejected = await mutate('/promote', 'POST', confirm);
+  assert.equal(rejected.status, 409);
+  assert.equal((await rejected.json()).data?.reason, 'artifact_mismatch');
+  const unchanged = (await (await fetch(policyUrl, { headers: admin })).json()).data;
+  assert.equal(unchanged.revision, enabled.revision);
+  assert.equal(unchanged.stableBuild.version, 2);
+  assert.equal(unchanged.candidateBuild.id, candidate.id);
+  await writeFile(chunk, contents);
+  const race = await Promise.all([mutate('/promote', 'POST', confirm), mutate('/promote', 'POST', confirm)]);
+  assert.deepEqual(race.map(result => result.status).sort(), [200,409]);
+  assert.match(await site('demo'), /Unpublished/);
+  await cli('rollback', 'demo', 'v2');
+  assert.match(await site('demo'), /Version 2/);
+
   const deep = new URL('/projects/demo/versions/1', origin);
   const html = await (await fetch(deep)).text();
   const assets = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css))"/g)];
@@ -184,7 +226,7 @@ try {
   assert.match(await cli('versions', 'docs-site'), /gitlab/);
   await cli('pass', 'demo', 'offline');
   await site('demo', '/', 503);
-  console.log('Smoke test passed: setup, CLI deploy, assets, history, rollback, deep links, GitLab retries and offline policy.');
+  console.log('Smoke test passed: setup, CLI deploy, assets, history, rollback, canary integrity and concurrent promotion, deep links, GitLab retries and offline policy.');
 } finally {
   server?.closeAllConnections();
   server?.close();

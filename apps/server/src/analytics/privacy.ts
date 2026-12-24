@@ -28,12 +28,57 @@ export function normalizeAnalyticsPath(input: unknown, publicPaths: readonly str
     let value: string;
     try { value = decodeURIComponent(segment); } catch { return ':id'; }
     const sensitive = redactNext;
-    redactNext = /^(users?|accounts?|profiles?|emails?|tokens?|invite|reset|verify|auth)$/i.test(value);
+    redactNext = /^(users?|accounts?|profiles?|emails?|tokens?|invite|reset|verify|auth|oauth|session|secret|password|recover|reset-password|magic-link)$/i.test(value);
     // Dynamic IDs, emails, encoded separators and long/opaque values collapse together.
     if (sensitive || value.length > 32 || !/^[a-z][a-z_-]*(?:\.html)?$/i.test(value)) return ':id';
     return value;
   });
   return `/${segments.join('/')}`.slice(0, 200);
+}
+
+/** Serialize these helpers verbatim into the client. Keep them independent of Node APIs. */
+export function redactAnalyticsPath(path: string): string {
+  let hideNext = false;
+  return path.split(/[?#]/, 1)[0].split('/').map(part => {
+    if (!part) return '';
+    let decoded: string;
+    try { decoded = decodeURIComponent(part); } catch { hideNext = true; return ':id'; }
+    const sensitive = hideNext;
+    hideNext = /^(users?|accounts?|profiles?|emails?|tokens?|invite|reset|verify|auth|oauth|session|secret|password|recover|reset-password|magic-link)$/i.test(decoded);
+    if (sensitive || /[@/?#\\\u0000-\u001f]|%[a-f\d]{2}|[a-z\d_-]{32,}/i.test(decoded)
+      || /^\d{5,}$/.test(decoded) || /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(decoded)) return ':id';
+    return part;
+  }).join('/');
+}
+
+export function sanitizeErrorMessage(raw: string): string {
+  return raw.slice(0, 2048)
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\bhttps?:\/\/[^\s"'<>]+/gi, match => {
+      try {
+        const url = new URL(match);
+        return url.protocol + '//' + url.hostname + redactAnalyticsPath(url.pathname);
+      } catch { return '[url]'; }
+    })
+    .replace(/(^|\s)(\/[^\s"'<>]+)/g, (_, space, path) => space + redactAnalyticsPath(path))
+    .replace(/\b(?:bearer\s+|(?:token|api[-_]?key|authorization|password|secret|code|session|access_token|refresh_token)\s*[:=]\s*)[^\s&,;]+/gi, '[redacted]')
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[email]')
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[redacted]')
+    .trim().slice(0, 240);
+}
+
+export function sanitizeErrorSource(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const trimmed = raw.trim();
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      return redactAnalyticsPath(url.pathname).slice(0, 256);
+    }
+  } catch {
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return redactAnalyticsPath(trimmed).slice(0, 256);
+  }
+  return undefined;
 }
 
 /** Shared with the browser: a useful click destination, never credentials or private URL data. */
@@ -46,7 +91,7 @@ export function normalizeAnalyticsTarget(input: unknown): string | null {
     // URL canonicalization catches integer/hex/abbreviated IPv4 too. Omit all literal
     // IPs and non-public hostnames rather than exposing intranet addresses to reports.
     if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host) || /^[0-9.]+$/.test(host) || /(?:^|\.)(?:localhost|local|internal|lan|home|invalid)$/.test(host)) return null;
-    const result = url.protocol + '//' + host + url.pathname;
+    const result = url.protocol + '//' + host + redactAnalyticsPath(url.pathname);
     return result.length <= 2048 ? result : null;
   } catch { return null; }
 }
@@ -57,7 +102,7 @@ export function normalizeAnalyticsPageUrl(input: unknown, origin: string): strin
   try {
     const url = new URL(input);
     if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin) return null;
-    const result = url.origin + url.pathname;
+    const result = url.origin + redactAnalyticsPath(url.pathname);
     return result.length <= 2048 ? result : null;
   } catch { return null; }
 }

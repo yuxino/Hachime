@@ -60,6 +60,10 @@ it('validates flags and restricts generated workflow paths to the repository', (
   for (const input of ['../out', '/private/out', 'out && echo test', 'out\n    bad: yes']) {
     expect(() => renderWorkflowTemplate(input)).toThrow('相对路径');
   }
+  for (const value of ['owner/project@main\nextra: config', 'single', 'owner/repo@bad value', 'owner/repo/../cli@branch', 'owner/repo@ref # comment']) {
+    expect(() => resolveGithubActionRef({ HACHIME_GITHUB_ACTION: value })).toThrow(/GITHUB_ACTION/);
+  }
+  expect(renderWorkflowTemplate('dist')).toContain('persist-credentials: false');
   expect(resolveGithubActionRef({ HACHIME_GITHUB_ACTION: 'owner/fork/cli@sha' })).toBe('owner/fork/cli@sha');
   expect(resolveGithubActionRef({ MOFU_GITHUB_ACTION: 'owner/fork/old@sha' })).toBe('owner/fork/old@sha');
 });

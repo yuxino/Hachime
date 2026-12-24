@@ -1,3 +1,4 @@
+import { sanitizeErrorMessage, sanitizeErrorSource } from './privacy';
 import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 
@@ -297,46 +298,13 @@ export function normalizeAnalyticsVitals(input: unknown): AnalyticsVitals | null
   return Object.keys(output).length > 0 ? output : null;
 }
 
-function sanitizeErrorMessage(raw: string): string {
-  return raw
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
-    .replace(/\bhttps?:\/\/[^\s"'<>]+/gi, (match) => {
-      try {
-        const parsed = new URL(match);
-        return `${parsed.protocol}//${parsed.hostname}${parsed.pathname}`;
-      } catch {
-        return '[url]';
-      }
-    })
-    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[email]')
-    .replace(/\b(?:Bearer\s+)?[A-Za-z0-9_-]{32,}\b/g, '[redacted]')
-    .trim()
-    .slice(0, 240);
-}
-
-function sanitizeErrorSource(raw: unknown): string | undefined {
-  if (typeof raw !== 'string' || !raw.trim()) return undefined;
-  const trimmed = raw.trim();
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return `${parsed.pathname}`.slice(0, 256);
-    }
-  } catch {
-    if (trimmed.startsWith('/')) {
-      return trimmed.split(/[?#]/, 1)[0].slice(0, 256);
-    }
-  }
-  return undefined;
-}
-
 export function normalizeAnalyticsError(input: unknown): (AnalyticsErrorPayload & { fingerprint: string }) | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const raw = input as Record<string, unknown>;
   const allowed = ['name', 'message', 'source', 'line', 'col', 'firstInSession'];
   if (Object.keys(raw).some((key) => !allowed.includes(key))) return null;
   if (typeof raw.name !== 'string' || typeof raw.message !== 'string') return null;
-  const name = raw.name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64) || 'Error';
+  const name = /^[a-z][a-z0-9_.-]{0,63}$/i.test(raw.name) ? raw.name : 'Error';
   const message = sanitizeErrorMessage(raw.message);
   if (!message) return null;
   const source = sanitizeErrorSource(raw.source);

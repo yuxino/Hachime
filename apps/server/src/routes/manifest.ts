@@ -2,47 +2,12 @@ import axios from 'axios';
 import type { RequestHandler } from 'express';
 import type { Readable } from 'node:stream';
 import { buildManagedOssPrefix, buildReleasePrefixPublicUrl } from '../config/release';
-import { normalizeUploadRelativePath } from '../services/oss-upload.service';
+import { manifestByteLimit as byteLimit, readManifest } from '../utils/release-manifest';
+export { readManifest } from '../utils/release-manifest';
 import { releaseService } from '../services/release.service';
 import { fetchManagedRelease } from '../utils/managed-release-http';
 import { isPreviewId } from '../utils/project';
 import { errorResponse, successResponse } from '../utils/response';
-
-const byteLimit = 5 * 1024 * 1024;
-type Target = { project: string; previewId: string; version: number };
-
-// The uploaded manifest belongs to a project, not to the control plane.
-// Never proxy arbitrary storage URLs or echo its private build information.
-export function readManifest(text: string, build: Target) {
-  const data = JSON.parse(text);
-  if (
-    data?.project !== build.project ||
-    (data.previewId === undefined && data.version === undefined) ||
-    (data.previewId !== undefined && data.previewId !== build.previewId) ||
-    (data.version !== undefined && data.version !== build.version) ||
-    !Array.isArray(data.files) ||
-    data.files.length > 50000
-  )
-    throw new Error('Invalid manifest');
-  const files = new Set<string>();
-  for (const file of data.files) {
-    if (
-      normalizeUploadRelativePath(file) !== file ||
-      files.has(file) ||
-      /^[a-z][a-z0-9+.-]*:/i.test(file) ||
-      /[?#]/.test(file)
-    )
-      throw new Error('Invalid file path');
-    files.add(file);
-  }
-  const when = typeof data.uploadedAt === 'string' ? Date.parse(data.uploadedAt) : NaN;
-  return {
-    project: build.project,
-    ...(data.previewId ? { previewId: build.previewId } : { version: build.version }),
-    files: [...files],
-    uploadedAt: Number.isFinite(when) ? new Date(when).toISOString() : null,
-  };
-}
 
 export const artifactManifest: RequestHandler = async (req, res, next) => {
   res.set('Cache-Control', 'private, no-store');

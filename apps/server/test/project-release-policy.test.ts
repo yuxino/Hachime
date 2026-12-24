@@ -6,6 +6,9 @@ import type { ConditionalRolloutRules } from '../src/config/conditional-rollout'
 import { BuildRelease } from '../src/entities/build-release.entity';
 import { ProjectReleasePolicy } from '../src/entities/project-release-policy.entity';
 
+const integrity = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('../src/services/release-integrity', () => ({ assertReleaseArtifacts: integrity }));
+
 const databaseMocks = vi.hoisted(() => ({
   ensureDataSourceInitialized: vi.fn(async () => undefined),
   query: vi.fn(async () => [{ ok: 1 }]),
@@ -380,6 +383,26 @@ describe('project release policy service', () => {
       candidateBuildId: 2,
       rules: candidateRules(),
     })).rejects.toEqual(expectPolicyError(409));
+  });
+
+  it.each(['enable', 'promote'])('keeps the online release intact on a failed %s integrity check', async (action) => {
+    const database = new FakePolicyDatabase();
+    const policy = database.addPolicy({enabled: action === 'promote'});
+    const stable = buildRelease(1, 1, 'active', true);
+    const candidate = buildRelease(2, 2, 'uploaded', false);
+    database.releases.push(stable, candidate);
+    database.install();
+    integrity.mockRejectedValueOnce(new Error('incomplete build'));
+    const service = new ProjectReleasePolicyService();
+    await expect(action === 'promote'
+      ? service.promoteCandidate('mofu', {expectedRevision: 3})
+      : service.updateProjectPolicy('mofu', {expectedRevision: 3, buildMode: 'stage', enabled: true,
+          candidateBuildId: 2, rules: candidateRules()})).rejects.toThrow('incomplete build');
+    expect(integrity).toHaveBeenCalledWith(candidate, database.manager);
+    expect(stable).toMatchObject({isCurrent: true, status: 'active'});
+    expect(candidate).toMatchObject({isCurrent: false, status: 'uploaded'});
+    expect(policy).toMatchObject({revision: 3, enabled: action === 'promote', candidateBuildId: 2});
+    expect(database.operations).not.toContain('build-save');
   });
 
   it('promotes atomically and discards without deleting the candidate build', async () => {

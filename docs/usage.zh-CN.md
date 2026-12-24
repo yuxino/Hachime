@@ -104,7 +104,7 @@ node packages/cli/dist/cli.js login --api http://localhost:2003/api/v1
 进入你的前端项目，在构建完成后上传输出目录。
 
 ```bash
-npm run build
+npm run build &&
 hachime deploy dist --project demo-site
 ```
 
@@ -119,7 +119,7 @@ hachime deploy dist --project demo-site
 hachime deploy --build --project demo-site --dir dist
 ```
 
-此时 CLI 执行项目的 `npm run build`，并向构建进程提供 `BUILD_VERSION`、`RELEASE_PROJECT` 和 `BUILD_PUBLIC_BASE_URL`。`--build` 默认选用 `dist/`，如果实际构建输出到 `out/`，请传入 `--dir out`。
+此时 CLI 执行项目的 `npm run build`，并向构建进程提供 `BUILD_VERSION`、`RELEASE_PROJECT` 和 `BUILD_PUBLIC_BASE_URL`。`--build` 默认选用 `dist/`，如果实际构建输出到 `out/`，请传入 `--dir out`。构建子进程仅继承运行必需的环境、常见公开配置（如 `VITE_*` 和 `NEXT_PUBLIC_*`）以及上述三项。名称包含密钥标记的变量会被过滤。需要其他配置时，先独立构建，再运行 `hachime deploy dist --project demo-site`。同一用户启动的脚本仍能读取本机文件，只构建可信代码。
 
 ### 切换、回滚与删除
 
@@ -136,6 +136,8 @@ hachime versions demo-site
 
 **删除无法撤销。** `hachime rm demo-site` 将删除项目及其关联产物。交互终端需要输入项目名确认，非交互终端需要显式传入 `--force`。如果只想暂停访问，用 `hachime pass demo-site offline`。
 
+删除先停止站点服务，再清理文件。清理中断时，项目会标记为 **待清理**。检查存储权限后，在控制台选择 **继续清理**，或对相同项目重新执行删除。已经移除的文件只能从备份恢复。只有明确选中已配置的 GitHub 仓库才会尝试删除仓库。仓库操作独立执行，如果结果不确定，请在 GitHub 核对。
+
 ### 发布中断时
 
 | 现象 | 下一步 |
@@ -145,6 +147,8 @@ hachime versions demo-site
 | 已经上传，最后一步超时 | 在原窗口选择 **重新确认版本** 或查看对应版本的发布状态。如果已经关闭，先查看版本时间线。 |
 | 源码 CLI 提示发布结果暂时无法确认 | 保留当前目录中的 `.release-build.json`，回到该目录对同一实例和项目重跑原 `deploy` 命令。已进入确认阶段时只会重新确认原版本。 |
 | CLI 可以上传，浏览器上传失败 | 查看失败的 `PUT` 请求，检查[对象存储 CORS](deployment.zh-CN.md#对象存储) 或反向代理的上传大小限制。 |
+| 发布、灰度或回滚提示文件不完整 | 线上指针保持原样。核对入口设置、文件数量和清单。新客户端要求 `meta.json`，旧版缺少清单时只能核对已有信息。请重新上传完整构建，勿就地修改线上文件。 |
+| 云存储复制中断 | 确认临时目录与正式目录的权限和有条件复制支持，再重试原版本的确认步骤。 |
 | 上传成功，线上仍是旧版 | 查看发布策略、候选状态和灰度规则。比较项目地址和版本预览地址，再检查代理缓存。 |
 
 ## 站点路由
@@ -180,11 +184,11 @@ pv-38c0187a4ddbaf23e8fb0ec1.example.com   → 需要授权的固定版本预览
 
 ```bash
 hachime pass demo-site on        # 开启口令访问
-hachime pass demo-site off       # 恢复公开访问
+hachime pass demo-site off       # 解除项目口令限制
 hachime pass demo-site offline   # 下线，返回 503
 ```
 
-`deploy --pass` 需要两枚密钥。`on` 和 `offline` 在文件上传后、版本确认前生效，`off` 在确认成功后生效。访问策略会影响当前线上版本和所有预览版本，即使本次只上传候选版本。私密预览需要先获得授权。未验证的受保护页面和资源通过网关访问时会返回 `401`。`auth` 和 `404` 项目始终排除在门禁之外。
+`deploy --pass` 需要两枚密钥。`on` 和 `offline` 在文件上传后、版本确认前生效，只有本次版本已上线、网关支持版本校验且确认该版本仍在线，`off` 才会解除保护。若仅上传了候选版本，先在控制台核对策略。访问策略会影响当前线上版本和所有预览版本，即使本次只上传候选版本。私密预览需要先获得授权。未验证的受保护页面和资源通过网关访问时会返回 `401`。`auth` 和 `404` 项目始终排除在门禁之外。
 
 门禁适合给演示站或内部预览加一层简单限制，不是用户账号系统，也不提供按用户授权。**它不会改变对象存储桶、CDN 或公开存储地址的权限。** 知道原始文件地址的访问者可以绕过网关，因此真正需要保密的数据应留在有独立鉴权的后端，或额外配置私有源站和签名访问。
 
@@ -277,7 +281,15 @@ docker compose -f docker-compose.mysql.yml run --rm \
 
 ### GitHub Actions 与其他 CI
 
-先在站点仓库运行 `npm install --save-dev --save-exact hachime` 并提交依赖锁文件。将服务端 API 地址保存为仓库变量 `HACHIME_API_BASE_URL`，发布密钥保存为 Actions Secret `HACHIME_RELEASE_TOKEN`。构建完成后再向发布步骤提供密钥。
+在与网关匹配的 Hachime 源码根目录运行 `npm ci`。回到站点仓库，替换下方路径，将同一份 CLI 锁定为开发依赖。`vendor/` 中只保留一个 Hachime 安装包。
+
+```sh
+mkdir -p vendor &&
+npm pack /path/to/Hachime/packages/cli --pack-destination "$PWD/vendor" &&
+npm install --ignore-scripts --save-dev --save-exact ./vendor/hachime-*.tgz
+```
+
+提交安装包、依赖声明和锁文件。保护 `main` 分支，审核脚本和依赖。将网关的 HTTPS API 地址保存为仓库变量 `HACHIME_API_BASE_URL`，发布密钥保存为 Actions Secret `HACHIME_RELEASE_TOKEN`。替换项目名 `demo-site`，仅在最后的发布步骤提供密钥。
 
 ```yaml
 name: Deploy with Hachime
@@ -289,18 +301,31 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: hachime-release-${{ github.repository }}
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24'
-      - run: npm ci
+      - run: npm ci --include=dev
       - run: npm run build
       - name: Publish to Hachime
-        run: npx --no-install hachime deploy dist --project demo-site
+        run: |
+          case "$HACHIME_API_BASE_URL" in
+            https://*/api/v1) ;;
+            *) echo "Set the production HTTPS API URL ending in /api/v1."; exit 1 ;;
+          esac
+          test -n "$HACHIME_RELEASE_TOKEN" || { echo "Missing release token."; exit 1; }
+          test -f dist/index.html
+          ./node_modules/.bin/hachime deploy dist --project demo-site --api "$HACHIME_API_BASE_URL"
         env:
           HACHIME_API_BASE_URL: ${{ vars.HACHIME_API_BASE_URL }}
           HACHIME_RELEASE_TOKEN: ${{ secrets.HACHIME_RELEASE_TOKEN }}
@@ -308,4 +333,16 @@ jobs:
 
 `HACHIME_API_BASE_URL` 应包含 `/api/v1`，例如 `https://hachime.example.com/api/v1`。CI 只需要发布密钥。管理员密钥留给人工管理命令。生产项目建议固定 CLI 版本和 Action 提交，升级前先在预览环境验证。
 
-`hachime init` 也可以在本地项目生成先预留版本、再构建、最后上传的 GitHub Actions 模板，并为 `package.json` 补充 `release` 脚本。生成后检查工作流的服务端地址、secret 和 `uses` 路径，再提交到仓库。更多参数、环境变量和分步发布命令见 [CLI 文档](../packages/cli/README.md)。
+若发布步骤超时，先在控制台核对项目、提交和线上版本，再决定是否重试。重新运行 GitHub 作业可能创建新构建。候选策略下上传成功后仍须人工激活。
+
+**构建前需要版本或资源地址时**，先按上文安装配套 CLI，然后用下面的命令生成工作流。只选一种工作流，避免同一提交触发两次发布。
+
+```sh
+npx --no-install hachime init --project demo-site --dir dist
+```
+
+检查 `.github/workflows/hachime-release.yml` 和 `package.json` 的 `release` 脚本。显式的项目名同时用于预留、上传、失败处理和新生成的本地脚本。省略时，工作流使用 GitHub 仓库名，本地命令可能从项目配置推断出不同名称。保留已有脚本时，请自行核对目标。
+
+模板只在非派生仓库的 `main` 上运行。Runner 预留时需已有 Node.js 20 或更高版本，项目构建默认使用 Node.js 22，可用仓库变量 `HACHIME_BUILD_NODE_VERSION` 调整到 20 或更高版本。项目需要 `package-lock.json` 和 `npm run build`，构建时可读取 `BUILD_VERSION`、`RELEASE_PROJECT` 和 `BUILD_PUBLIC_BASE_URL`。检查产物包含 `index.html`，CLI 跳过符号链接和除 `.well-known` 以外的隐藏路径。
+
+只有预留、发布和失败处理步骤接收发布密钥。所有步骤共享同一台 Runner，务必保护 `main`，审查工作流、Action 的完整提交号、构建脚本和依赖。切勿提交或修改 `.release-build.json`。若预留文件被替换，工作流停止上传和失败回写。作业中断、超时或取消后，请先在控制台核对原提交和版本。更多命令见 [CLI 文档](../packages/cli/README.md)。

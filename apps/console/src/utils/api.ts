@@ -278,7 +278,7 @@ export function createBootstrapProject(data: {
   });
 }
 
-export function deleteProject(project = RELEASE_PROJECT, options?: { deleteRepository?: boolean }) {
+export function deleteProject(project = RELEASE_PROJECT, options?: { deleteRepository?: boolean; expectedRepository?: string }) {
   return request<ProjectDeleteResult>(`/releases/projects/${project}`, {
     method: 'DELETE',
     body: JSON.stringify(options || {}),

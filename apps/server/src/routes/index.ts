@@ -1,3 +1,4 @@
+import { getGithubOwner } from '../config/github';
 import { isEnvironment } from '../services/project-environment.service';
 import { randomBytes } from 'node:crypto';
 import { DEFAULT_GATE_BRAND, gateCsp, renderBrandedGate } from '../services/gate-brand';
@@ -11,6 +12,7 @@ import { authGateService } from '../services/auth-gate.service';
 import { bootstrapDispatchService } from '../services/bootstrap-dispatch.service';
 import { projectRuntimeConfigService } from '../services/project-runtime-config.service';
 import { projectReleasePolicyService } from '../services/project-release-policy.service';
+import { ArtifactMismatchError } from '../services/release-integrity';
 import { buildDomainPayload, isBuildHistorySearch, releaseService } from '../services/release.service';
 import {
   normalizeUploadRelativePath,
@@ -51,7 +53,7 @@ import {
 
 const router = Router();
 const NOT_FOUND_PROJECT = '404';
-const PREVIEW_ASSET_HEADERS = new Set([
+const PRIVATE_ASSET_HEADERS = new Set([
   'content-type', 'content-language', 'content-disposition', 'content-range', 'accept-ranges', 'last-modified', 'vary',
 ]);
 
@@ -163,6 +165,14 @@ function shouldFallbackAssetMissToSpa(
   return error.response?.status === 404;
 }
 
+function isFingerprintPath(pathname: string): boolean {
+  const name = pathname.slice(pathname.lastIndexOf('/') + 1);
+  // Recognize hex digests and Vite/Rollup's mixed-case filename suffixes.
+  const digest = /[.-]([A-Za-z0-9_-]{8,64})\.[A-Za-z0-9]+(?:\.map)?$/.exec(name)?.[1];
+  return Boolean(digest && (/^[a-f0-9]+$/i.test(digest)
+    || (/[a-z]/.test(digest) && /[A-Z]/.test(digest) && /\d/.test(digest))));
+}
+
 function isHtmlDocumentPath(pathname: string): boolean {
   return /\.(?:html?|xhtml)$/i.test(pathname);
 }
@@ -216,15 +226,10 @@ async function getRuntimeConfig(project: string, version?: number) {
 
   const runtimeSettings = await projectRuntimeConfigService.getResolvedConfig(project);
 
-  return {
-    ...releaseConfig,
-    routingMode: runtimeSettings.routingMode,
-    indexFile: runtimeSettings.indexFile,
-    assetPrefixes: runtimeSettings.assetPrefixes,
-  };
+  return addRuntimeSettings(releaseConfig, runtimeSettings);
 }
 
-type ResolvedRuntimeConfig = NonNullable<Awaited<ReturnType<typeof getRuntimeConfig>>>;
+type ResolvedRuntimeConfig = RolloutRuntimeConfig & Pick<ResolvedRuntimeSettings, 'routingMode' | 'indexFile' | 'assetPrefixes'>;
 type ResolvedRuntimeSettings = Awaited<
   ReturnType<typeof projectRuntimeConfigService.getResolvedConfig>
 >;
@@ -265,8 +270,13 @@ function addRuntimeSettings(
   runtimeSettings: ResolvedRuntimeSettings,
 ): ResolvedRuntimeConfig | null {
   if (!runtimeConfig) return null;
+  const { indexFile } = runtimeSettings;
+  const indexUrl = runtimeConfig.publicUrl && indexFile && indexFile !== 'index.html'
+    ? releaseObjectUrl(runtimeConfig.publicUrl, normalizeUploadRelativePath(indexFile).split('/').map(encodeURIComponent).join('/'))
+    : runtimeConfig.indexUrl;
   return {
     ...runtimeConfig,
+    indexUrl,
     routingMode: runtimeSettings.routingMode,
     indexFile: runtimeSettings.indexFile,
     assetPrefixes: runtimeSettings.assetPrefixes,
@@ -372,7 +382,7 @@ async function fetchProjectHtml(
       htmlContent = injectScriptsIntoHtml(htmlContent, scriptsToInject);
     }
   } catch (injectError) {
-    console.error('脚本注入失败，返回原始HTML:', injectError);
+    console.error('脚本注入失败，返回原始HTML', { name: injectError instanceof Error ? injectError.name : 'Error' });
   }
 
   htmlContent = injectProjectAnalytics(
@@ -412,7 +422,7 @@ async function fetchReleaseHtml(
           htmlContent = injectScriptsIntoHtml(htmlContent, scriptsToInject);
         }
       } catch (injectError) {
-        console.error('脚本注入失败，返回原始HTML:', injectError);
+        console.error('脚本注入失败，返回原始HTML', { name: injectError instanceof Error ? injectError.name : 'Error' });
       }
 
       htmlContent = injectProjectAnalytics(
@@ -553,6 +563,16 @@ async function fetchReleaseAssetStream(
   throw lastError || new Error('资源不存在');
 }
 
+// Only public templates can be rendered on another project's origin. Both
+// internal lookups bypass the normal per-host gateway middleware.
+async function sharedTemplate(res: Response, project: string) {
+  if (res.locals.requiresOidc?.(project)) return null;
+  const settings = await projectRuntimeConfigService.getResolvedConfig(project);
+  if (settings.accessPolicy !== 'public') return null;
+  const release = await releaseService.getRuntimeConfig(project);
+  return addRuntimeSettings(release, settings);
+}
+
 async function renderFallbackHtml(res: Response, isolateRollout = false): Promise<void> {
   if (isolateRollout) {
     const cacheHeaders = getProjectHtmlCacheHeaders(false, true);
@@ -560,7 +580,7 @@ async function renderFallbackHtml(res: Response, isolateRollout = false): Promis
     res.vary('Cookie');
   }
   try {
-    const runtimeConfig = await releaseService.getRuntimeConfig(NOT_FOUND_PROJECT);
+    const runtimeConfig = await sharedTemplate(res, NOT_FOUND_PROJECT);
     const htmlUrl = runtimeConfig?.indexUrl?.endsWith('/')
       ? `${runtimeConfig.indexUrl}index.html`
       : runtimeConfig?.indexUrl;
@@ -674,6 +694,19 @@ function getProtocolHint(req: Request) {
   return req.protocol === 'https' ? 'https' : 'http';
 }
 
+// The shared passcode cookie may be valid on sibling sites. It must not
+// turn a visitor into a cross-origin reader for other hosted applications.
+function rejectCrossOriginRead(req: Request, res: Response, protectedSite: boolean) {
+  if (!protectedSite) return false;
+  res.removeHeader('Access-Control-Allow-Origin');
+  res.removeHeader('Access-Control-Allow-Credentials');
+  res.set('Cross-Origin-Resource-Policy', 'same-origin');
+  const origin = req.get('Origin');
+  if (!origin || origin === req.protocol + '://' + req.headers.host) return false;
+  res.set('Cache-Control', 'private, no-store').sendStatus(403);
+  return true;
+}
+
 function maybeRedirectToAuth(
   req: Request,
   project: string,
@@ -735,7 +768,7 @@ async function renderAuthGateHtml(
   if (brand === null) {
     try {
       const authProject = authGateService.getAuthProject?.() || 'auth';
-      const runtime = await getRuntimeConfig(authProject);
+      const runtime = await sharedTemplate(res, authProject);
       const html = runtime && await fetchProjectHtml(authProject, runtime);
       if (html) {
         res.status(401).type('html').send(injectMetaIntoHtml(html, buildAuthGateMetaPayload(req)));
@@ -988,6 +1021,7 @@ router.post('/releases/builds/:id/upload-urls', async (req, res, next) => {
       : admin.origin;
     const batch = await storageDriverService.createPresignedUploadUrls({
       buildId: release.id,
+      previewId: release.previewId,
       project: release.project,
       version: release.version,
       ossPrefix: release.ossPrefix,
@@ -995,6 +1029,7 @@ router.post('/releases/builds/:id/upload-urls', async (req, res, next) => {
       requestOrigin,
     });
 
+    await releaseService.recordUploadRequirements(release, batch.urls.some(item => item.path === 'meta.json'));
     res.setHeader('Cache-Control', 'no-store');
     res.json(successResponse(batch, '获取上传链接成功'));
   } catch (error) {
@@ -1050,9 +1085,7 @@ router.put(
         res.status(400).json({ code: 400, message: '上传内容必须是原始文件', data: null });
         return;
       }
-      const bodyBuffer = req.body;
-      const objectKey = `${release.ossPrefix}${relativePath}`;
-      await storageDriverService.writeLocalObject(objectKey, bodyBuffer);
+      const objectKey = await releaseService.writePendingLocalObject(release, relativePath, req.body);
       res.status(200).json(successResponse({ objectKey }, '上传成功'));
     } catch (error) {
       if (error instanceof UploadUrlValidationError) {
@@ -1070,8 +1103,16 @@ router.post('/releases/builds/:id/finalize', async (req, res, next) => {
       buildInfo: req.body.buildInfo,
     });
 
-    res.json(successResponse({ ...release, ...buildDomainPayload(release.project, release.version, release.previewId, release.buildInfo) }, '构建发布成功'));
+    res.json(successResponse({
+      ...release,
+      ...buildDomainPayload(release.project, release.version, release.previewId, release.buildInfo),
+      canGuardAccessByBuild: true,
+    }, '构建发布成功'));
   } catch (error) {
+    if (error instanceof ArtifactMismatchError) {
+      res.status(409).json(errorResponse(error.message, 409, { reason: 'artifact_mismatch' }));
+      return;
+    }
     next(error);
   }
 });
@@ -1223,14 +1264,30 @@ router.post('/releases/projects/:project/rollout-policy/evaluate', async (req, r
 
 router.delete('/releases/projects/:project', async (req, res, next) => {
   try {
-    const deleteRepository = Boolean(req.body?.deleteRepository);
-    const result = await releaseService.deleteProject(req.params.project);
+    if (req.body?.deleteRepository !== undefined && typeof req.body.deleteRepository !== 'boolean') {
+      res.status(400).json(errorResponse('deleteRepository 必须是布尔值', 400));
+      return;
+    }
+    const deleteRepository = req.body?.deleteRepository === true;
+    if (deleteRepository) {
+      const owner = getGithubOwner();
+      if (!owner || !process.env.MOFU_BOOTSTRAP_GITHUB_TOKEN?.trim()
+        || req.body.expectedRepository !== `${owner}/${req.params.project}`) {
+        res.status(409).json(errorResponse('无法确认 GitHub 仓库，请核对集成配置和仓库名称后重试。', 409));
+        return;
+      }
+    }
+    const result = await releaseService.deleteProject(req.params.project, { deleteRepository });
     if (!deleteRepository || result.isEnvironment) {
       res.json(successResponse(result, '删除项目成功'));
       return;
     }
 
-    const repositoryResult = await bootstrapDispatchService.deleteProjectRepository(req.params.project);
+    const repositoryResult = await bootstrapDispatchService.deleteProjectRepository(req.params.project).catch(() => null);
+    if (!repositoryResult) {
+      res.status(502).json(errorResponse('项目已删除，GitHub 仓库的删除结果未确认。请前往 GitHub 核对。', 502));
+      return;
+    }
     res.json(successResponse({
       ...result,
       repositoryDeleted: repositoryResult.repositoryDeleted,
@@ -1600,6 +1657,11 @@ router.put('/releases/projects/:project/runtime-settings', async (req, res, next
         });
       }
     }
+    const expectedCurrentBuildId = req.body.expectedCurrentBuildId;
+    if (expectedCurrentBuildId !== undefined &&
+        (!Number.isSafeInteger(expectedCurrentBuildId) || expectedCurrentBuildId < 1)) {
+      return res.status(400).json(errorResponse('请核对预期线上版本标识。', 400));
+    }
     const settings = await projectRuntimeConfigService.updateConfig(req.params.project, {
       routingMode: req.body.routingMode,
       indexFile: req.body.indexFile,
@@ -1608,7 +1670,7 @@ router.put('/releases/projects/:project/runtime-settings', async (req, res, next
       displayName: req.body.displayName,
       description: req.body.description,
       analyticsConfig: req.body.analyticsConfig,
-    });
+    }, expectedCurrentBuildId);
     res.json(successResponse(settings, '更新项目运行配置成功'));
   } catch (error) {
     next(error);
@@ -1622,7 +1684,7 @@ router.get('/releases/projects/:project/index', async (req, res, next) => {
       renderOfflineHtml(res, req.params.project, runtimeSettings.displayName);
       return;
     }
-    const runtimeConfig = await releaseService.getRuntimeConfig(req.params.project);
+    const runtimeConfig = addRuntimeSettings(await releaseService.getRuntimeConfig(req.params.project), runtimeSettings);
 
     if (!runtimeConfig?.indexUrl) {
       await renderFallbackHtml(res);
@@ -1656,6 +1718,7 @@ router.get('/releases/runtime', async (req, res, next) => {
       return;
     }
     const isProtected = authGateService.shouldProtectProject(project, runtimeSettings);
+    if (rejectCrossOriginRead(req, res, isProtected)) return;
     if (isProtected && !authGateService.hasAuthCookie(req.headers.cookie)) {
       rejectProjectRequest(req, res);
       return;
@@ -1714,6 +1777,7 @@ router.get('/releases/index', async (req, res) => {
       return;
     }
     const isDocumentNavigation = isDocumentNavigationRequest(req);
+    if (rejectCrossOriginRead(req, res, authGateService.shouldProtectProject(project, runtimeSettings))) return;
     if (maybeRedirectToAuth(req, project, runtimeSettings, true)) {
       await renderAuthGateHtml(req, res, project);
       return;
@@ -1811,8 +1875,9 @@ router.get('/*', async (req, res, next) => {
       }
       return;
     }
-    if (authGateService.shouldProtectProject(project, runtimeSettings)
-      && !authGateService.hasAuthCookie(req.headers.cookie)) {
+    const isProtected = authGateService.shouldProtectProject(project, runtimeSettings);
+    if (rejectCrossOriginRead(req, res, isProtected)) return;
+    if (isProtected && !authGateService.hasAuthCookie(req.headers.cookie)) {
       if (servesProjectHtml && prefersHtml(req)) {
         await renderAuthGateHtml(req, res, project);
       } else {
@@ -1920,9 +1985,10 @@ router.get('/*', async (req, res, next) => {
 
     const { response } = await fetchReleaseAssetStream(runtimeConfig, candidatePaths);
 
+    const privateAsset = isProtected || res.locals.isPreview || res.locals.requiresOidc?.(project);
     Object.entries(response.headers).forEach(([key, value]) => {
-      // An authorized preview inherits neither origin storage metadata nor its CORS policy.
-      if (res.locals.isPreview && !PREVIEW_ASSET_HEADERS.has(key.toLowerCase())) return;
+      // No upstream cookies, storage metadata or CORS overrides on protected responses.
+      if (privateAsset && !PRIVATE_ASSET_HEADERS.has(key.toLowerCase())) return;
       if (key.toLowerCase() === 'vary') {
         if (value) res.vary(String(value));
         return;
@@ -1945,6 +2011,9 @@ router.get('/*', async (req, res, next) => {
     );
     if (stableDocument || authGateService.shouldProtectProject(project, runtimeSettings)) {
       applyProjectHtmlCacheHeaders(res, project, runtimeSettings, selection.cacheIsolation);
+    } else if (!explicitVersion && !selection.cacheIsolation && !isFingerprintPath(req.path)) {
+      // A stable URL may serve different bytes after activation or rollback.
+      res.setHeader('Cache-Control', 'public, no-cache');
     }
     response.data.on('error', () => {
       if (!res.headersSent) {

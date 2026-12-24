@@ -218,7 +218,7 @@
   "暂无说明": "No description",
   "参数": "Parameters",
   "绑定": "Add",
-  "这会删除版本记录、运行配置、额外域名、项目脚本配置和 OSS 资源。": "This removes version history, runtime settings, extra domains, project script settings and stored artifacts.",
+  "这会删除版本记录、运行配置、额外域名、项目脚本配置和构建文件。": "This removes version history, runtime settings, extra domains, project script settings and stored artifacts.",
   "关闭删除项目": "Close delete project",
   "删除后不能恢复。脚本库本身不会被删，但当前项目关联的脚本配置会一起移除。": "This cannot be undone. Scripts remain in the shared library, but their settings for this project will be removed.",
   "输入项目名确认": "Enter the project name to confirm",

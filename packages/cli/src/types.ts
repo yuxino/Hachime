@@ -87,6 +87,7 @@ export type OssConfig = {
 };
 
 export type ReservedBuild = {
+  canGuardAccessByBuild?: boolean;
   previewId?: string | null;
   versionLabel?: string | null;
   createdAt?: string;
@@ -126,6 +127,7 @@ export type PresignedUploadBatch = {
 export type ReleaseFinalizePayload = {
   buildInfo: BuildInfo & {
     fileCount: number;
+    manifestRequired?: true;
   };
 };
 

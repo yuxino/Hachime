@@ -131,6 +131,7 @@ describe('Telemetry v2 normalizers and privacy guardrails', () => {
 
 describe('Tracker v2 browser execution', () => {
   function runTracker(options: {
+    pathname?: string;
     search?: string;
     referrer?: string;
     releaseVersion?: number;
@@ -150,7 +151,7 @@ describe('Tracker v2 browser execution', () => {
       getItem: (k: string) => store.get(`ls:${k}`) ?? null,
       setItem: (k: string, v: string) => { store.set(`ls:${k}`, v); },
     };
-    const location = { origin: 'https://site.example', pathname: '/blog/post-1', search: options.search ?? '', protocol: 'https:', hostname: 'site.example' };
+    const location = { origin: 'https://site.example', pathname: options.pathname ?? '/blog/post-1', search: options.search ?? '', protocol: 'https:', hostname: 'site.example' };
     const history = { pushState() {}, replaceState() {} };
     let now = Date.parse('2026-12-20T12:00:00Z');
     const windowObj: any = {
@@ -202,6 +203,20 @@ describe('Tracker v2 browser execution', () => {
       payloads: () => fetch.mock.calls.map((call) => JSON.parse(call[1].body)),
     };
   }
+
+  it('redacts private route parameters, signed URLs and error details before any network request', () => {
+    const ctx = runTracker({pathname: '/reset/privateid'});
+    ctx.windowObj.mofuAnalytics.track('help', 'https://docs.example/invite/privateid');
+    ctx.emitWindow('error', {
+      message: 'Unable to load https://site.example/auth/privateid?code=exampleone for alice@example.test token=exampletwo',
+      filename: 'https://site.example/assets/code.js?key=examplethree#editor',
+      error: { name: 'Error' },
+    });
+    const payloads=ctx.payloads();
+    expect(payloads.map(p=>p.type)).toEqual(['pageview','event','error']);
+    expect(JSON.stringify(payloads)).not.toMatch(/privateid|exampleone|exampletwo|examplethree|alice@|#editor/);
+    expect(payloads[2].error.source).toBe('/assets/code.js');
+  });
 
   it('captures release version, rollout variant, full UTM, sanitized referrerUrl, viewport, color scheme, custom props, engagement and deduplicated errors', () => {
     const ctx = runTracker({

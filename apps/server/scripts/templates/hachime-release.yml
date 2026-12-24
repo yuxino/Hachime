@@ -1,3 +1,6 @@
+# Optional central build integration only. Use the CLI workflow in docs/usage.md
+# for a standalone gateway. Save as .github/workflows/hachime-release.yml on
+# the existing project's protected main branch. See docs/architecture.md.
 name: Hachime candidate release
 run-name: Candidate for ${{ github.sha }}
 
@@ -11,12 +14,12 @@ permissions:
   id-token: write
 
 concurrency:
-  group: mofu-candidate-main
+  group: hachime-candidate-main
   cancel-in-progress: false
 
 jobs:
   candidate:
-    if: github.repository_owner == 'acme-labs' && github.ref == 'refs/heads/main'
+    if: github.event.repository.fork == false && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -28,58 +31,76 @@ jobs:
       # No checkout or stored publishing credentials: Hachime verifies this job's identity.
       - name: Build exact commit and wait for candidate
         env:
-          CI: "true"
+          HACHIME_ADMIN_ORIGIN: ${{ vars.HACHIME_ADMIN_ORIGIN }}
+          HACHIME_CENTRAL_REPOSITORY: ${{ vars.HACHIME_CENTRAL_REPOSITORY }}
+          HACHIME_GITHUB_RELEASE_AUDIENCE: ${{ vars.HACHIME_GITHUB_RELEASE_AUDIENCE }}
         shell: bash
         run: |
           node --input-type=module <<'NODE'
           import { appendFileSync } from 'node:fs';
           import { setTimeout as delay } from 'node:timers/promises';
-          const endpoint = 'https://hachime.example.cn/api/v1/integrations/github-release';
-          const audience = 'https://hachime.example.cn/github-release';
+          const origin = process.env.HACHIME_ADMIN_ORIGIN;
+          if (!origin || !URL.canParse(origin) || new URL(origin).origin !== origin || !origin.startsWith('https://')) {
+            throw new Error('Set HACHIME_ADMIN_ORIGIN to an HTTPS origin without a path or trailing slash.');
+          }
+          const central = process.env.HACHIME_CENTRAL_REPOSITORY || '';
+          if (!/^[a-z0-9-]{1,39}\/[a-z0-9._-]{1,100}$/.test(central) ||
+              !central.startsWith(process.env.GITHUB_REPOSITORY_OWNER + '/') ||
+              ['.', '..'].includes(central.split('/')[1])) {
+            throw new Error('Set HACHIME_CENTRAL_REPOSITORY to the configured owner/repository for this organization.');
+          }
+          const endpoint = origin + '/api/v1/integrations/github-release';
+          const audience = process.env.HACHIME_GITHUB_RELEASE_AUDIENCE || origin + '/github-release';
           async function request(action) {
             const tokenUrl = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
             tokenUrl.searchParams.set('audience', audience);
             const tokenResponse = await fetch(tokenUrl, {
               headers: { Authorization: `Bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` },
-              signal: AbortSignal.timeout(20_000),
+              redirect: 'error', signal: AbortSignal.timeout(20_000),
             });
             if (!tokenResponse.ok) throw new Error(`GitHub identity request failed (${tokenResponse.status})`);
-            const { value: token } = await tokenResponse.json();
+            const token = (await tokenResponse.json().catch(() => null))?.value;
             if (typeof token !== 'string' || !token) throw new Error('Missing GitHub identity');
             const response = await fetch(endpoint, {
               method: 'POST',
               headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
               body: JSON.stringify({ action }),
-              signal: AbortSignal.timeout(90_000),
+              redirect: 'error', signal: AbortSignal.timeout(90_000),
             });
-            const payload = await response.json();
-            if (!response.ok || payload.code !== 0) {
-              throw new Error(`Hachime ${action} failed (${response.status}): ${payload.message || 'See central Actions for details'}`);
+            const payload = await response.json().catch(() => null);
+            if (!response.ok || payload?.code !== 0 || !payload.data) {
+              throw new Error(`Hachime ${action} failed (${response.status}). Check the central workflow before retrying.`);
             }
             return payload.data;
           }
           const deadline = Date.now() + 40 * 60_000;
           let started = false;
-          let linked = false;
+          let linkedRun;
           while (Date.now() < deadline) {
             // Only an explicit busy response is retried. An uncertain dispatch fails visibly.
             const result = await request(started ? 'status' : 'start');
-            if (result.state === 'busy') {
+            if (!started && result.state === 'busy') {
               console.log('Another central build is running; waiting.');
             } else {
               started = true;
-              if (!linked) {
-                if (!/^https:\/\/github\.com\/acme-labs\/mofu-api\/actions\/runs\/[1-9][0-9]*$/.test(result.workflowUrl)) {
-                  throw new Error('Invalid central workflow URL');
-                }
+              const runId = result.workflowRunId;
+              if (typeof runId !== 'string' || !/^[1-9][0-9]*$/.test(runId) ||
+                  result.workflowUrl !== `https://github.com/${central}/actions/runs/${runId}` ||
+                  (linkedRun && linkedRun !== runId)) {
+                throw new Error('Invalid central workflow URL');
+              }
+              if (!['queued', 'in_progress', 'completed'].includes(result.state)) {
+                throw new Error('Unexpected build state. Check the central workflow before retrying.');
+              }
+              if (!linkedRun) {
                 console.log(`Central build: ${result.workflowUrl}`);
                 appendFileSync(process.env.GITHUB_STEP_SUMMARY,
                   `Source: \`${process.env.GITHUB_SHA}\`\n\n[Central build](${result.workflowUrl})\n\n`);
-                linked = true;
+                linkedRun = runId;
               }
-              console.log(`Central build: ${result.state}${result.conclusion ? ` / ${result.conclusion}` : ''}`);
+              console.log(`Central build: ${result.state}`);
               if (result.state === 'completed') {
-                if (result.conclusion !== 'success') throw new Error(`Central build ended: ${result.conclusion || 'unknown'}`);
+                if (result.conclusion !== 'success') throw new Error('Central build ended: check the linked workflow for details.');
                 appendFileSync(process.env.GITHUB_STEP_SUMMARY,
                   'Build and publication completed. Check the candidate and current version in Hachime; build success does not by itself confirm production activation.\n');
                 process.exit(0);

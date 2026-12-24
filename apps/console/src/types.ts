@@ -15,7 +15,7 @@ export interface ReleaseBuild extends ReleaseIdentity {
   id: number;
   project?: string;
   version: number;
-  status: 'pending' | 'uploaded' | 'active' | 'failed';
+  status: 'pending' | 'uploaded' | 'active' | 'failed' | 'deleting';
   failureReason?: string | null;
   ossPrefix?: string;
   publicUrl?: string | null;

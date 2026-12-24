@@ -24,14 +24,14 @@ One Node.js process serves the console and gateway. SQLite and local disk work o
 Use Node.js 22.12 or later. If you downloaded a source archive, start at `npm ci` in its root directory. [Docker Compose](docs/deployment.md#run-with-docker-compose) is also supported.
 
 ```bash
-git clone https://github.com/yuxino/Hachime.git
-cd Hachime
-npm ci
-npm run build
-npm start
+git clone https://github.com/yuxino/Hachime.git &&
+cd Hachime &&
+npm ci &&
+npm run build &&
+HACHIME_BIND_HOST=127.0.0.1 npm start
 ```
 
-Open [localhost:2003](http://localhost:2003) and enter the one-time **Setup Token** from the terminal. For a local trial, keep the storage defaults and leave the root domain blank. Save both tokens shown at the end of setup. You will see them only once.
+Use Bash or zsh in a private terminal. Keep any existing instance and data directory intact. Open [localhost:2003](http://localhost:2003) and enter the one-time **Setup Token** from the terminal. For a local trial, keep the storage defaults and leave the root domain blank. Save both tokens shown at the end of setup. You will see them only once.
 
 | Token | When to use it |
 | --- | --- |
@@ -84,7 +84,7 @@ node packages/cli/dist/cli.js deploy ./demo-site --project demo-site
 node packages/cli/dist/cli.js versions demo-site
 ```
 
-[GitHub Releases](https://github.com/yuxino/Hachime/releases) pairs the source archive with a matching CLI package. Verify either file with `gh attestation verify FILE --repo yuxino/Hachime`. The [npm release](https://www.npmjs.com/package/hachime) provides a global command and ships separately from this source tree. See the [CLI reference](packages/cli/README.md) for version compatibility, flags and CI.
+Use the matching source and CLI attachments only when a signed [GitHub Release](https://github.com/yuxino/Hachime/releases) is available. Verify each with `gh attestation verify FILE --repo yuxino/Hachime --source-ref refs/tags/TAG`, substituting its actual tag. If only a tag exists, build from source as shown above. The [npm release](https://www.npmjs.com/package/hachime) provides a global command and ships separately from this source tree. See the [CLI reference](packages/cli/README.md) for version compatibility, flags and CI.
 
 ## Next steps
 

@@ -429,6 +429,7 @@ export class BootstrapDispatchService {
 
     const response = await fetch(`https://api.github.com/repos/${BOOTSTRAP_OWNER()}/${project}`, {
       method: 'DELETE',
+      redirect: 'error',
       headers: {
         Accept: 'application/vnd.github+json',
         Authorization: `Bearer ${requireGithubToken()}`,

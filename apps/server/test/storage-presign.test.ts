@@ -19,12 +19,13 @@ it.each([
   });
   vi.spyOn(environment, 'getEnvironment').mockReturnValue(env);
   const { urls } = await storageDriverService.createPresignedUploadUrls({
+      previewId: 'a'.repeat(24),
     project: 'docs', version: 3, buildId: 42, ossPrefix: 'fe-build/docs/3/',
     files: [{ path: 'assets/入口.js', contentType: 'application/javascript', cacheControl: 'no-store' }],
   });
   const url = new URL(urls[0].url);
   expect(url.host).toBe(host);
-  expect(decodeURIComponent(url.pathname)).toMatch(/\/fe-build\/docs\/3\/assets\/入口\.js$/);
+  expect(decodeURIComponent(url.pathname)).toMatch(/\/fe-upload\/a{24}\/assets\/入口\.js$/);
   expect(url.searchParams.get('X-Amz-Signature')).toBeTruthy();
   expect(url.searchParams.get('X-Amz-Expires')).toBe('900');
   expect(urls[0].headers).toEqual({ 'Content-Type': 'application/javascript', 'Cache-Control': 'no-store' });

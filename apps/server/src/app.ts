@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { artifactManifest } from './routes/manifest';
 import { loadOidc } from './services/oidc-provider';
+import { isIP } from 'node:net';
 import { createOidcGateway } from './routes/oidc';
 import { gateBrandRouter } from './routes/gate-brand';
 import { trustedProxies } from './config/trusted-proxies';
@@ -18,6 +19,7 @@ import { getEnvironment } from './config/env';
 import { getOrCreateRuntimeSetupToken } from './config/instance-config';
 import { getReleaseRootDomain } from './config/release';
 import { extractHostname } from './utils/project';
+import { ArtifactMismatchError } from './services/release-integrity';
 import { ReleaseStateConflictError } from './config/release-state';
 import { DispatchCorrelationError } from './utils/github-workflow';
 import { createControlPlaneAuth } from './middleware/control-plane-auth';
@@ -249,7 +251,8 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     return;
   }
   if (err instanceof ReleaseStateConflictError) {
-    res.status(err.statusCode).json(errorResponse(err.message, err.statusCode));
+    const data = err instanceof ArtifactMismatchError ? { reason: 'artifact_mismatch' } : null;
+    res.status(err.statusCode).json(errorResponse(err.message, err.statusCode, data));
     return;
   }
   if (err instanceof DispatchCorrelationError) {
@@ -281,11 +284,16 @@ app.use((_req: Request, res: Response) => {
 
 async function startServer() {
   const env = getEnvironment();
+  const host = process.env.HACHIME_BIND_HOST?.trim() || undefined;
+  if (host && !isIP(host)) {
+    throw new Error('HACHIME_BIND_HOST 必须是 IPv4 或 IPv6 地址');
+  }
+  const displayHost = host ? (isIP(host) === 6 ? '[' + host + ']' : host) : 'localhost';
   if (env.setupRequired) {
     const setupToken = getOrCreateRuntimeSetupToken();
     console.log('=====================================================');
     console.log('Hachime 实例尚未初始化，已进入首次启动引导模式');
-    console.log(`请在浏览器打开 http://localhost:${env.port} 完成初始化`);
+    console.log(`请在浏览器打开 http://${displayHost}:${env.port} 完成初始化`);
     console.log(`一次性 Setup Token: ${setupToken}`);
     console.log('=====================================================');
   } else {
@@ -293,9 +301,9 @@ async function startServer() {
     console.log(`服务依赖初始化成功 (db=${env.database.type}, storage=${env.storage.driver})`);
   }
 
-  return app.listen(env.port, () => {
+  return app.listen({ port: env.port, host }, () => {
     console.log(`hachime is running on port ${env.port}`);
-    console.log(`API Base URL: http://localhost:${env.port}/api/v1`);
+    console.log(`API Base URL: http://${displayHost}:${env.port}/api/v1`);
   });
 }
 

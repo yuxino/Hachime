@@ -83,7 +83,15 @@ describe('managed HTML cache policy', () => {
     },
   );
 
-  it.each(['/assets/app.01234567.js', '/assets/style.01234567.css', '/media/demo.m4a'])(
+  it.each(['/media/demo.m4a','/assets/app.js','/assets/style.css','/sw.js','/config.json','/manifest.webmanifest'])(
+    'revalidates a mutable project URL after a release or rollback at %s', async (path) => {
+      response('application/octet-stream');
+      const result = await load(path).expect(200);
+      expect(result.headers['cache-control']).toBe('public, no-cache');
+    },
+  );
+
+  it.each(['/assets/app.01234567.js', '/assets/style.01234567.css', '/assets/index-QkV2xg9Z.js'])(
     'retains immutable resource caching for %s', async (path) => {
       response(path.endsWith('.m4a') ? 'audio/mp4' : 'application/octet-stream');
       expect((await load(path).expect(200)).headers['cache-control']).toBe(IMMUTABLE);

@@ -76,6 +76,20 @@ The storage abstraction supports `local`, `aliyun-oss`, `tencent-cos`, `cloudfla
 - **Custom gate page.** A deployed project named `auth` supplies the HTML returned with `401` responses for protected sites. Hachime injects metadata and the page verifies the shared passcode through the server API.
 - **Optional GitHub integration.** Setting `MOFU_GITHUB_OWNER` enables additional bootstrap and central release workflow integration. It is off when unset and is separate from publishing with the CLI.
 
+**For teams with a central build service**, the following setup replaces the standard `hachime init` workflow. Both use the same workflow path in the source repository. Install only one.
+
+1. `apps/server/.github/workflows/release-project.yml` is a nested reference file. GitHub does not discover it automatically. Review and adapt it in an isolated test repository before installing it as `.github/workflows/release-project.yml` on the protected `main` of your central repository. Keep the `workflow_dispatch` inputs `project` and `source_sha`. Replace the example owner `acme-labs`, central repository `acme-labs/mofu-api`, repository checks, run URLs, API URL and all three release Action references. Pin the Action to `yuxino/Hachime/packages/cli@<reviewed full commit SHA>`.
+2. Set `MOFU_GITHUB_OWNER` and `MOFU_CENTRAL_RELEASE_REPO` (lowercase `owner/repository` under the same owner) on the gateway. Its `MOFU_BOOTSTRAP_GITHUB_TOKEN` reads source repository details and build configuration, dispatches the central workflow and checks run status. Use a separate read-only source checkout credential for the identically named Actions secret in the central repository. Store the Release Token there as `MOFU_RELEASE_TOKEN`. Keep both GitHub credentials and the Release Token out of the source repository.
+3. Register the source repository name as a project in Hachime. Use a non-fork source repository with a protected default branch named `main`. Commit `.mofu-build.json` at its root. The gateway checks the file at the exact source commit and the reference workflow validates the contents. For example, an npm project can use the following file.
+
+```json
+{"schemaVersion":1,"template":"react-ts","nodeVersion":22,"packageManager":"npm","artifactDir":"dist"}
+```
+
+The reference workflow accepts `react-ts`, `vue-ts` or `slidev`, uses Node.js 22 and expects `dist/`. Select `npm`, `pnpm` or `yarn` and keep exactly one matching lockfile at the repository root.
+
+4. Copy `apps/server/scripts/templates/hachime-release.yml` to `.github/workflows/hachime-release.yml` in the source repository. Set trusted Actions variables `HACHIME_ADMIN_ORIGIN` (HTTPS admin origin, no trailing slash) and `HACHIME_CENTRAL_REPOSITORY` (matching the central repository configured on the gateway). The default audience is the admin origin plus `/github-release`. For a custom audience set `HACHIME_GITHUB_RELEASE_AUDIENCE` to match `MOFU_GITHUB_RELEASE_OIDC_AUDIENCE` on the gateway. Verify the full source SHA, reservation and final output on a test run. Check the central run after any timeout before retrying.
+
 ## Boundaries
 
 Hachime hosts static files. It does not run an application backend, server-side rendering or Server Actions on behalf of a site, and its passcode cookie does not authorize APIs belonging to another service.

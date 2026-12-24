@@ -239,6 +239,7 @@ describe('zero-config setup wizard + SQLite + local storage end-to-end', () => {
 
     const { storageDriverService } = await import('../src/services/storage-driver.service');
     const batch = await storageDriverService.createPresignedUploadUrls({
+      previewId: 'a'.repeat(24),
       buildId: 1,
       project: 'cos-demo',
       version: 1,
@@ -248,5 +249,6 @@ describe('zero-config setup wizard + SQLite + local storage end-to-end', () => {
     expect(batch.urls).toHaveLength(1);
     expect(batch.urls[0].url).toContain('cos.ap-guangzhou.myqcloud.com');
     expect(batch.urls[0].url).toContain('X-Amz-Signature=');
+    expect(new URL(batch.urls[0].url).pathname).toBe('/fe-upload/' + 'a'.repeat(24) + '/index.html');
   });
 });

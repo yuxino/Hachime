@@ -1,4 +1,5 @@
 import type { EntityManager, Repository } from 'typeorm';
+import { assertReleaseArtifacts } from './release-integrity';
 import { versionLabel } from '../utils/version-label';
 import {
   ConditionalRolloutValidationError,
@@ -473,6 +474,9 @@ export class ProjectReleasePolicyService {
         policyError('启用条件灰度前必须存在可用的线上稳定版本', 409);
       }
 
+      if (normalizedInput.enabled && candidateBuild) {
+        await assertReleaseArtifacts(candidateBuild, manager);
+      }
       const policy = existingPolicy || policies.create({
         project: normalizedProject,
         revision: 0,
@@ -516,6 +520,7 @@ export class ProjectReleasePolicyService {
         normalizedProject,
       );
       await findStableBuild(releases, normalizedProject, true);
+      await assertReleaseArtifacts(candidateBuild, manager);
       await releases.update(
         { project: normalizedProject, isCurrent: true },
         { isCurrent: false, status: 'uploaded' },

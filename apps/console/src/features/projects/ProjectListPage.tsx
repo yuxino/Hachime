@@ -51,6 +51,7 @@ function projectLabel(project: ProjectOverview, version: number) {
 }
 
 function deliveryNote(project: ProjectOverview, offline: boolean): string | null {
+  if (project.lastBuildStatus === 'deleting') return '待清理';
   if (offline) {
     return project.accessPolicy === 'offline' ? '已下线 · 暂停对外访问' : '已下线 · 自定义域名已停用';
   }

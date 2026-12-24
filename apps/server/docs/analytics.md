@@ -181,6 +181,10 @@ UA 分类补充 GoogleOther（含 Image/Video）、Google-InspectionTool，以�
 
 当前源码的 `src/analytics/public-pages.ts` 默认不附带项目专用公开路径和标题。未列出的路径按隐私规则归一化，历史上的 `:id` 无法恢复。
 
+### 采集前的数据处理
+
+新版浏览器采集器与接收端都会折叠账号、邀请、重置、令牌路径段以及邮箱、长随机串和编码分隔符，页面 URL、点击目标和脚本错误来源均适用。脚本错误消息会过滤常见凭据与链接参数，无法识别所有业务字段。站点不应将个人数据放进 URL、异常消息、事件属性或活动标签。处理仅影响新事件，旧数据需按原保留策略管理，不会自动改写。在不适合收集异常的项目中关闭错误采集。
+
 ## 浏览器唯一编号与跨站轨迹（2026-09-16）
 
 新增行为列 `visitorHash`、`identityHash`、`identityScope`、`clientIp`、`pageUrl`，默认空值；`target` 扩至 2048 字符，并增加 `(identityHash,identityScope,occurredAt)` 索引。部署前用管理员数据库账号运行 `npm run migrate:analytics`，随后 `npm run migrate:analytics:check`。不能只部署新采集器而跳过迁移；运行账号无需 DDL 权限。审核 SQL 见 [身份增量 SQL](sql/2026-09-16-analytics-identity.sql)。旧记录不根据 IP、时间、UA 或相邻记录补造 ID、IP 或 URL，也不合并历史 UV。

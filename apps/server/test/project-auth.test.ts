@@ -134,6 +134,26 @@ describe('project passcode server boundary', () => {
     expect(asset.headers.vary).toContain('Accept-Encoding');
   });
 
+  it('keeps upstream cookies and CORS policies out of protected live assets', async () => {
+    upstream.fetch.mockResolvedValue({
+      data: Readable.from(['<svg></svg>']),
+      headers: {
+        'content-type': 'image/svg+xml',
+        'set-cookie': 'storage-only=private',
+        'access-control-allow-origin': 'https://other.example.com',
+        'access-control-allow-credentials': 'true',
+        'x-storage-debug': 'internal',
+      },
+    });
+    const asset = await request(app).get('/mark.svg').set('Host', 'private.example.com')
+      .set('Cookie', cookie()).expect(200);
+    expect(asset.headers['content-type']).toMatch(/^image\/svg/);
+    expect(asset.headers['cross-origin-resource-policy']).toBe('same-origin');
+    for (const header of ['set-cookie', 'access-control-allow-origin', 'access-control-allow-credentials', 'x-storage-debug']) {
+      expect(asset.headers[header]).toBeUndefined();
+    }
+  });
+
   it('fails closed when gate is disabled or cookie names are duplicated', async () => {
     await request(app).get('/api/v1/auth/session').set('Cookie', `${cookie()}; ${cookie()}`).expect(401);
     vi.spyOn(gate, 'isEnabled').mockReturnValue(false);

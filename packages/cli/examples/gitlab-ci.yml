@@ -10,6 +10,7 @@ build-site:
   script:
     - npm ci --include=dev
     - npm run build
+    - test -f dist/index.html
   artifacts:
     paths: [dist/]
     expire_in: 1 day
@@ -25,6 +26,12 @@ publish-site:
   environment: production
   resource_group: hachime-demo-site
   script:
-    - 'test -n "$HACHIME_API_BASE_URL" && test -n "$HACHIME_RELEASE_TOKEN" || { echo "Set HACHIME_API_BASE_URL and HACHIME_RELEASE_TOKEN for production."; exit 1; }'
-    - npm ci --ignore-scripts --include=dev
-    - ./node_modules/.bin/hachime deploy dist --project demo-site
+    - |
+      case "$HACHIME_API_BASE_URL" in
+        https://*/api/v1) ;;
+        *) echo "Set the production HTTPS API URL ending in /api/v1."; exit 1 ;;
+      esac
+      test -n "$HACHIME_RELEASE_TOKEN" || { echo "Missing production release token."; exit 1; }
+      test -f dist/index.html
+    - env -u HACHIME_RELEASE_TOKEN npm ci --ignore-scripts --include=dev
+    - ./node_modules/.bin/hachime deploy dist --project demo-site --api "$HACHIME_API_BASE_URL"

@@ -423,3 +423,15 @@ it('hides the header live URL before a first activation and rejects non-site lin
   rerender(<ProjectReleaseHeaderSummary overview={currentOverview} runtime={currentRuntime} builds={[build(7, 'active')]} liveUrl="javascript:void(0)" />);
   expect(screen.queryByRole('link')).toBeNull();
 });
+
+it('offers only explicit cleanup recovery when deletion stops midway, even with a cached live build', () => {
+  const retry = vi.fn();
+  render(<ProjectWorkspace {...props({
+    overview: { ...currentOverview, lastBuildStatus: 'deleting' },
+    onPublish: vi.fn(), onResumeCleanup: retry,
+  })} />);
+  expect(screen.getByRole('status').textContent).toContain('待清理');
+  expect(screen.queryByRole('button', { name: /发布新版本|灰度|回滚|切换到/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '继续清理' }));
+  expect(retry).toHaveBeenCalledTimes(1);
+});

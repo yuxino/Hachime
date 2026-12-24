@@ -7,6 +7,7 @@ import {
   normalizeReleaseProject,
   normalizeReleaseRequestKey,
 } from '../config/release';
+import { ReleaseStateConflictError } from '../config/release-state';
 import { BuildRelease } from '../entities/build-release.entity';
 import type { ProjectBuildMode } from '../entities/project-release-policy.entity';
 import {
@@ -70,6 +71,7 @@ function buildCompatibleReservationInfo(
 ): Record<string, unknown> {
   const sanitized = { ...(buildInfo || {}) };
   delete sanitized.releaseRequestKey;
+  delete sanitized.stagedUpload;
   delete sanitized.previewId;
   delete sanitized.legacyPreview;
   delete sanitized.activationModeSnapshot;
@@ -131,6 +133,12 @@ export class ReleaseReservationService {
 
       transaction = await beginReleaseTransaction(queryRunner, this.lockTimeoutSeconds);
       const repository = queryRunner.manager.getRepository(BuildRelease);
+      const cleanup = await repository.findOne({
+        where: { project, status: 'deleting' }, select: { status: true },
+      });
+      if (cleanup?.status === 'deleting') {
+        throw new ReleaseStateConflictError('项目存储待清理，请先重试删除，再发布新版本。');
+      }
       const existingRelease = await repository.findOne({
         where: { project, requestKey },
         ...getPessimisticWriteLockOption(queryRunner.manager),

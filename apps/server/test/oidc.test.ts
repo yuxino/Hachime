@@ -200,6 +200,16 @@ describe('project OIDC with a simulated issuer', () => {
     const { remap, read } = fixture();
     remap();
     await read().expect(403);
+    await read().set('Host', 'SORA-STG.EXAMPLE.ORG:443').expect(403);
+  });
+
+  it('invalidates an existing browser session on gateway restart with unchanged policy', async () => {
+    const before = fixture();
+    const login = await before.begin();
+    const session = cookie(await login().expect(303), '__Host-hachime_oidc');
+    await before.read(session).expect(200);
+    const after = fixture();
+    await after.read(session).expect(401);
   });
   it('rejects unsafe providers, empty group policies and implicit activation', () => {
     for (const patch of [

@@ -216,10 +216,11 @@ describe('server gate selection', () => {
     upstream.mockReset();
     vi.mocked(getGateBrand).mockReset();
     vi.spyOn(authGateService, 'hasAuthCookie').mockReturnValue(false);
-    vi.spyOn(projectRuntimeConfigService, 'getResolvedConfig').mockResolvedValue({
-      routingMode: 'history', indexFile: 'index.html', assetPrefixes: [], accessPolicy: 'passcode',
+    vi.spyOn(projectRuntimeConfigService, 'getResolvedConfig').mockImplementation(async project => ({
+      routingMode: 'history', indexFile: 'index.html', assetPrefixes: [],
+      accessPolicy: project === 'auth' ? 'public' : 'passcode',
       displayName: null, description: null,
-    });
+    }));
     vi.spyOn(rolloutRequestService, 'select');
     vi.spyOn(scriptConfigService, 'getEnabledProjectScripts').mockResolvedValue([]);
     vi.spyOn(releaseService, 'getRuntimeConfig').mockResolvedValue({

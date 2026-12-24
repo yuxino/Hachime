@@ -18,12 +18,14 @@ export function readProjectListState(search: string) {
 }
 
 export function isProjectOffline(project: ProjectOverview) {
+  if (project.lastBuildStatus === 'deleting') return true;
   if (project.accessPolicy === 'offline') return true;
   if (project.domainCount != null && project.domainCount > 0 && project.enabledDomainCount === 0) return true;
   return false;
 }
 
 export function projectNeedsAttention(project: ProjectOverview) {
+  if (project.lastBuildStatus === 'deleting') return true;
   if (isProjectOffline(project)) return false;
   return project.currentVersion == null || project.currentStatus === 'failed' ||
     project.currentStatus === 'pending' || ['failed', 'pending'].includes(project.lastBuildStatus || '') ||
