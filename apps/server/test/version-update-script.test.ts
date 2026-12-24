@@ -8,7 +8,7 @@ import { validateHtmlSnippet } from '../src/utils/html-snippet-validator';
 const html = readFileSync(resolve(process.cwd(), 'scripts/library/version-update.html'), 'utf8');
 const source = html.replace(/^<script>\s*|\s*<\/script>\s*$/g, '');
 
-async function render(languages?: string[], language?: string) {
+async function render(languages?: string[], language?: string, variant = 'stable') {
   const callbacks: Record<string, (event: any) => void> = {};
   const shadow = {
     innerHTML: '',
@@ -22,7 +22,7 @@ async function render(languages?: string[], language?: string) {
     navigator: { languages, language },
     window: { location: { href: 'https://example.test/page', reload: () => { reloads++; } } },
     document: {
-      querySelector: (selector: string) => selector.startsWith('meta') ? { content: '1' } : null,
+      querySelector: (selector: string) => selector.startsWith('meta') ? { content: selector.includes('rolloutVariant') ? variant : '1' } : null,
       createElement: () => host,
       body: { appendChild() {} },
       readyState: 'complete', visibilityState: 'visible', addEventListener() {},
@@ -35,6 +35,12 @@ async function render(languages?: string[], language?: string) {
 }
 
 describe('injected update notice language', () => {
+  it.each(['candidate', 'preview'])('ignores the live version on a %s page', async (variant) => {
+    const page = await render(['en'], 'en', variant);
+    expect(page.$('.notice')).toHaveLength(0);
+    expect(page.reloads()).toBe(0);
+  });
+
   it.each(['zh', 'zh-CN', 'zh-TW', 'zh-HK', 'ZH-hant'])('uses Chinese for primary %s', async (locale) => {
     const { $, host } = await render([locale, 'en-US'], 'en-US');
     expect($('.message').text()).toBe('页面有更新啦');

@@ -1,5 +1,13 @@
 <script>
-(() => {
+(function install() {
+  // In a head placement the release metadata can follow this script.
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', install, { once: true });
+    return;
+  }
+  // HEAD probes follow the live release and cannot identify a new candidate.
+  const variant = document.querySelector('meta[name="mofu:rolloutVariant"]')?.content;
+  if (variant === 'candidate' || variant === 'preview') return;
   // One controller per page, even when the script is injected more than once.
   const key = '__mofuVersionUpdate';
   if (window[key]) return;

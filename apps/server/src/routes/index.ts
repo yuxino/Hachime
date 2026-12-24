@@ -358,7 +358,7 @@ async function fetchProjectHtml(
   }
 
   htmlContent = injectProjectAnalytics(
-    injectMetaIntoHtml(htmlContent, buildRuntimeMetaPayload(project, runtimeConfig)),
+    injectMetaIntoHtml(htmlContent, { ...buildRuntimeMetaPayload(project, runtimeConfig), rolloutVariant: trackerOptions?.rolloutVariant }),
     project,
     { releaseVersion: runtimeConfig.version, ...trackerOptions },
   );
@@ -398,7 +398,7 @@ async function fetchReleaseHtml(
       }
 
       htmlContent = injectProjectAnalytics(
-        injectMetaIntoHtml(htmlContent, buildRuntimeMetaPayload(project, runtimeConfig)),
+        injectMetaIntoHtml(htmlContent, { ...buildRuntimeMetaPayload(project, runtimeConfig), rolloutVariant: trackerOptions?.rolloutVariant }),
         project,
         { releaseVersion: runtimeConfig.version, ...trackerOptions },
       );
@@ -1691,7 +1691,10 @@ router.get('/releases/index', async (req, res) => {
       const htmlResult = await fetchHtmlWithStableFallback(
         selection,
         isDocumentNavigation,
-        (selectedRuntime) => fetchProjectHtml(project, selectedRuntime),
+        (selectedRuntime, variant) => fetchProjectHtml(project, selectedRuntime, {
+          rolloutVariant: version !== undefined ? 'preview' : variant,
+          config: runtimeSettings.analyticsConfig,
+        }),
       );
       if (!htmlResult.htmlContent || !htmlResult.runtimeConfig) {
         applyRolloutCookie(res, rolloutFallbackCookieAction(selection));

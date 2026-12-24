@@ -645,6 +645,7 @@ describe('public rollout routes', () => {
       expect.objectContaining({ responseType: 'text' }),
     );
     expect(response.headers['x-release-version']).toBe('8');
+    expect(response.text).toContain('name="mofu:rolloutVariant" content="candidate"');
     const setCookie = response.headers['set-cookie']?.join(';') || '';
     expect(setCookie).toContain('__Host-mofu_rollout=candidate-cookie');
     expect(setCookie).toContain('Path=/');
@@ -680,6 +681,7 @@ describe('public rollout routes', () => {
       expect.objectContaining({ responseType: 'text' }),
     );
     expect(response.headers['x-release-version']).toBe('8');
+    expect(response.text).toContain('name="mofu:rolloutVariant" content="candidate"');
     expect(response.headers['cache-control']).toBe('private, no-store, max-age=0');
     expect(response.headers['clear-site-data']).toBeUndefined();
   });
