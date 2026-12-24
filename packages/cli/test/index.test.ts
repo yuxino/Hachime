@@ -1010,15 +1010,21 @@ describe('mofu CLI presigned upload & management commands', () => {
     }
   });
 
-  it('deploys a local directory via presigned URLs without any OSS credentials and tags deploySource=cli', async () => {
+  it.each([
+    ['./dist', 'dist'],
+    ['./site/dist', path.join('site', 'dist')],
+    ['../private-runner/dist', 'dist'],
+  ])('deploys %s via presigned URLs without OSS credentials or external parent directories', async (inputDir, label) => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mofu-cli-deploy-'));
     const configPath = path.join(tempDir, 'mofu-config.json');
-    const siteDir = path.join(tempDir, 'dist');
+    const workspace = path.join(tempDir, 'workspace');
+    await fs.mkdir(workspace);
+    const siteDir = path.resolve(workspace, inputDir);
     await fs.mkdir(path.join(siteDir, 'assets'), { recursive: true });
     await fs.writeFile(path.join(siteDir, 'index.html'), '<h1>Hello AI</h1>', 'utf8');
     await fs.writeFile(path.join(siteDir, 'assets', 'app.js'), 'console.log(1)', 'utf8');
 
-    const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
+    const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(workspace);
     process.env.MOFU_CONFIG_PATH = configPath;
     delete process.env.MOFU_RELEASE_TOKEN;
     delete process.env.OSS_ACCESS_KEY_ID;
@@ -1127,11 +1133,14 @@ describe('mofu CLI presigned upload & management commands', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     try {
-      await runReleaseWorkflow(['deploy', './dist', '--project', 'ai-artifact', '--pass', 'on']);
+      await runReleaseWorkflow(['deploy', inputDir, '--project', 'ai-artifact', '--pass', 'on']);
       const endpoints = fetchMock.mock.calls.map(([url]) => String(url));
       expect(endpoints.findIndex(url => url.endsWith('/runtime-settings'))).toBeLessThan(
         endpoints.findIndex(url => url.endsWith('/finalize')),
       );
+      expect(reserveBodies[0]?.buildInfo).toMatchObject({ artifactDir: label });
+      const finalize = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/finalize'));
+      expect(JSON.parse(String(finalize?.[1]?.body)).buildInfo.artifactDir).toBe(label);
       expect(putCalls).toHaveLength(3); // index.html + assets/app.js + meta.json
       expect(reserveBodies[0]?.buildInfo?.deploySource).toBe('cli');
       expect(
