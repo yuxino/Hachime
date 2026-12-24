@@ -1,3 +1,4 @@
+import { locale, useLocale } from './i18n/locale';
 import { lazy, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -466,6 +467,7 @@ type AppProps = {
 };
 
 function App({ adminAuthRequired = true }: AppProps) {
+  const language = useLocale();
   const location = useLocation();
   const navigate = useNavigate();
   const navigateWorkspace = useCallback((path: string, options?: NavigateOptions) => {
@@ -3264,7 +3266,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                     description={capabilities.databaseType === 'sqlite'
                       ? '当前实例使用 SQLite。访问统计需要 MySQL 8 和统计表，站点发布与回滚可正常使用。'
                       : '请先安装统计表，再设置 ANALYTICS_ENABLED=true 并重启服务。'}
-                    action={<a href="https://github.com/yuxino/Hachime/blob/main/docs/deployment.zh-CN.md" target="_blank" rel="noreferrer" className="mofu-btn-ghost h-10 px-4">查看配置指南 <ArrowUpRight size={15} /></a>}
+                    action={<a href={`https://github.com/yuxino/Hachime/blob/main/docs/deployment${language === 'en' ? '' : '.zh-CN'}.md`} target="_blank" rel="noreferrer" className="mofu-btn-ghost h-10 px-4">查看配置指南 <ArrowUpRight size={15} /></a>}
                   />
                 </div>
               ) : isAnalyticsView ? (
@@ -5026,7 +5028,7 @@ function formatDate(value: string | null | undefined) {
     return '-';
   }
 
-  return new Intl.DateTimeFormat('zh-CN', {
+  return new Intl.DateTimeFormat(locale(), {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',

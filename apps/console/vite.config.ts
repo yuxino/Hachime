@@ -1,3 +1,4 @@
+import { consoleI18n } from './scripts/i18n.mjs'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { fileURLToPath } from 'node:url'
@@ -11,6 +12,7 @@ export default defineConfig({
   define: process.env.VITEST ? { 'import.meta.env.VITE_GITHUB_ORG': JSON.stringify('acme-labs') } : undefined,
   base: buildPublicBaseUrl ? `${buildPublicBaseUrl.replace(/\/$/, '')}/` : '/',
   plugins: [
+    consoleI18n(),
     react(),
     {
       name: 'verify-monaco-sanitizer',

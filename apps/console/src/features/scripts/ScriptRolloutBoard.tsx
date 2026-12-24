@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import { AlertTriangle, Loader2, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useState } from 'react';
 import ScriptChangeReviewContent from './ScriptChangeReviewContent';
@@ -77,7 +78,7 @@ function compareRows(left: ScriptRolloutRow, right: ScriptRolloutRow) {
     return left.effectiveEnabled ? -1 : 1;
   }
 
-  return left.displayName.localeCompare(right.displayName, 'zh-CN');
+  return left.displayName.localeCompare(right.displayName, locale());
 }
 
 function ParameterState({ row }: { row: ScriptRolloutRow }) {

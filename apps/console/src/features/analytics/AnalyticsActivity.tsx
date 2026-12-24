@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import { useState } from 'react';
 import { ArrowRight, ChevronDown } from 'lucide-react';
 import type { BehaviorReport } from './behavior-types';
@@ -20,7 +21,7 @@ export function AnalyticsActivity({ activity, kind, onKind, page, onPage, onVisi
   return <div className="mt-4">
     <div aria-label="按访问行为查看记录" className="grid grid-cols-2 gap-x-4 border-y border-edge/15 sm:grid-cols-4">
       {options.map(([value, label, count]) => <button key={value} type="button" aria-pressed={kind === value} onClick={() => onKind(value)} className={`min-h-20 border-b-2 py-3 text-left ${kind === value ? 'border-ink' : 'border-transparent text-ink/60 hover:text-ink'}`}>
-        <span className="block text-xs">{label}</span><strong className="mt-1 block text-xl font-semibold tabular-nums">{count.toLocaleString('zh-CN')}<span className="ml-1 text-xs font-normal text-ink/50">次</span></strong>
+        <span className="block text-xs">{label}</span><strong className="mt-1 block text-xl font-semibold tabular-nums">{count.toLocaleString(locale())}<span className="ml-1 text-xs font-normal text-ink/50">次</span></strong>
       </button>)}
     </div>
     <section aria-label="看了什么内容" className="mt-5">

@@ -1,3 +1,4 @@
+import { useLocale } from '../i18n/locale';
 import { memo, useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { Maximize2, Minimize2, Search, Wand2 } from 'lucide-react';
 import { useState } from 'react';
@@ -130,6 +131,7 @@ function ScriptCodeEditor({
   value,
   onChange,
 }: ScriptCodeEditorProps) {
+  useLocale();
   const { resolved } = useThemePreference();
   const instance = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const [expanded, setExpanded] = useState(false);

@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import { useId, useState } from 'react';
 import { ArrowDown, ArrowUpRight, ChevronRight, Search } from 'lucide-react';
 import type { AnalyticsBreakdown as BreakdownData, AnalyticsBreakdownMetric, AnalyticsDimension } from '../../types';
@@ -72,7 +73,7 @@ export function AnalyticsBreakdown({ title, eyebrow, help, headerExtra, descript
                   {source ? <span className="relative shrink-0 text-ink/65"><SourceMark value={row.value} /></span> : <AnalyticsIdentity dimension={dimension} value={row.value} />}
                   <span className={`relative min-w-0 flex-1 pr-1 text-xs ${active ? 'font-semibold text-ink' : 'text-ink/80'} ${dimension === 'path' ? 'font-mono text-[11px]' : ''}`} title={row.value}>
                     <span className="block truncate">{source ? source.name : dimensionValue(dimension, row.value, country)}</span>
-                    {metric === 'uv' && row.uniqueVisitors == null && row.pageViews > 0 ? <span className="block text-[10px] text-ink/50">{row.pageViews.toLocaleString('zh-CN')} PV · 暂无 UV</span> : null}
+                    {metric === 'uv' && row.uniqueVisitors == null && row.pageViews > 0 ? <span className="block text-[10px] text-ink/50">{row.pageViews.toLocaleString(locale())} PV · 暂无 UV</span> : null}
                     {source?.host && source.host !== source.name ? <span className="block truncate text-[10px] text-ink-tertiary">{source.host}</span> : null}
                   </span>
                   <span className="relative shrink-0 font-mono text-xs font-medium tabular-nums text-ink">{distributionLabel(row, metric)}</span>

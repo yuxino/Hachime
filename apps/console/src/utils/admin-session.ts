@@ -98,3 +98,13 @@ export function invalidateAdminSession(expectedToken?: string | null, storage?: 
 
   return true;
 }
+
+// The browser rejects some pasted characters before it can send an HTTP request.
+export function canSendAccessKey(value: string) {
+  try {
+    new Headers({ Authorization: `Bearer ${value}` });
+    return true;
+  } catch {
+    return false;
+  }
+}

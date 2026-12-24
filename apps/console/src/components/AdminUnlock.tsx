@@ -1,3 +1,5 @@
+import { LanguageToggle } from '../i18n/LanguageToggle';
+import { useLocale, formError } from '../i18n/locale';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Eye, EyeOff, KeyRound, Loader2 } from 'lucide-react';
@@ -9,6 +11,7 @@ import {
   clearAdminToken,
   getAdminToken,
   invalidateAdminSession,
+  canSendAccessKey,
   saveAdminToken,
 } from '../utils/admin-session';
 
@@ -23,6 +26,7 @@ type AdminUnlockProps = {
 };
 
 export default function AdminUnlock({ children }: AdminUnlockProps) {
+  useLocale();
   const queryClient = useQueryClient();
   const [state, setState] = useState<UnlockState>('checking');
   const [authRequired, setAuthRequired] = useState(true);
@@ -42,7 +46,6 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
     const attemptedToken = getAdminToken();
     const verificationId = verificationIdRef.current + 1;
     verificationIdRef.current = verificationId;
-    setShowToken(false);
     setState('checking');
     setError(null);
     const deadline = window.setTimeout(() => {
@@ -145,6 +148,7 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setShowToken(false);
     setError(null);
 
     if (!token.trim()) {
@@ -152,6 +156,10 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
       return;
     }
 
+    if (!canSendAccessKey(token.trim())) {
+      setError('密钥含有浏览器无法发送的字符，请检查后重新输入。');
+      return;
+    }
     if (!saveAdminToken(token)) {
       setError('无法保存管理员密钥，请允许本站使用会话存储后重试。');
       return;
@@ -167,8 +175,8 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
   if (state === 'checking') {
     return (
       <main className="mofu-shell relative flex min-h-[100svh] items-center justify-center px-4 py-10 text-ink">
-        <div className="fixed right-4 top-4 z-10">
-          <ThemeToggle variant="icon" />
+        <div className="fixed right-4 top-4 z-10 flex items-center gap-1">
+          <LanguageToggle /><ThemeToggle variant="icon" />
         </div>
         <div className="flex flex-col items-center gap-4" role="status">
           <div className="flex h-20 w-20 items-center justify-center rounded-3xl border border-edge/10 bg-panel p-2 shadow-[var(--sheet-shadow)]">
@@ -185,8 +193,8 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
 
   return (
     <main className="mofu-shell relative flex min-h-[100svh] flex-col items-center justify-center px-4 py-12 text-ink">
-      <div className="fixed right-4 top-4 z-10">
-        <ThemeToggle variant="icon" />
+      <div className="fixed right-4 top-4 z-10 flex items-center gap-1">
+        <LanguageToggle /><ThemeToggle variant="icon" />
       </div>
 
       <div className="w-full max-w-[400px]">
@@ -208,7 +216,7 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
             <div className="space-y-4 p-6">
               <div role="alert" className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3">
                 <p className="text-sm font-medium text-warning-text">暂时无法验证</p>
-                <p className="mt-1 break-words text-sm leading-6 text-warning-text">{error}</p>
+                <p className="mt-1 break-words text-sm leading-6 text-warning-text">{formError(error)}</p>
               </div>
               <div className="flex flex-wrap justify-end gap-2">
                 <button
@@ -262,7 +270,7 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
               </label>
               {error ? (
                 <p id="admin-token-error" role="alert" className="text-sm leading-6 text-danger-text">
-                  {error}
+                  {formError(error)}
                 </p>
               ) : null}
               <button

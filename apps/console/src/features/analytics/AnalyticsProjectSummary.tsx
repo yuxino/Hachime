@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import type { AnalyticsBreakdownMetric, ProjectOverview } from '../../types';
 import { ArrowUpRight } from 'lucide-react';
 import { getProjectLivePage } from '../../utils/project-preview';
@@ -13,7 +14,7 @@ export function AnalyticsProjectSummary({ data, overviews, metric, stale, onOpen
   onOpen: (project: string) => void;
 }) {
   const rows = data.projects.filter((project) => project.project.toLowerCase() !== 'mofu' && (project.pageViews > 0 || project.previousPageViews > 0));
-  rows.sort((a, b) => (metricValue(b, metric) ?? -1) - (metricValue(a, metric) ?? -1) || (a.displayName || a.project).localeCompare(b.displayName || b.project, 'zh-CN'));
+  rows.sort((a, b) => (metricValue(b, metric) ?? -1) - (metricValue(a, metric) ?? -1) || (a.displayName || a.project).localeCompare(b.displayName || b.project, locale()));
   return <section id="analytics-projects" className="analytics-section analytics-project-summary" aria-labelledby="analytics-project-summary-title">
     <header className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
       <h2 id="analytics-project-summary-title" className="text-sm font-semibold">各项目表现</h2>

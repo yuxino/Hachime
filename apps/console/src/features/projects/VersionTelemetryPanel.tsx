@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import { useQuery } from '@tanstack/react-query';
 import { AlertCircle, Activity, RefreshCw } from 'lucide-react';
 import { getAnalyticsQuality } from '../../utils/api';
@@ -45,7 +46,7 @@ export function VersionTelemetryPanel({
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-edge/10 pb-3">
         <div>
           <h3 className="text-sm font-semibold text-ink">v{version} 近 30 天线上表现</h3>
-          <p className="mt-0.5 text-xs text-ink-tertiary">UTC {range.from} 至 {range.to}，含该版本所有分组。{engagementDefinition}</p>
+          <p className="mt-0.5 text-xs text-ink-tertiary">UTC {range.from} 至 {range.to}，含该版本所有分组。{engagementDefinition()}</p>
         </div>
         <button type="button" onClick={() => void query.refetch()} disabled={query.isFetching} aria-label="刷新版本表现" className="mofu-icon-button">
           <RefreshCw className={`h-3.5 w-3.5 ${query.isFetching ? 'animate-spin' : ''}`} />
@@ -63,7 +64,7 @@ export function VersionTelemetryPanel({
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-lg border border-edge/10 bg-canvas p-3">
               <dt className="text-[11px] text-ink-tertiary">版本访问 (PV)</dt>
-              <dd className="mt-1 font-mono text-lg font-semibold tabular-nums">{data.engagement.pageViews.toLocaleString('zh-CN')}</dd>
+              <dd className="mt-1 font-mono text-lg font-semibold tabular-nums">{data.engagement.pageViews.toLocaleString(locale())}</dd>
             </div>
             <div className="rounded-lg border border-edge/10 bg-canvas p-3">
               <dt className="text-[11px] text-ink-tertiary">平均活跃停留</dt>

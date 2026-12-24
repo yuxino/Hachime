@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import type { AnalyticsReleaseComparisonReport, AnalyticsReleaseVariantMetrics } from '../../types';
@@ -35,11 +36,11 @@ function VariantColumn({
         </div>
         {highlightWarning ? (
           <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-            <span>{metrics.pageViews.toLocaleString('zh-CN')} PV</span>
+            <span>{metrics.pageViews.toLocaleString(locale())} PV</span>
             <StatusBadge tone="danger" dot>异常偏高</StatusBadge>
           </div>
         ) : metrics.pageViews > 0 ? (
-          <StatusBadge tone="neutral">{metrics.pageViews.toLocaleString('zh-CN')} PV</StatusBadge>
+          <StatusBadge tone="neutral">{metrics.pageViews.toLocaleString(locale())} PV</StatusBadge>
         ) : (
           <StatusBadge tone="neutral">{metrics.errorOccurrences ? '暂无浏览量' : '暂无样本'}</StatusBadge>
         )}

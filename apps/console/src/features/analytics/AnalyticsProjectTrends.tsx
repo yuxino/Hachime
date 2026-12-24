@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import { Select } from '../../components/ui/Select';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { useRef } from 'react';
@@ -62,7 +63,7 @@ export function AnalyticsProjectTrends({
   );
   projects.sort((a, b) => {
     const names =
-      (a.displayName || a.project).localeCompare(b.displayName || b.project, 'zh-CN') ||
+      (a.displayName || a.project).localeCompare(b.displayName || b.project, locale()) ||
       a.project.localeCompare(b.project);
     if (sort === 'name') return ascending ? names : -names;
     const av =

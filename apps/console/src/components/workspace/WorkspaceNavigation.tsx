@@ -1,3 +1,5 @@
+import { LanguageToggle } from '../../i18n/LanguageToggle';
+import { useLocale } from '../../i18n/locale';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowUpRight, BarChart3, Code2, Command, FolderKanban, LockKeyhole, Pin, Search, X } from 'lucide-react';
 import { ThemeToggle } from '../ui/ThemeToggle';
@@ -78,6 +80,7 @@ const sections = [
 ] as const;
 
 export function WorkspaceNavigation({ active, selectedProject, projects, pinnedProjects = [], recentProjects = [], scripts = [], scriptCount, activeCiCount = 0, domain, mobileVisible, onNavigate, onOpenCiActivity, onLock }: Props) {
+  useLocale();
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState(0);
@@ -198,6 +201,7 @@ export function WorkspaceNavigation({ active, selectedProject, projects, pinnedP
         <ThemeToggle variant="segmented" className="w-full" />
         <div className="flex items-center justify-between gap-2 px-1">
           <p className="min-w-0 truncate font-mono text-[11px] text-ink-secondary">{domain || (typeof window !== 'undefined' ? window.location.host : '')}</p>
+          <LanguageToggle />
           {onLock ? <button type="button" onClick={onLock} aria-label="锁定工作区" title="锁定工作区" className="mofu-icon-button h-7 w-7"><LockKeyhole className="h-3.5 w-3.5" /></button> : null}
         </div>
       </footer>
@@ -227,6 +231,7 @@ export function WorkspaceNavigation({ active, selectedProject, projects, pinnedP
         <footer className="flex items-center justify-between gap-2 border-t border-edge/10 bg-canvas/60 px-4 py-2.5 text-xs text-ink-secondary">
           <span className="hidden sm:block">↑ ↓ 选择 <span className="mx-2">·</span> Enter 打开 <span className="mx-2">·</span> Esc 关闭</span>
           <span className="min-w-0 truncate font-mono sm:hidden">{domain || window.location.host}</span>
+          <LanguageToggle className="xl:hidden" />
           {onLock && <button type="button" aria-label="锁定当前会话" onClick={() => { close(); onLock(); }} className="mofu-btn-ghost min-h-11 shrink-0 px-3 xl:hidden"><LockKeyhole size={14} />锁定</button>}
         </footer>
       </div>

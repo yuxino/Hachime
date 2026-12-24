@@ -1,8 +1,9 @@
+import { numberFormatter } from '../../i18n/locale';
 import type { AnalyticsBreakdownMetric, AnalyticsDashboard } from '../../types';
 import type { AnalyticsProjectTrend, AnalyticsProjectTrends } from './project-trends-types';
 import { uvValue } from './analytics-uv';
 
-export const number = new Intl.NumberFormat('zh-CN');
+export const number = numberFormatter();
 export const metricName = (metric: AnalyticsBreakdownMetric) => (metric === 'uv' ? '独立浏览器 UV' : '浏览量 PV');
 type PeriodCounts = Pick<
   AnalyticsProjectTrend,

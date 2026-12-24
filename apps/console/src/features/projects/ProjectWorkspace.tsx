@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import { useState, type ReactNode } from 'react';
 import {
   Activity,
@@ -1008,7 +1009,7 @@ function defaultFormatTimestamp(value: string | null | undefined) {
   if (!value) return '-';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('zh-CN', {
+  return new Intl.DateTimeFormat(locale(), {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',

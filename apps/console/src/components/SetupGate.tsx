@@ -1,6 +1,8 @@
+import { LanguageToggle } from '../i18n/LanguageToggle';
+import { useLocale, formError } from '../i18n/locale';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, Check, ChevronDown, Database, HardDrive, KeyRound, Loader2, Terminal } from 'lucide-react';
-import { saveAdminToken } from '../utils/admin-session';
+import { canSendAccessKey, saveAdminToken } from '../utils/admin-session';
 import { CopyValue } from './ui/CopyValue';
 import { ThemeToggle } from './ui/ThemeToggle';
 
@@ -36,6 +38,7 @@ async function readStatus(signal: AbortSignal, allowLegacy = false): Promise<Sta
 }
 
 export default function SetupGate({ children }: { children: ReactNode }) {
+  useLocale();
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<Status | null>(null);
   const [failed, setFailed] = useState(false);
@@ -51,6 +54,7 @@ export default function SetupGate({ children }: { children: ReactNode }) {
 
   if (status && !status.setupRequired) return <>{children}</>;
   if (!status) return <main className="mofu-shell grid min-h-svh place-content-center gap-4 text-center text-sm text-ink-secondary">
+    <LanguageToggle className="fixed right-4 top-4" />
     {failed ? <>
       <p role="alert">无法获取实例状态，请检查网络或服务是否已启动。</p>
       <button type="button" className="mofu-btn-ghost mx-auto h-10 px-4" onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>重新连接</button>
@@ -111,6 +115,10 @@ function SetupForm({ status, onDone }: { status: Status; onDone: () => void }) {
     const value = (name: string) => String(form.get(name) || '').trim();
     const token = value('setupToken');
     if (!token) { setError('请粘贴启动日志中的 Setup Token。'); return; }
+    if (!canSendAccessKey(token) || !canSendAccessKey(value('adminToken'))) {
+      setError('密钥含有浏览器无法发送的字符，请检查后重新输入。');
+      return;
+    }
     setPending(true);
     setError('');
     try {
@@ -158,7 +166,7 @@ function SetupForm({ status, onDone }: { status: Status; onDone: () => void }) {
           <span className="text-[23px] font-bold tracking-[-.05em]">hachime<span className="text-ink-tertiary">.</span></span>
           <span className="ml-2 hidden border-l border-edge/15 pl-4 font-mono text-xs text-ink-secondary sm:block">{window.location.host}</span>
         </div>
-        <ThemeToggle variant="icon" />
+        <div className="flex items-center gap-1"><LanguageToggle /><ThemeToggle variant="icon" /></div>
       </header>
       <div className="grid overflow-hidden rounded-[22px] border border-edge/10 bg-panel shadow-[var(--sheet-shadow)] md:grid-cols-[292px_minmax(0,1fr)]">
         <aside className="flex flex-col justify-between gap-5 border-b border-edge/10 bg-canvas p-6 sm:p-8 md:border-b-0 md:border-r">
@@ -233,7 +241,7 @@ function SetupForm({ status, onDone }: { status: Status; onDone: () => void }) {
                   </div>
                 </details>
               </fieldset>
-              {error && <p role="alert" className="mt-4 text-sm leading-6 text-danger-text">{error}</p>}
+              {error && <p role="alert" className="mt-4 text-sm leading-6 text-danger-text">{formError(error)}</p>}
               {uncertain
                 ? <button type="button" disabled={pending} className="mofu-btn-primary mt-5 h-11 w-full" onClick={() => void recheck()}>{pending ? '正在核对…' : '核对初始化状态'}</button>
                 : <button type="submit" disabled={pending} className="mofu-btn-primary mt-5 h-11 w-full">{pending ? <><Loader2 size={16} className="animate-spin" />正在初始化…</> : <>初始化并生成密钥 <ArrowRight size={16} /></>}</button>}

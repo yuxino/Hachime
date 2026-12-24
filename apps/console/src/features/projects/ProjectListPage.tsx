@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import { useState, type ReactNode } from 'react';
 import { AlertCircle, ArrowUpRight, BarChart3, ChevronLeft, ChevronRight, FlaskConical, FolderKanban, FolderUp, GitBranch, LayoutGrid, List, LockKeyhole, Pin, PowerOff, RefreshCw, Search } from 'lucide-react';
 import type { ProjectOverview } from '../../types';
@@ -113,7 +114,7 @@ export function ProjectListPage(props: Props) {
         </button>)}
       </div>
       {props.analyticsEnabled !== false && hasRecentMetrics && <button type="button" onClick={props.onAllAnalytics} className="flex items-center gap-2 text-xs text-ink-secondary hover:text-ink">
-        近 7 天访问 <strong className="tabular-nums">{recentTotalPv.toLocaleString('zh-CN')}</strong>
+        近 7 天访问 <strong className="tabular-nums">{recentTotalPv.toLocaleString(locale())}</strong>
         {missingErrors ? <span>异常数据不可用</span> : recentTotalErrors > 0 && <span className="text-danger-text" title="近 7 个 UTC 自然日">{recentTotalErrors} 错误</span>}<ArrowUpRight size={14} />
       </button>}
       <div className="flex flex-wrap items-center gap-2">
@@ -215,7 +216,7 @@ export function ProjectListPage(props: Props) {
                   aria-label={`${name} 近 7 天 ${recent.pageViews} 浏览，查看统计`}
                 >
                   <Sparkline values={recent.daily} width={44} height={14} />
-                  <span className="whitespace-nowrap font-mono tabular-nums">{recent.pageViews.toLocaleString('zh-CN')} PV</span>
+                  <span className="whitespace-nowrap font-mono tabular-nums">{recent.pageViews.toLocaleString(locale())} PV</span>
                   {recent.errorCount != null && recent.errorCount > 0 ? (
                     <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-danger-text">
                       <AlertCircle className="h-3 w-3" />{recent.errorCount}
@@ -223,7 +224,7 @@ export function ProjectListPage(props: Props) {
                   ) : null}
                 </button>
               ) : null}
-              {project.lastBuildAt ? <time dateTime={project.lastBuildAt} className="text-xs tabular-nums text-ink-secondary">{new Date(project.lastBuildAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time> : null}
+              {project.lastBuildAt ? <time dateTime={project.lastBuildAt} className="text-xs tabular-nums text-ink-secondary">{new Date(project.lastBuildAt).toLocaleString(locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time> : null}
             </div>
           </div>
           <div className="mofu-project-actions flex flex-wrap items-center justify-end gap-0.5">

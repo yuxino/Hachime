@@ -128,7 +128,7 @@ export default function ReleaseConfirmationDialog({
           ) : null}
           <label className="block">
             <span className="mb-2 block text-sm font-medium text-ink">
-              输入 {versionLabel} 确认
+              {`输入 ${versionLabel} 确认`}
             </span>
             <input
               ref={inputRef}

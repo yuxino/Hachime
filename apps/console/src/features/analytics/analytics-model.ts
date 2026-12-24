@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import { describeReferrer } from './analytics-source';
 import type { AnalyticsBreakdownMetric, AnalyticsDashboard, AnalyticsDashboardFilters, AnalyticsDimension } from '../../types';
 import { chineseCity, chineseSubdivision } from './analytics-geography';
@@ -147,18 +148,18 @@ const numericRegions: Record<string, string> = { '11': 'BJ', '12': 'TJ', '13': '
 const names: Record<string, string> = { unknown: '未知', other: '其他 / 合并记录', direct: '来源未知', internal: '站内访问', desktop: '电脑', mobile: '手机', tablet: '平板', bot: '自动程序', chrome: 'Chrome', safari: 'Safari', firefox: 'Firefox', edge: 'Edge', opera: 'Opera', samsung: 'Samsung Internet', windows: 'Windows', macos: 'macOS', ios: 'iOS', android: 'Android', linux: 'Linux', chromeos: 'ChromeOS' };
 export function dimensionValue(dimension: AnalyticsDimension, value: string, country?: string) {
   if (dimension === 'referrer' && /^(utm_source|ref|android-app):/.test(value)) return describeReferrer(value).name;
-  if (dimension === 'city' && value !== 'unknown' && value !== 'other') return chineseCity(value, country);
+  if (dimension === 'city' && value !== 'unknown' && value !== 'other') return locale() === 'en' ? value : chineseCity(value, country);
   if (value === '/:other') return '其他页面 / 合并记录';
   if (value === 'ZZ' && dimension === 'country') return '未知地区';
   if (names[value] && (['unknown', 'other'].includes(value) || ['device', 'browser', 'os', 'referrer'].includes(dimension))) return names[value];
   if (dimension === 'region') {
     const normalized = /^CN-\d{2}$/.test(value) && numericRegions[value.slice(3)] ? `CN-${numericRegions[value.slice(3)]}` : value;
-    const translated = regions[normalized] || chineseSubdivision(normalized);
+    const translated = regions[normalized] || (locale() === 'en' ? undefined : chineseSubdivision(normalized));
     return translated ? `${translated} · ${value}` : value;
   }
   try {
-    if (dimension === 'country') return new Intl.DisplayNames(['zh-CN'], { type: 'region' }).of(value) || value;
-    if (dimension === 'language') return new Intl.DisplayNames(['zh-CN'], { type: 'language' }).of(value) || value;
+    if (dimension === 'country') return new Intl.DisplayNames([locale()], { type: 'region' }).of(value) || value;
+    if (dimension === 'language') return new Intl.DisplayNames([locale()], { type: 'language' }).of(value) || value;
   } catch { /* Preserve unrecognized server codes exactly. */ }
   return value;
 }

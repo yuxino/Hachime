@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import { useQuery } from '@tanstack/react-query';
 import { AlertCircle, Gauge } from 'lucide-react';
 import type { AnalyticsDashboardFilters } from '../../types';
@@ -52,11 +53,11 @@ export function AnalyticsQualityPanel({
 
   return (
     <div className="space-y-5 py-4" aria-label="体验与质量报告">
-      <p className="text-xs leading-5 text-ink-secondary">按 UTC 自然日汇总，北京时间每天 08:00 换日。{engagementDefinition}</p>
+      <p className="text-xs leading-5 text-ink-secondary">按 UTC 自然日汇总，北京时间每天 08:00 换日。{engagementDefinition()}</p>
       <section aria-label="页面参与度">
         <header className="mb-2.5 flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-ink">阅读参与度</h2>
-          <span className="font-mono text-[11px] text-ink-tertiary">{data.engagement.engagementSamples.toLocaleString('zh-CN')} 条样本</span>
+          <span className="font-mono text-[11px] text-ink-tertiary">{data.engagement.engagementSamples.toLocaleString(locale())} 条样本</span>
         </header>
         <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           <div className="rounded-xl border border-edge/10 bg-canvas/55 px-3.5 py-3">
@@ -138,7 +139,7 @@ export function AnalyticsQualityPanel({
                 {data.pages.slice(0, 20).map((page) => (
                   <tr key={page.path} className="hover:bg-canvas/70">
                     <td className="max-w-xs truncate px-4 py-2.5 font-mono text-ink" title={page.path}>{page.path}</td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">{page.pageViews.toLocaleString('zh-CN')}</td>
+                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">{page.pageViews.toLocaleString(locale())}</td>
                     <td className="px-4 py-2.5 text-right font-mono tabular-nums text-ink-secondary">{formatDuration(page.avgActiveDurationMs)}</td>
                     <td className="px-4 py-2.5 text-right font-mono tabular-nums text-ink-secondary">
                       {page.avgScrollDepth != null ? `${page.avgScrollDepth}%` : '—'}
@@ -165,7 +166,7 @@ export function AnalyticsQualityPanel({
               {data.viewports.map((item) => (
                 <div key={item.bucket} className="flex items-center justify-between gap-2">
                   <span className="text-ink-secondary">{VIEWPORT_LABELS[item.bucket] || item.bucket}</span>
-                  <span className="font-mono tabular-nums text-ink">{item.pageViews.toLocaleString('zh-CN')} PV</span>
+                  <span className="font-mono tabular-nums text-ink">{item.pageViews.toLocaleString(locale())} PV</span>
                 </div>
               ))}
             </div>
@@ -176,7 +177,7 @@ export function AnalyticsQualityPanel({
               {data.colorSchemes.map((item) => (
                 <div key={item.scheme} className="flex items-center justify-between gap-2">
                   <span className="text-ink-secondary">{SCHEME_LABELS[item.scheme] || item.scheme}</span>
-                  <span className="font-mono tabular-nums text-ink">{item.pageViews.toLocaleString('zh-CN')} PV</span>
+                  <span className="font-mono tabular-nums text-ink">{item.pageViews.toLocaleString(locale())} PV</span>
                 </div>
               ))}
             </div>

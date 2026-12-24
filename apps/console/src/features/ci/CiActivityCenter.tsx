@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import {
   useEffect,
   useId,
@@ -841,7 +842,7 @@ function LogPanel({
         </button>
       </header>
 
-      {logs.error && logs.available !== null ? <p role="alert" className="border-b border-edge/15 px-3 py-2 text-xs leading-5 text-danger-text">更新失败，保留上次日志{logs.fetchedAt ? `（截至 ${new Date(logs.fetchedAt).toLocaleString('zh-CN')}）` : ''}：{logs.error}</p> : null}
+      {logs.error && logs.available !== null ? <p role="alert" className="border-b border-edge/15 px-3 py-2 text-xs leading-5 text-danger-text">更新失败，保留上次日志{logs.fetchedAt ? `（截至 ${new Date(logs.fetchedAt).toLocaleString(locale())}）` : ''}：{logs.error}</p> : null}
       {logs.loading && logs.available === null ? (
         <p className="flex min-h-24 items-center justify-center gap-2 px-3 py-5 text-xs text-ink/40">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />

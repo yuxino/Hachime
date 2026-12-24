@@ -1,4 +1,5 @@
-const count = new Intl.NumberFormat('zh-CN');
+import { numberFormatter } from '../../i18n/locale';
+const count = numberFormatter();
 
 export function uvValue(value: number | null | undefined, complete?: boolean) {
   if (value == null) return '—';

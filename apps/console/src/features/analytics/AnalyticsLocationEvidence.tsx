@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import { ArrowUpRight } from 'lucide-react';
 import { analyticsTimestamp } from './analytics-model';
 import type { ClientIpEvidence, GeoEvidence } from './behavior-types';
@@ -16,7 +17,7 @@ function validIp(ip: string | null): ip is string {
 }
 export function AnalyticsIpWhoisLink({ ip, compact = false, iconOnly = false }: { ip: string | null; compact?: boolean; iconOnly?: boolean }) {
   if (!validIp(ip)) return null;
-  const link = <a className={iconOnly ? 'analytics-icon' : 'inline-flex min-h-11 items-center underline underline-offset-4'} href={`https://ipwho.is/${encodeURIComponent(ip)}?lang=zh-CN&fields=ip,success,country_code,region,city,connection`} target="_blank" rel="noopener noreferrer" aria-label="在 ipwho.is 核对这个 IP" title={iconOnly ? '在 ipwho.is 核对这个 IP' : undefined}>
+  const link = <a className={iconOnly ? 'analytics-icon' : 'inline-flex min-h-11 items-center underline underline-offset-4'} href={`https://ipwho.is/${encodeURIComponent(ip)}?lang=${locale()}&fields=ip,success,country_code,region,city,connection`} target="_blank" rel="noopener noreferrer" aria-label="在 ipwho.is 核对这个 IP" title={iconOnly ? '在 ipwho.is 核对这个 IP' : undefined}>
     {iconOnly ? <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" /> : '在 ipwho.is 核对这个 IP'}
   </a>;
   return iconOnly ? link : <p>{link}{!compact && <HelpTip label="IP 核对链接说明">查询记录中的完整 IP，不自动检测当前出口；查询结果可能随时间变化。</HelpTip>}</p>;

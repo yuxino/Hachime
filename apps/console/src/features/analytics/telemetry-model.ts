@@ -2,7 +2,7 @@ import type { AnalyticsDashboardFilters, AnalyticsQualityReport } from '../../ty
 import { DIMENSION_LABELS, FILTER_KEYS, rangeForDays } from './analytics-model';
 import { validTarget } from './behavior-model';
 
-export const engagementDefinition = '按参与度样本计算。跳出指只浏览一页、没有交互且前台停留不足 10 秒。';
+export const engagementDefinition = () => '按参与度样本计算。跳出指只浏览一页、没有交互且前台停留不足 10 秒。';
 
 export function utcRangeForDays(days: number) {
   return rangeForDays(days, new Date(), 'UTC');

@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import type { ScriptLibrary } from '../../types';
 
 export const DEFAULT_SCRIPT_CATEGORY = '其他';
@@ -85,5 +86,5 @@ export function compareScriptCategories(left: string, right: string): number {
     if (rightIndex === -1) return -1;
     return leftIndex - rightIndex;
   }
-  return left.localeCompare(right, 'zh-CN');
+  return left.localeCompare(right, locale());
 }

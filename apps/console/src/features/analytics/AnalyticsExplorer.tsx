@@ -117,7 +117,7 @@ export function AnalyticsExplorer({
     if (node?.showModal) node.showModal();
     else node?.setAttribute('open', '');
     node
-      ?.querySelector<HTMLButtonElement>('[aria-label="关闭访问详情"]')
+      ?.querySelector<HTMLButtonElement>('[data-close-explorer]')
       ?.focus({ preventScroll: true });
     return () => {
       node?.close?.();
@@ -168,7 +168,7 @@ export function AnalyticsExplorer({
             <h2 className="min-w-0 flex-1 truncate text-base font-semibold" title={title}>{label(steps.at(-1)!.dimension, steps.at(-1)!.value)}</h2>
             <HelpTip label="详情统计说明">汇总包含机器人，行为分析排除采集时已识别的机器人。各项目分别去重，同一浏览器跨项目或跨页面可重复出现，各项 UV 不能相加。地区为 IP 归属，不代表实际位置。</HelpTip>
             <button type="button" className="analytics-icon" disabled={refreshing} onClick={() => void relatedRefresh.refresh()} aria-label="刷新详情"><RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} /></button>
-            <button type="button" className="analytics-icon" aria-label="关闭访问详情" onClick={onClose}><X className="h-4 w-4" /></button>
+            <button type="button" className="analytics-icon" data-close-explorer aria-label="关闭访问详情" onClick={onClose}><X className="h-4 w-4" /></button>
           </div>
           <nav aria-label="访问详情路径" className="flex items-center gap-x-2 overflow-x-auto whitespace-nowrap text-xs leading-7 text-ink/55">
             <button type="button" className="underline underline-offset-4" onClick={onClose}>总览</button>

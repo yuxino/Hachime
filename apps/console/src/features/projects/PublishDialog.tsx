@@ -1,3 +1,4 @@
+import { canSendAccessKey } from '../../utils/admin-session';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, ArrowUpRight, Check, FolderUp, GitBranch, Loader2, Terminal, X } from 'lucide-react';
 import { CopyValue } from '../../components/ui/CopyValue';
@@ -71,6 +72,7 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
     if (!valid || (duplicate && !unconfirmed) || busy || !folder || method !== 'folder') return;
     const token = String(new FormData(event.currentTarget).get('releaseToken') || '').trim();
     if (!token) { setError('请输入发布密钥。'); return; }
+    if (!canSendAccessKey(token)) { setError('密钥含有浏览器无法发送的字符，请检查后重新输入。'); return; }
     setError('');
     setBusy(true);
     if (!unconfirmed) setProgress(null);

@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import { ArrowDown, ChevronDown, ChevronRight, Plus, Search, X } from 'lucide-react';
 import { useState } from 'react';
 import type { ScriptLibrary, ScriptUsageSummary } from '../../types';
@@ -39,7 +40,7 @@ export default function ScriptLibraryTable({ scripts, usageSummaries = [], query
     if (filter === 'all') return true;
     if (!usage) return true;
     return filter === 'active' ? usage.enabledProjectCount > 0 : filter === 'inactive' ? usage.enabledProjectCount === 0 : usage.overriddenProjectCount > 0;
-  }).sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name, 'zh-CN') : (Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.name.localeCompare(b.name, 'zh-CN')));
+  }).sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name, locale()) : (Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.name.localeCompare(b.name, locale())));
   const groups = groupScriptsByCategory(visible);
   const reset = () => { onQueryChange?.(''); onFilterChange?.('all'); onCategoryChange?.(''); };
   return <section className="flex h-full min-h-0 flex-col bg-panel text-ink" aria-label="共享脚本列表">
@@ -67,7 +68,7 @@ export default function ScriptLibraryTable({ scripts, usageSummaries = [], query
               <button type="button" onClick={() => onSelectScript(script, 'rollout')} aria-label={`查看 ${script.name} 的生效范围`} className="text-left text-sm"><span className="mr-2 text-xs text-ink/70 lg:hidden">启用项目</span>{usage?.enabledProjectCount ?? '未知'}</button>
               <span className="text-sm text-ink/70"><span className="mr-2 text-xs text-ink/70 lg:hidden">项目覆盖</span>{usage?.overriddenProjectCount ?? '未知'}</span>
               <button type="button" onClick={() => onSelectScript(script, 'rollout')} className="text-left text-xs text-ink/70 underline decoration-ink/20 underline-offset-4">{script.scriptVariables?.length ? `${script.scriptVariables.length} 项 · 查看配置` : '无需参数'}</button>
-              <time dateTime={script.updatedAt} className="text-xs text-ink/70">{Number.isNaN(Date.parse(script.updatedAt)) ? '更新时间未知' : new Date(script.updatedAt).toLocaleDateString('zh-CN')}</time>
+              <time dateTime={script.updatedAt} className="text-xs text-ink/70">{Number.isNaN(Date.parse(script.updatedAt)) ? '更新时间未知' : new Date(script.updatedAt).toLocaleDateString(locale())}</time>
             </article>;
           }) : null}</section>)}
       </div>}

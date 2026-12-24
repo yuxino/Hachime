@@ -1,3 +1,4 @@
+import { locale } from '../i18n/locale';
 import type { ProjectOverview } from '../types';
 
 export type ProjectStatusFilter = 'all' | 'healthy' | 'attention' | 'offline';
@@ -41,6 +42,6 @@ export function sortProjects(projects: readonly ProjectOverview[], sort: Project
       const time = (Date.parse(b.lastBuildAt || '') || 0) - (Date.parse(a.lastBuildAt || '') || 0);
       if (time) return time;
     }
-    return (a.displayName || a.project).localeCompare(b.displayName || b.project, 'zh-CN') || a.project.localeCompare(b.project);
+    return (a.displayName || a.project).localeCompare(b.displayName || b.project, locale()) || a.project.localeCompare(b.project);
   });
 }

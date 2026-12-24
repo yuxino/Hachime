@@ -1,3 +1,4 @@
+import { numberFormatter } from '../../i18n/locale';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { AnalyticsBreakdownMetric } from '../../types';
@@ -12,7 +13,7 @@ export type ChartSeries = {
 };
 const strokes = ['rgb(var(--ink))', 'rgb(var(--ink) / 0.62)', 'rgb(var(--ink) / 0.42)', 'rgb(var(--ink) / 0.25)'];
 const dashes = ['', '7 4', '2 4', '10 3 2 3'];
-const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
+const compact = numberFormatter({ notation: 'compact', maximumFractionDigits: 1 });
 
 export function AnalyticsChart({
   dates,

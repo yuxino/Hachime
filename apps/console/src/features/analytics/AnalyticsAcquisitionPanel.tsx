@@ -1,3 +1,4 @@
+import { locale } from '../../i18n/locale';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, Globe2, Link2, Smartphone } from 'lucide-react';
@@ -104,7 +105,7 @@ export function AnalyticsAcquisitionPanel({
                   </div>
                 </div>
                 <div className="flex items-center gap-3 font-mono tabular-nums text-ink-secondary">
-                  <span>{item.pageViews.toLocaleString('zh-CN')} PV</span>
+                  <span>{item.pageViews.toLocaleString(locale())} PV</span>
                   <span className="text-ink-tertiary">{item.entries} 入口</span>
                 </div>
               </div>
@@ -134,7 +135,7 @@ export function AnalyticsAcquisitionPanel({
                     <td className="px-4 py-2.5 font-medium text-ink">{row.source}</td>
                     <td className="px-4 py-2.5 text-ink-secondary">{row.medium}</td>
                     <td className="px-4 py-2.5 font-mono text-ink-secondary">{row.campaign}</td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">{row.pageViews.toLocaleString('zh-CN')}</td>
+                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">{row.pageViews.toLocaleString(locale())}</td>
                     <td className="px-4 py-2.5 text-right font-mono tabular-nums text-ink-tertiary">{row.entries}</td>
                   </tr>
                 ))}
@@ -173,7 +174,7 @@ export function AnalyticsAcquisitionPanel({
                     <Globe2 className="h-3 w-3" />查看访客
                   </button>
                 ) : null}
-                <StatusBadge tone="neutral">{row.pageViews.toLocaleString('zh-CN')} PV</StatusBadge>
+                <StatusBadge tone="neutral">{row.pageViews.toLocaleString(locale())} PV</StatusBadge>
               </div>
             </div>
           ))}
