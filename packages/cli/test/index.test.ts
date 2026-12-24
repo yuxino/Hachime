@@ -28,7 +28,7 @@ import {
 } from '../src/index.js';
 
 const originalEnv = { ...process.env };
-const EXPECTED_HARDENED_ACTION_SHA = '1b85f8729a5a8db72b79815283538228fcccbebb';
+const EXPECTED_HARDENED_ACTION_SHA = '978c92dcea49f4c29a2fcc612a47623597f7d88e';
 const EXPECTED_HARDENED_ACTION_REFERENCE =
   `uses: yuxino/Hachime/packages/cli@${EXPECTED_HARDENED_ACTION_SHA}`;
 
@@ -529,6 +529,7 @@ describe('release API contract', () => {
     expect(payload).toEqual({
       buildInfo: {
         ...buildInfo,
+        manifestRequired: true,
         fileCount: 12,
       },
     });

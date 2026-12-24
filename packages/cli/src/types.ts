@@ -127,6 +127,7 @@ export type PresignedUploadBatch = {
 export type ReleaseFinalizePayload = {
   buildInfo: BuildInfo & {
     fileCount: number;
+    manifestRequired?: true;
   };
 };
 

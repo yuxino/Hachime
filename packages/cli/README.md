@@ -13,14 +13,14 @@
 
 ## 验证发布包
 
-从 [GitHub Releases](https://github.com/yuxino/Hachime/releases) 选择与网关一致的版本。下载同一发布中的 CLI 安装包，使用 GitHub CLI 验证构建来源，再安装。下面以 0.2.0 为例，校验失败时请停止安装并检查文件和版本。
+仅在 [GitHub Releases](https://github.com/yuxino/Hachime/releases) 已提供对应网关版本的签名附件时，才下载配套的 CLI 安装包。只有标签、未公开发布或缺少签名附件时，请按上文从同一份源码构建。下面以 0.2.1 为例，验签失败请停止安装并检查文件和版本。
 
 ```bash
-gh attestation verify hachime-0.2.0.tgz --repo yuxino/Hachime --source-ref refs/tags/v0.2.0 &&
-npm install --save-dev --save-exact ./hachime-0.2.0.tgz
+gh attestation verify hachime-0.2.1.tgz --repo yuxino/Hachime --source-ref refs/tags/v0.2.1 &&
+npm install --ignore-scripts --save-dev --save-exact ./hachime-0.2.1.tgz
 ```
 
-使用 `npx --no-install hachime --help` 查看本地命令。团队需要重复安装时，将安装包和锁文件一同纳入版本管理。源码包可用相同的验签命令核对，只需把文件名换为 `Hachime-v0.2.0.zip`。
+使用 `npx --no-install hachime --help` 查看本地命令。团队需要重复安装时，将安装包和锁文件一同纳入版本管理。源码包可用相同的验签命令核对，只需把文件名换为 `Hachime-v0.2.1.zip`。
 
 ## 登录与首次发布
 
@@ -35,8 +35,8 @@ hachime login --api http://localhost:2003/api/v1
 进入站点项目目录，构建并上传。首次发布默认公开。
 
 ```bash
-npm run build
-hachime deploy dist --project demo-site
+npm run build &&
+hachime deploy dist --project demo-site &&
 hachime versions demo-site
 ```
 
@@ -64,9 +64,11 @@ hachime versions demo-site
 | `--project` 或 `-p` | 指定小写项目名。`deploy` 省略时依次参考 `.hachime.json` 的 `project`、GitLab 或 GitHub 仓库名、`package.json` 的名称和当前目录名。自动化中请明确传入。 |
 | `--dir` 或 `-d` | 指定产物目录，路径相对当前工作目录解析。也可以直接用位置参数。 |
 | `--no-index-check` | 跳过 `index.html` 检查，适用于已经配置其他入口的项目。 |
-| `--pass on`、`--pass off`、`--pass offline` | 需要两枚密钥。`on` 和 `offline` 在上传后、确认前应用，`off` 在确认成功后应用。策略覆盖整个项目，包括旧版本。 |
+| `--pass on`、`--pass off`、`--pass offline` | 需要两枚密钥。`on` 和 `offline` 在上传后、确认前应用，只有本次版本上线后，网关支持版本校验且确认该版本仍在线，`off` 才解除保护。策略覆盖整个项目，包括旧版本。 |
 
 直接 `deploy` 时未指定目录会优先选 `dist/`，含构建脚本的项目缺少 `dist/` 时会停止。无构建脚本时可自动选用含 `index.html` 的当前目录。若确定当前目录仅含公开文件，可以显式指定 `hachime deploy .`。`deploy --build` 默认使用 `dist/`，其他输出位置请显式指定。CLI 跳过符号链接、`node_modules` 和除 `.well-known` 以外的隐藏路径。发布前仍应核对文件列表，避免上传整个源码目录。
+
+`--build` 只向构建子进程传递运行必需的环境、常见公开配置（如 `CI`、`NODE_ENV`、`VITE_*` 和 `NEXT_PUBLIC_*`）及上面三项发布参数。含 `TOKEN`、`SECRET` 等敏感字样的配置名会被过滤。需要其他自定义配置时，先独立构建，再用 `hachime deploy dist --project demo-site` 上传。环境过滤无法阻止同一用户运行的脚本读取本机文件，只构建受信任的项目。
 
 ### 连接中断
 
@@ -111,10 +113,10 @@ hachime versions demo-site
 1. 在 Hachime 源码根目录运行 `npm ci`。进入**站点仓库**，用下列命令打包并锁定同一份 CLI。替换第一行的路径，确保 `vendor/` 里只有一个版本的 Hachime 包。
 
    ```bash
-   HACHIME_SRC=/绝对路径/Hachime
-   mkdir -p vendor
-   npm pack "$HACHIME_SRC/packages/cli" --pack-destination "$PWD/vendor"
-   npm install --save-dev --save-exact ./vendor/hachime-*.tgz
+   HACHIME_SRC=/绝对路径/Hachime &&
+   mkdir -p vendor &&
+   npm pack "$HACHIME_SRC/packages/cli" --pack-destination "$PWD/vendor" &&
+   npm install --ignore-scripts --save-dev --save-exact ./vendor/hachime-*.tgz &&
    cp -n node_modules/hachime/examples/gitlab-ci.yml .gitlab-ci.yml
    ```
 
@@ -128,17 +130,19 @@ CLI 识别 [GitLab 预定义变量](https://docs.gitlab.com/ci/variables/predefi
 
 ### GitHub Actions
 
-在站点仓库运行 `npm install --save-dev --save-exact hachime` 并提交锁文件。GitHub Actions 在 `npm ci`、`npm run build` 之后执行以下步骤。
+按上节第 1 步打包并安装配套 CLI，跳过复制 GitLab 文件。使用[完整工作流示例](https://hachime.yuxino.cn/docs/zh/actions.html)，把发布密钥限定在发布步骤。超时后先在控制台确认提交和版本状态，再决定是否重试。直接重跑 GitHub 作业可能创建另一个构建。
 
-```yaml
-- name: Publish to Hachime
-  run: npx --no-install hachime deploy dist --project demo-site
-  env:
-    HACHIME_API_BASE_URL: ${{ vars.HACHIME_API_BASE_URL }}
-    HACHIME_RELEASE_TOKEN: ${{ secrets.HACHIME_RELEASE_TOKEN }}
+如果构建需要预留版本和资源地址，安装配套 CLI 后运行下面的命令。两种工作流选其一，避免重复发布。
+
+```sh
+npx --no-install hachime init --project demo-site --dir dist
 ```
 
-构建时需要最终资源地址的项目，也可以运行 `hachime init --dir dist`，生成 `.github/workflows/hachime-release.yml` 和 `package.json` 的 `release` 脚本。模板用 `reserve`、`release` 和 `fail-pending` 管理分步发布，默认面向 `main` 分支。生成前可设置 `HACHIME_GITHUB_ACTION` 指向自己审查过的 Action 提交。提交前检查工作流的分支、构建命令、产物目录、密钥作用域和 [Action 引用](https://github.com/yuxino/Hachime/blob/main/packages/cli/action.yml)。
+检查 `.github/workflows/hachime-release.yml` 和 `package.json` 的 `release` 脚本。`--project` 同时固定 `reserve`、`release`、`fail-pending` 和新生成的本地脚本目标。省略时，工作流取 GitHub 仓库名，本地 `deploy` 根据项目配置推断。已有脚本保留时请核对目标。有 `build` 脚本时，新生成的 `npm run release` 会先预留再构建，否则直接上传指定目录。
+
+模板仅用于非派生仓库的受保护 `main`，要求 `package-lock.json`、`npm run build` 和产物入口 `index.html`。Runner 预留时需已有 Node.js 20 或更高版本，项目构建默认用 Node.js 22，仓库变量 `HACHIME_BUILD_NODE_VERSION` 可指定其他版本，最低 20。设置变量 `HACHIME_API_BASE_URL` 和密钥 `HACHIME_RELEASE_TOKEN`。
+
+预留、上传和失败处理步骤接收发布密钥。所有步骤共用同一台 Runner，须审查提交、工作流、构建脚本和依赖。若需替换默认的 [Action](https://github.com/yuxino/Hachime/blob/main/packages/cli/action.yml)，在生成前用 `HACHIME_GITHUB_ACTION` 指向审查过的完整提交号。不要提交或改写 `.release-build.json`。预留文件在构建期间被替换时，工作流停止上传和失败回写。若中断或取消，请先在控制台核实原提交和预留状态。
 
 [MIT License](https://github.com/yuxino/Hachime/blob/main/LICENSE)
 
@@ -154,6 +158,10 @@ hachime versions demo-site
 ```
 
 A release such as `spring-27 · pv-38c0187a4d` shows a tag or short commit and a random selector. Open private previews from the console. A bare `pv-` URL may return 404. The CLI never issues share links.
+
+`deploy --build` passes runtime essentials, common public settings and `BUILD_VERSION`, `RELEASE_PROJECT` and `BUILD_PUBLIC_BASE_URL` to the build. Names suggesting credentials are filtered. For custom settings, build separately, then run `hachime deploy dist --project demo-site`. Scripts can read files accessible to the same user. `--pass off` requires a gateway that can verify this build is still live after activation.
+
+To reserve before building on GitHub, install the matching CLI in the site and run `npx --no-install hachime init --project demo-site --dir dist`. Review the selected project, `release` script and pinned Action. Use a protected `main` with trusted code and dependencies. Reservation, publication and failure handling receive the Release Token and share a runner with the build. Use Node.js 20 or newer. `HACHIME_BUILD_NODE_VERSION` selects the project runtime, which defaults to 22. See the [GitHub Actions guide](https://hachime.yuxino.cn/docs/en/actions.html).
 
 Choose **one** operation after checking the project and target.
 

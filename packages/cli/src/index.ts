@@ -60,7 +60,7 @@ export function resolveGithubActionRef(env: NodeJS.ProcessEnv = process.env): st
   return value;
 }
 
-export const HARDENED_ACTION_SHA = '1b85f8729a5a8db72b79815283538228fcccbebb';
+export const HARDENED_ACTION_SHA = '978c92dcea49f4c29a2fcc612a47623597f7d88e';
 
 const VALID_COMMANDS = new Set<CliCommand>([
   'release',
@@ -1185,6 +1185,7 @@ export function buildFinalizePayload(buildInfo: BuildInfo, fileCount: number): R
   return {
     buildInfo: {
       ...buildInfo,
+      manifestRequired: true,
       fileCount,
     },
   };
@@ -1386,7 +1387,7 @@ async function reserveBuild(runtime: Runtime, buildInfo: BuildInfo, requestKey: 
     body: JSON.stringify({
       project: runtime.project,
       requestKey,
-      buildInfo,
+      buildInfo: { ...buildInfo, manifestRequired: true },
     }),
   });
 
