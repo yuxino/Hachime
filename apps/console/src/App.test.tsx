@@ -588,7 +588,14 @@ describe('App admin session controls', () => {
     expect(screen.getByRole('button', { name: /版本分配中.*Run #773/ }).getAttribute('aria-pressed')).toBe('true');
   });
 
-  it.each([true, false])('loads the selected preview manifest only with administrator authentication (%s)', async (adminAuthRequired) => {
+  it.each([
+    { adminAuthRequired: true, entry: 'version' },
+    { adminAuthRequired: false, entry: 'version' },
+    { adminAuthRequired: true, entry: 'project' },
+    { adminAuthRequired: true, entry: 'missing' },
+  ])('loads the selected preview manifest only with administrator authentication ($adminAuthRequired, $entry)', async ({ adminAuthRequired, entry }) => {
+    let finishCi!: () => void;
+    const pendingCi = new Promise<void>(resolve => { finishCi = resolve; });
     const previewId = 'bf431bc7150123456789abcd';
     const candidate = {
       id: 4, project: 'sora', version: 4, status: 'uploaded', isCurrent: false,
@@ -599,6 +606,10 @@ describe('App admin session controls', () => {
     const endpoint = '/api/v1/releases/projects/sora/builds/version/' + previewId;
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
+      if (entry === 'project' && url.endsWith('/ci/tasks')) await pendingCi;
+      if (entry === 'missing' && url === endpoint + '/manifest') {
+        return Response.json({ code: 404, message: 'Not found' }, { status: 404 });
+      }
       let data: unknown = [];
       if (url.endsWith('/releases/projects/overview')) data = [{
         project: 'sora', displayName: 'Sora', currentVersion: 3, currentStatus: 'active',
@@ -615,11 +626,26 @@ describe('App admin session controls', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={['/projects/sora/versions/' + previewId]}><App adminAuthRequired={adminAuthRequired} /></MemoryRouter>
+        <MemoryRouter initialEntries={[entry === 'project' ? '/projects/sora' : '/projects/sora/versions/' + previewId]}>
+          <App adminAuthRequired={adminAuthRequired} />
+          <NavigationProbe />
+        </MemoryRouter>
       </QueryClientProvider>,
     );
     const panel = within(await screen.findByRole('region', { name: 'Dawn 构建产物' }));
-    if (adminAuthRequired) {
+    if (entry === 'project') {
+      expect(screen.getByTestId('current-path').textContent).toBe('/projects/sora');
+      expect(panel.queryByText('逐项产物清单不可用')).toBeNull();
+      expect(panel.getByText('正在读取产物清单')).toBeTruthy();
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/manifest'))).toBe(false);
+      await act(async () => { finishCi(); });
+      await waitFor(() => expect(screen.getByTestId('current-path').textContent).toBe('/projects/sora/versions/' + previewId));
+    }
+    if (entry === 'missing') {
+      expect(await panel.findByText('未找到该版本的产物清单。')).toBeTruthy();
+      expect(panel.getByText('逐项产物清单不可用')).toBeTruthy();
+      expect(panel.getByRole('button', { name: '重新读取' })).toBeTruthy();
+    } else if (adminAuthRequired) {
       expect(await panel.findByRole('button', { name: '复制路径 index.html' })).toBeTruthy();
       expect(panel.queryByRole('link', { name: /打开资源/ })).toBeNull();
     } else {

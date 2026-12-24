@@ -2579,6 +2579,9 @@ function App({ adminAuthRequired = true }: AppProps) {
   const identityFor = (version: number) => releaseAt(version, selectedProjectOverview,
     projectWorkspaceBuilds.find(build => build.version === version) ?? runtime);
   const defaultRelease = defaultProjectVersion == null ? null : releaseRoute(identityFor(defaultProjectVersion));
+  // The timeline can render before the default version route enables its manifest query.
+  const awaitingManifestRoute = isProjectDetail && !isVersionDetail && adminAuthRequired && !hasUnresolvedActiveReleaseTask &&
+    canReadReleaseArtifactManifest(projectWorkspaceBuilds.find(build => build.version === defaultProjectVersion));
   const productionLabel = productionProjectVersion == null ? '—' : releaseLabel(identityFor(productionProjectVersion));
 
   useEffect(() => {
@@ -3697,7 +3700,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                         </Suspense>
                       ) : null}
                       artifactManifest={selectedArtifactManifestQuery.data ?? null}
-                      artifactManifestLoading={selectedArtifactManifestQuery.isLoading}
+                      artifactManifestLoading={awaitingManifestRoute || selectedArtifactManifestQuery.isLoading}
                       artifactManifestError={!adminAuthRequired
                         ? '请先启用管理员认证，再查看产物清单。'
                         : selectedArtifactManifestQuery.error instanceof Error

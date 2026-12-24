@@ -20,7 +20,7 @@ For a first deployment, follow the [quick start](../README.en.md#quick-start). T
 
 Save both tokens after setup. The console keeps the admin token in session storage and asks separately for the release token when uploading. This works without a GitHub integration.
 
-1. Choose **Deploy site** on an empty workspace, **New project → Upload folder** for additional projects or **Deploy version** inside an existing project.
+1. Choose **Upload build folder** (**Deploy site** in 0.2.1) on an empty workspace, **New project → Upload folder** for additional projects or **Deploy version** inside an existing project.
 2. Enter a project name and select only the public output folder. The default entry is `index.html`. Local disk uploads allow 50 MiB per file. The uploader skips `node_modules` and hidden files except `.well-known`. Hachime reserves the root `meta.json` for its manifest.
 3. Enter the release token and publish. If the final response is lost, choose **Check version again** to confirm the same version without uploading again.
 4. Inspect the files and preview. Immediate mode switches the live version automatically. Staged builds require activation. The passcode protects gateway requests. See [Security](../SECURITY.md) for the separate storage boundary.

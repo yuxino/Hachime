@@ -49,7 +49,7 @@ For a minimal example, create a `demo-site/` folder and save this as `index.html
 <h1>Good morning</h1>
 ```
 
-Choose **Deploy site**, enter `demo-site` as the project ID, select the folder containing `index.html`, then enter the Release Token and click **Upload and deploy**. First releases are public by default. Include only files intended for visitors.
+Choose **Upload build folder** (**Deploy site** in 0.2.1), enter `demo-site` as the project ID, select the folder containing `index.html`, review the files and access policy, then enter the deploy key and click **Upload and deploy**. First releases are public by default. Include only files intended for visitors.
 
 ### 3. Switch versions
 
