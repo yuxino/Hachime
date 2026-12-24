@@ -33,6 +33,9 @@ if (phase === 'setup') {
   const { data } = await response.json();
   assert.equal(data.databaseType, 'sqlite');
   assert.equal(data.storageDriver, 'local');
+  if (process.argv[3] === '--measure') {
+    await (await import('file:///tmp/measure-spa.mjs')).measure(origin, data);
+  }
   assert.deepEqual(await (await request('/readyz')).json(), ready);
 }
 

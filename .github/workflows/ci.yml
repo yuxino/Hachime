@@ -113,8 +113,9 @@ jobs:
         run: |
           MOFU_SETUP_TOKEN="$(openssl rand -hex 24)"
           export MOFU_SETUP_TOKEN
-          instance=$(docker run --detach --network none -e MOFU_SETUP_TOKEN hachime:ci)
+          instance=$(docker run --detach --network none --cpus=2 --memory=2g --memory-swap=2g -e MOFU_SETUP_TOKEN hachime:ci)
           trap 'docker rm -fv "$instance" >/dev/null' EXIT
-          docker exec -i "$instance" node --input-type=module - setup < deploy/check-container.mjs
+          docker cp deploy/measure-spa.mjs "$instance:/tmp/measure-spa.mjs"
+          docker exec -i "$instance" node --input-type=module - setup --measure < deploy/check-container.mjs
           docker restart "$instance" >/dev/null
           docker exec -i "$instance" node --input-type=module - restart < deploy/check-container.mjs
