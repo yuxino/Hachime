@@ -159,3 +159,19 @@ it('distinguishes an incomplete artifact from a transient storage failure', asyn
   await expect(confirmRelease(17, 3, 'key', 3)).rejects.toBeInstanceOf(UnconfirmedRelease);
   expect(requests).toHaveBeenCalledTimes(2);
 });
+
+it('sends the AVIF type when a browser omits it or provides a generic binary type', async () => {
+  const { requests } = service();
+  const binary = Object.defineProperty(input('cover.AVIF'), 'type', { value: 'application/octet-stream' });
+  const legacy = Object.defineProperty(input('still.avif'), 'type', { value: 'binary/octet-stream' });
+  const sequence = Object.defineProperty(input('movie.avif'), 'type', { value: 'image/avif-sequence' });
+  const folder = prepareFolder([input('index.html'), input('assets/hero.avif'), binary, legacy, sequence, input('clip.avif.part')]);
+  await deployFolder('demo', folder, 'release-key', vi.fn());
+  const uploads = requests.mock.calls.filter(([, init]) => init.method === 'PUT');
+  const type = (name: string) => new Headers(uploads.find(([url]) => url.endsWith('/' + name))?.[1].headers).get('Content-Type');
+  expect(type('assets/hero.avif')).toBe('image/avif');
+  expect(type('cover.AVIF')).toBe('image/avif');
+  expect(type('still.avif')).toBe('image/avif');
+  expect(type('movie.avif')).toBe('image/avif-sequence');
+  expect(type('clip.avif.part')).toBe('application/octet-stream');
+});

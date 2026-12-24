@@ -21,7 +21,13 @@ it.each([
   const { urls } = await storageDriverService.createPresignedUploadUrls({
       previewId: 'a'.repeat(24),
     project: 'docs', version: 3, buildId: 42, ossPrefix: 'fe-build/docs/3/',
-    files: [{ path: 'assets/入口.js', contentType: 'application/javascript', cacheControl: 'no-store' }],
+    files: [
+      { path: 'assets/入口.js', contentType: 'application/javascript', cacheControl: 'no-store' },
+      { path: 'images/lake.avif' },
+      { path: 'images/lake.AVIF', contentType: 'application/octet-stream', cacheControl: 'no-cache' },
+      { path: 'images/movie.avif', contentType: 'image/avif-sequence' },
+      { path: 'images/lake.avif.bin' },
+    ],
   });
   const url = new URL(urls[0].url);
   expect(url.host).toBe(host);
@@ -29,6 +35,12 @@ it.each([
   expect(url.searchParams.get('X-Amz-Signature')).toBeTruthy();
   expect(url.searchParams.get('X-Amz-Expires')).toBe('900');
   expect(urls[0].headers).toEqual({ 'Content-Type': 'application/javascript', 'Cache-Control': 'no-store' });
+  expect(urls.slice(1).map(item => item.headers)).toEqual([
+    { 'Content-Type': 'image/avif' },
+    { 'Content-Type': 'image/avif', 'Cache-Control': 'no-cache' },
+    { 'Content-Type': 'image/avif-sequence' },
+    { 'Content-Type': 'application/octet-stream' },
+  ]);
   // Only the uploader has the bytes. A computed checksum at this point describes an empty file.
   expect(url.searchParams.has('x-amz-checksum-crc32')).toBe(false);
   expect(url.searchParams.has('x-amz-sdk-checksum-algorithm')).toBe(false);

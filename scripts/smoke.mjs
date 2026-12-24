@@ -66,6 +66,9 @@ try {
   });
 
   await mkdir('dist');
+  // A 2 × 2 solid-color AVIF. Check the HTTP metadata and the unmodified file independently.
+  const avif = Buffer.from('AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAGwAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAAgAAAAIAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAI21kYXQSAAoFGAA2BCAyEBGAAABAAGjTBp+EfHJRfQo=', 'base64');
+  await writeFile('dist/cover.AVIF', avif);
   await writeFile('dist/.env', 'excluded');
   await writeFile('dist/config.json', JSON.stringify({ message: '你好'.repeat(20000) }));
   for (const version of [1, 2]) {
@@ -76,6 +79,17 @@ try {
     await site('demo-v'+version,'/',404);
     assert.ok((await site('demo', '/deep/link')).includes('Version ' + version));
     assert.equal(await site('demo', '/app.js'), 'window.version = ' + version);
+    const picture = await new Promise((resolve, reject) => {
+      get(origin + '/cover.AVIF', { headers: { Host: 'demo.localhost' }, signal: AbortSignal.timeout(5000) }, res => {
+        const chunks = [];
+        res.on('data', buf => chunks.push(buf));
+        res.on('error', reject);
+        res.on('end', () => resolve({ status: res.statusCode, type: res.headers['content-type'], body: Buffer.concat(chunks) }));
+      }).on('error', reject);
+    });
+    assert.equal(picture.status, 200);
+    assert.deepEqual(picture.body, avif);
+    assert.equal(picture.type, 'image/avif');
     assert.equal(await site('demo', '/config.json'), await readFile('dist/config.json', 'utf8'));
     const manifest = JSON.parse(await readFile('releases/fe-build/demo/' + version + '/meta.json', 'utf8'));
     assert.ok(!manifest.files.includes('.env'));

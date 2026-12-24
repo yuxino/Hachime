@@ -92,12 +92,14 @@ describe('oss upload presign service', () => {
       files: [
         { path: 'index.html', contentType: 'text/html; charset=utf-8', cacheControl: 'no-store' },
         { path: 'assets/main.js', contentType: 'application/javascript; charset=utf-8' },
+        { path: 'assets/cover.AVIF', contentType: 'application/octet-stream' },
       ],
     });
     expect(batch.buildId).toBe(42);
     expect(batch.ossPrefix).toBe('fe-build/demo/3/');
     expect(batch.expiresIn).toBe(900);
-    expect(batch.urls).toHaveLength(2);
+    expect(batch.urls).toHaveLength(3);
+    expect(batch.urls[2].headers['Content-Type']).toBe('image/avif');
     for (const item of batch.urls) {
       expect(item.objectKey).toBe(batch.ossPrefix + item.path);
       const url = new URL(item.url);

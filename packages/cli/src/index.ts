@@ -1863,6 +1863,7 @@ function detectContentType(filePath: string) {
   if (filePath.endsWith('.svg')) return 'image/svg+xml';
   if (filePath.endsWith('.png')) return 'image/png';
   if (filePath.endsWith('.jpg') || filePath.endsWith('.jpeg')) return 'image/jpeg';
+  if (/\.avif$/i.test(filePath)) return 'image/avif';
   if (filePath.endsWith('.webp')) return 'image/webp';
   if (filePath.toLowerCase().endsWith('.m4a')) return 'audio/mp4';
   if (filePath.toLowerCase().endsWith('.mp4')) return 'video/mp4';
