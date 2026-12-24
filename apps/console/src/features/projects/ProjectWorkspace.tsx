@@ -329,6 +329,9 @@ export function ProjectWorkspace({
   return (
     <section className={`mx-auto flex w-full max-w-[1600px] flex-col px-4 py-3 md:px-6 md:py-4 xl:h-full xl:min-h-0 xl:overflow-hidden ${className}`}>
       {overview?.isEnvironment && environmentIdentity}
+      {releaseState.kind === 'out-of-sync' && (
+        <p role="alert" className="mb-3 text-sm text-warning-text">{releaseState.description}</p>
+      )}
       <div
         aria-label="当前发布态势"
         className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-2xl border border-edge/10 bg-canvas/75 px-4 py-3 text-xs shadow-[var(--card-shadow)]"
@@ -359,7 +362,7 @@ export function ProjectWorkspace({
         </div>
         <div className="flex flex-wrap items-center gap-2">
         {onPublish && <button className="mofu-btn-primary h-11 px-3 sm:h-9" type="button"
-          disabled={pendingAction != null || releaseState.pendingBuilds.length > 0} onClick={onPublish}>
+          disabled={pendingAction != null || releaseState.pendingBuilds.length > 0 || releaseState.productionConsistency === 'conflict'} onClick={onPublish}>
           <PackageOpen size={15} />发布新版本
         </button>}
         {onOpenRollout ? (
@@ -562,7 +565,7 @@ export function ProjectWorkspace({
                 direct={direct}
                 analyticsEnabled={analyticsEnabled}
                 onDetailTabChange={setDetailChoice}
-                onActivate={onActivateVersion}
+                onActivate={releaseState.productionConsistency === 'conflict' ? undefined : onActivateVersion}
                 onStageForRollout={onOpenRollout ? (build) => onOpenRollout(build.id) : undefined}
                 formatTimestamp={formatTimestamp}
               />

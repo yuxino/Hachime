@@ -307,7 +307,7 @@ type DerivedProduction = {
   consistency: ProductionConsistency;
 };
 
-function deriveProduction(
+export function deriveProduction(
   overview: ProjectReleaseStateInput['overview'],
   runtime: ProjectReleaseStateInput['runtime'],
   builds: readonly ReleaseBuild[],

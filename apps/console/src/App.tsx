@@ -102,6 +102,7 @@ import { WorkspaceNavigation, type WorkspaceSection } from './components/workspa
 import { ThemeToggle } from './components/ui/ThemeToggle';
 import { ProjectReleaseHeaderSummary, ProjectWorkspace } from './features/projects/ProjectWorkspace';
 import { activationAction } from './features/projects/release-history';
+import { deriveProduction } from './features/projects/release-state';
 import { PreviewActions } from './features/projects/PreviewActions';
 import { ProjectSubNav, type ProjectPrimaryTab } from './features/projects/ProjectSubNav';
 import { RolloutComparisonCard } from './features/rollout/RolloutComparisonCard';
@@ -2646,7 +2647,7 @@ function App({ adminAuthRequired = true }: AppProps) {
   const activationChanged = !!activation && (
     !isProjectDetail || activation.project !== selectedProject || activation.current !== currentVersion ||
     activation.revision !== rolloutPolicy?.revision || activation.candidate !== (rolloutPolicy?.candidateBuildId ?? null) ||
-    activation.offline !== projectOffline
+    activation.offline !== projectOffline || deriveProduction(selectedProjectOverview, runtime, builds).consistency === 'conflict'
   );
   const targetAction = activation && activationAction(
     activation.build, activation.current, activation.candidate === activation.build.id,
