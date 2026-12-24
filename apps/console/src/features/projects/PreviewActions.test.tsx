@@ -73,6 +73,8 @@ describe('protected preview access', () => {
     fetchMock.mockResolvedValueOnce(ok(granted)).mockResolvedValueOnce(ok({ revoked: true }));
     render(view(null, environment));
     fireEvent.click(screen.getByRole('button', { name: '管理环境访问' }));
+    expect(screen.getByText(/环境链接跟随版本切换/)).toBeTruthy();
+    expect(screen.getByText(/访客仍须验证/)).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '生成分享链接' }));
     const input = await screen.findByLabelText('分享链接') as HTMLInputElement;

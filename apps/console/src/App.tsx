@@ -101,6 +101,7 @@ import { getProjectScriptTarget } from './utils/project-script-target';
 import { WorkspaceNavigation, type WorkspaceSection } from './components/workspace/WorkspaceNavigation';
 import { ThemeToggle } from './components/ui/ThemeToggle';
 import { ProjectReleaseHeaderSummary, ProjectWorkspace } from './features/projects/ProjectWorkspace';
+import { activationAction } from './features/projects/release-history';
 import { PreviewActions } from './features/projects/PreviewActions';
 import { ProjectSubNav, type ProjectPrimaryTab } from './features/projects/ProjectSubNav';
 import { RolloutComparisonCard } from './features/rollout/RolloutComparisonCard';
@@ -153,7 +154,8 @@ import { useProjectShortcuts } from './components/workspace/useProjectShortcuts'
 import { useModalFocus } from './components/ui/useModalFocus';
 import { DraftNavigationGuard } from './components/ui/DraftNavigationGuard';
 import { RuntimeSettingsEditor } from './features/settings/RuntimeSettingsEditor';
-import { ProjectEnvironments } from './features/settings/ProjectEnvironments';
+import { gateSettingsOptions } from './features/settings/gate-settings-query';
+import { EnvironmentIdentity, ProjectEnvironments } from './features/settings/ProjectEnvironments';
 import { DomainBindingsEditor, ProjectInfoEditor, ProjectScriptsSettings } from './features/settings/ProjectSettingsPanels';
 import ScriptDefinitionInspector from './features/scripts/ScriptDefinitionInspector';
 import ScriptChangeReviewContent from './features/scripts/ScriptChangeReviewContent';
@@ -542,7 +544,15 @@ function App({ adminAuthRequired = true }: AppProps) {
     setIsDeleteScriptDialogOpen(false);
   }, [location.pathname]);
   const [activatingId, setActivatingId] = useState<number | null>(null);
-  const [activationConfirmBuild, setActivationConfirmBuild] = useState<ReleaseBuild | null>(null);
+  const [activation, setActivation] = useState<{
+    build: ReleaseBuild;
+    project: string;
+    current: number | null;
+    revision?: number;
+    candidate: number | null;
+    offline: boolean;
+  } | null>(null);
+  const activationConfirmBuild = activation?.build ?? null;
   const [scriptActionKey, setScriptActionKey] = useState<string | null>(null);
   const [libraryActionKey, setLibraryActionKey] = useState<string | null>(null);
   const [runtimeActionKey, setRuntimeActionKey] = useState<string | null>(null);
@@ -861,6 +871,16 @@ function App({ adminAuthRequired = true }: AppProps) {
   const projectOverviews = projectOverviewsQuery.data ?? EMPTY_PROJECT_OVERVIEWS;
   const selectedProjectOverview =
     projectOverviews.find((item) => item.project === selectedProject) || null;
+  // Reuse the admin-only appearance query on the access settings screen.
+  // Never issue one request per project or infer SSO from a project name.
+  const gateSettings = useQuery({
+    ...gateSettingsOptions(selectedProject),
+    enabled: adminAuthRequired && !!selectedProjectOverview && isProjectSettings && settingsSection === 'runtime',
+    select: data => data.sso ?? null,
+  });
+  const environmentIdentity = selectedProjectOverview?.isEnvironment
+    ? <EnvironmentIdentity project={selectedProject} canRead={adminAuthRequired} />
+    : null;
   const canRemoveRepository = capabilities.githubIntegrationEnabled === true && Boolean(githubOwner)
     && selectedProjectOverview?.deploySource === 'github' && !selectedProjectOverview.isEnvironment;
   const useDirectPublish = capabilities.githubIntegrationEnabled === false ||
@@ -1275,7 +1295,7 @@ function App({ adminAuthRequired = true }: AppProps) {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && activatingId == null) {
         event.preventDefault();
-        setActivationConfirmBuild(null);
+        setActivation(null);
         return;
       }
       if (event.key !== 'Tab') return;
@@ -1712,6 +1732,13 @@ function App({ adminAuthRequired = true }: AppProps) {
         'project-rollout-policy',
         selectedProject,
       ]) ?? rolloutPolicy;
+      // Never change the action from direct activation to promotion (or vice
+      // versa) if a refresh changed the policy while confirmation was open.
+      if (!activation || activationChanged || activation.revision !== currentPolicy?.revision ||
+          activation.candidate !== (currentPolicy?.candidateBuildId ?? null)) {
+        setError('发布状态已变化，请重新核对线上版本和灰度设置。');
+        return;
+      }
       if (currentPolicy?.candidateBuildId === build.id) {
         const policy = await promoteProjectReleaseCandidate(selectedProject, {
           expectedRevision: currentPolicy.revision,
@@ -2616,12 +2643,14 @@ function App({ adminAuthRequired = true }: AppProps) {
   const rolloutCandidateVersion = rolloutCandidate?.version ?? selectedProjectOverview?.rolloutCandidateVersion;
   const rolloutCandidateLabel = rolloutCandidateVersion == null ? undefined :
     releaseLabel(releaseAt(rolloutCandidateVersion, selectedProjectOverview, rolloutCandidate));
-  const activationIsCandidatePromotion = activationConfirmBuild != null &&
-    rolloutPolicy?.candidateBuildId === activationConfirmBuild.id;
-  const activationIsRollback = activationConfirmBuild != null &&
-    !activationIsCandidatePromotion &&
-    currentVersion != null &&
-    activationConfirmBuild.version < currentVersion;
+  const activationChanged = !!activation && (
+    !isProjectDetail || activation.project !== selectedProject || activation.current !== currentVersion ||
+    activation.revision !== rolloutPolicy?.revision || activation.candidate !== (rolloutPolicy?.candidateBuildId ?? null) ||
+    activation.offline !== projectOffline
+  );
+  const targetAction = activation && activationAction(
+    activation.build, activation.current, activation.candidate === activation.build.id,
+  );
   const repositoryBuild = selectedBuildDetail ?? currentBuild ?? runtime ?? builds[0];
   const gitLabRelease = getGitLabRelease(repositoryBuild ?? selectedProjectOverview);
   const projectRepositoryUrl = gitLabRelease
@@ -2870,7 +2899,7 @@ function App({ adminAuthRequired = true }: AppProps) {
       }
 
       if (activationConfirmBuild != null) {
-        if (activatingId == null) setActivationConfirmBuild(null);
+        if (activatingId == null) setActivation(null);
         return;
       }
 
@@ -3162,9 +3191,9 @@ function App({ adminAuthRequired = true }: AppProps) {
                   ) : null}
                   {isProjectDetail && selectedProjectOverview?.isEnvironment && livePage ? (
                     <PreviewActions project={selectedProject} version={null} href={livePage.href} offline={projectOffline} manage
-                      aria-label={`预览环境：${projectDisplayName}（新标签页）`} className="mofu-btn-ghost h-10 gap-2 px-3">
+                      title="打开环境站点" aria-label={`打开环境站点 ${projectDisplayName}（新标签页）`} className="mofu-btn-ghost h-10 gap-2 px-3">
                       <Globe className="h-4 w-4" />
-                      <span className="hidden lg:inline">预览环境</span>
+                      <span className="hidden lg:inline">打开环境站点</span>
                     </PreviewActions>
                   ) : isProjectDetail && liveUrl ? (
                     <a
@@ -3393,9 +3422,13 @@ function App({ adminAuthRequired = true }: AppProps) {
                             preselectedCandidateId={!previousSelection?.consumed ? previousSelection?.build.id : null}
                             onPreselectConsumed={() => setRolloutSelection(selection => selection && ({ ...selection, consumed: true }))}
                             comparisonSlot={
-                              selectedProject.toLowerCase() !== 'mofu' && rolloutPolicy.buildMode === 'stage' ? (
+                              selectedProjectOverview?.isEnvironment ? (
+                                <p className="text-sm text-ink-secondary">私密环境的访问不计入内置统计。</p>
+                              ) : selectedProject.toLowerCase() !== 'mofu' && rolloutPolicy.buildMode === 'stage' ? (
                                 <RolloutComparisonCard
                                   project={selectedProject}
+                                  rolloutActive={rolloutPolicy.enabled && !projectOffline}
+                                  analyticsConfig={runtimeSettings?.analyticsConfig}
                                   stableVersion={rolloutPolicy.stableBuild?.version ?? productionProjectVersion}
                                   stableLabel={rolloutPolicy.stableBuild ? releaseLabel(rolloutPolicy.stableBuild) : productionLabel}
                                   candidateVersion={rolloutCandidate?.version ?? null}
@@ -3496,11 +3529,15 @@ function App({ adminAuthRequired = true }: AppProps) {
                             />
                           ) : settingsSection === 'runtime' ? (
                             runtimeSettings ? <>
+                              {environmentIdentity}
                               <RuntimeSettingsEditor key={selectedProject} settings={runtimeSettings} busy={runtimeActionKey === 'save-runtime'}
                                 isEnvironment={selectedProjectOverview?.isEnvironment}
+                                sso={adminAuthRequired && !gateSettings.error ? gateSettings.data ?? undefined : undefined}
+                                checkingSso={gateSettings.isFetching}
+                                retrySso={adminAuthRequired && gateSettings.error ? () => void gateSettings.refetch() : undefined}
                                 disablePasscode={capabilities.authGateEnabled === false || ['auth', '404'].includes(selectedProject.toLowerCase())}
                                 disableOffline={selectedProject.toLowerCase() === 'mofu'} onDirtyChange={setRuntimeDraftDirty} onSave={handleRuntimeSettingsSave} />
-                              <ProjectEnvironments project={selectedProject} />
+                              {adminAuthRequired && !selectedProjectOverview?.isEnvironment && <ProjectEnvironments project={selectedProject} />}
                             </> : null
                           ) : settingsSection === 'gate' ? (
                             !adminAuthRequired ? <p className="text-sm text-ink-secondary">请先启用管理员认证，再管理门禁外观。</p> :
@@ -3620,6 +3657,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                   ) : (
                     <ProjectWorkspace
                       project={selectedProject}
+                      environmentIdentity={environmentIdentity}
                       offline={projectOffline}
                       overview={selectedProjectOverview}
                       runtime={runtime}
@@ -3679,7 +3717,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                               ? 'refresh'
                               : null
                       }
-                      analyticsEnabled={capabilities.analyticsEnabled}
+                      analyticsEnabled={!selectedProjectOverview?.isEnvironment && capabilities.analyticsEnabled !== false}
                       onResumeCleanup={openDeleteProjectDialog}
                       onPublish={selectedProjectOverview ? () => setPublishTarget(selectedProjectOverview) : undefined}
                       onDispatchBuild={useDirectPublish ? undefined : () => {
@@ -3694,7 +3732,10 @@ function App({ adminAuthRequired = true }: AppProps) {
                             : `/projects/${selectedProject}/versions/${previewId ?? releaseRoute(identityFor(version))}`,
                         )
                       }
-                      onActivateVersion={(build) => setActivationConfirmBuild(build)}
+                      onActivateVersion={(build) => setActivation({
+                        build, project: selectedProject, current: currentVersion, revision: rolloutPolicy?.revision,
+                        candidate: rolloutPolicy?.candidateBuildId ?? null, offline: projectOffline,
+                      })}
                       onOpenWorkflow={(url) => window.open(url, '_blank', 'noopener,noreferrer')}
                       onRefreshArtifactManifest={canReadArtifacts
                         ? () => void selectedArtifactManifestQuery.refetch()
@@ -4217,7 +4258,7 @@ function App({ adminAuthRequired = true }: AppProps) {
       {activationConfirmBuild ? (
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/40 px-4 py-8"
-          onClick={() => setActivationConfirmBuild(null)}
+          onClick={() => setActivation(null)}
         >
           <div
             ref={activationConfirmDialogRef}
@@ -4226,56 +4267,44 @@ function App({ adminAuthRequired = true }: AppProps) {
             aria-modal="true"
             aria-labelledby="activation-confirm-title"
             aria-describedby="activation-confirm-description"
-            className="w-full max-w-md overflow-hidden rounded-xl border border-edge/20 bg-raised text-ink shadow-[var(--modal-shadow)]"
+            className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-edge/20 bg-raised text-ink shadow-[var(--modal-shadow)]"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="border-b border-edge/15 px-5 py-4">
-              <h2 id="activation-confirm-title" className="text-lg font-semibold text-ink">
-                {activationIsCandidatePromotion
-                  ? `全量发布 ${releaseLabel(activationConfirmBuild)}`
-                  : activationIsRollback
-                    ? `回滚到 ${releaseLabel(activationConfirmBuild)}`
-                    : `切换到 ${releaseLabel(activationConfirmBuild)}`}
-              </h2>
-              <p className="mt-1 truncate text-sm text-ink/45">
-                {releaseLabel(activationConfirmBuild)} ·{' '}
-                {releaseHint(activationConfirmBuild) || activationConfirmBuild.versionDomain ||
-                  (activationConfirmBuild.previewId ? formatDate(activationConfirmBuild.createdAt) : null) ||
-                  buildVersionDomain(selectedProject, activationConfirmBuild.version) ||
-                  '预览域名'}
+              <h2 id="activation-confirm-title" className="break-all text-lg font-semibold text-ink">{targetAction?.label}</h2>
+              <p className="mt-1 break-all font-mono text-sm text-ink-secondary">
+                {activation?.project}{releaseHint(activationConfirmBuild) ? ` · ${releaseHint(activationConfirmBuild)}` : ''}
               </p>
             </div>
             <div className="px-5 py-5">
-              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-lg border border-edge/15 bg-panel p-4">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 rounded-lg border border-edge/15 bg-panel p-4">
                 <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-ink/35">From</p>
-                  <p className="mt-2 break-all font-mono text-xl font-semibold text-ink">{currentLabel}</p>
-                  <p className="mt-1 text-xs text-ink/70">当前生产</p>
+                  <p className="text-xs text-ink-secondary">{selectedProjectOverview?.isEnvironment ? '当前环境版本' : '当前生产'}</p>
+                  <p className="mt-1 break-all font-mono text-base font-semibold text-ink">{currentLabel}</p>
                 </div>
-                <ChevronRight className="h-4 w-4 text-ink/30" aria-hidden="true" />
+                <ChevronRight className="h-4 w-4 text-ink/60" aria-hidden="true" />
                 <div className="text-right">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-ink/35">To</p>
-                  <p className="mt-2 break-all font-mono text-xl font-semibold text-ink">{releaseLabel(activationConfirmBuild)}</p>
-                  <p className="mt-1 text-xs text-ink/70">目标版本</p>
+                  <p className="text-xs text-ink-secondary">目标版本</p>
+                  <p className="mt-1 break-all font-mono text-base font-semibold text-ink">{releaseLabel(activationConfirmBuild)}</p>
                 </div>
               </div>
-              <p id="activation-confirm-description" className="mt-4 text-sm leading-6 text-ink/60">
-                {activationIsCandidatePromotion ? (
-                  <>
-                    全量发布后，候选版本会成为新的线上稳定版，当前灰度随即结束。
-                  </>
-                ) : (
-                  <>
-                    {activationIsRollback ? '回滚' : '切换'}后，目标版本会立即在{' '}
-                    <span className="font-semibold text-ink">{buildProjectDomain(selectedProject)}</span> 生效。
-                    {rolloutPolicy?.candidateBuildId != null ? ' 当前候选灰度会同时结束。' : ''}
-                  </>
-                )}
-              </p>
+              <div id="activation-confirm-description" className="mt-4 space-y-2 text-sm leading-6 text-ink-secondary">
+                {activationChanged ? <p role="alert" className="text-warning-text">发布状态已变化，请重新核对线上版本和灰度设置。</p> : <>
+                  {selectedProjectOverview?.isEnvironment && <p className="break-all font-medium text-ink">
+                    {`仅切换私密环境 ${selectedProject}，生产项目不变。`}
+                  </p>}
+                  <p>{projectOffline
+                    ? '切换版本不会恢复访问。'
+                    : '确认后，所有新访问都将使用目标版本。已打开的页面不会强制刷新。'}</p>
+                  {rolloutPolicy?.candidateBuildId != null && <p className="text-warning-text">
+                    {rolloutPolicy.enabled ? '正在进行的灰度会立即结束，当前候选将被清除。' : '已选的灰度候选将被清除。'}
+                  </p>}
+                </>}
+              </div>
               <div className="mt-6 flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setActivationConfirmBuild(null)}
+                  onClick={() => setActivation(null)}
                   className="mofu-btn-ghost min-h-11 px-4"
                 >
                   取消
@@ -4284,16 +4313,16 @@ function App({ adminAuthRequired = true }: AppProps) {
                   type="button"
                   onClick={() => {
                     const build = activationConfirmBuild;
-                    setActivationConfirmBuild(null);
+                    setActivation(null);
                     void handleActivate(build);
                   }}
-                  disabled={activatingId === activationConfirmBuild.id}
+                  disabled={activationChanged || activatingId != null}
                   className="mofu-btn-primary min-h-11 px-4"
                 >
                   {activatingId === activationConfirmBuild.id ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                  {activationIsCandidatePromotion
+                  {targetAction?.kind === 'promote'
                     ? '确认全量发布'
-                    : activationIsRollback
+                    : targetAction?.kind === 'rollback'
                       ? '确认回滚'
                       : '确认切换'}
                 </button>
@@ -5106,14 +5135,6 @@ function buildProjectDomain(project: string | null | undefined) {
   }
 
   return `${project}.${RELEASE_ROOT_DOMAIN}`;
-}
-
-function buildVersionDomain(project: string | null | undefined, version: number | null | undefined) {
-  if (!project || !RELEASE_ROOT_DOMAIN || version == null) {
-    return null;
-  }
-
-  return `${project}-v${version}.${RELEASE_ROOT_DOMAIN}`;
 }
 
 function buildDomainUrl(domain: string | null | undefined) {

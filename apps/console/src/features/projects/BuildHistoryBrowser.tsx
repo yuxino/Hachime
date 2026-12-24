@@ -1,3 +1,4 @@
+import { uploadLabel } from './release-history';
 import { useState } from 'react';
 import { formError } from '../../i18n/locale';
 import { isGitLabBuild } from '../../utils/gitlab';
@@ -54,7 +55,7 @@ export function BuildHistoryBrowser({ project, selectedVersion, currentVersion, 
           {items.map((build) => {
             const selected = selectedVersion === build.version;
             const current = currentVersion === build.version;
-            const label = build.status === 'deleting' ? '待清理' : current ? (offline ? '保留版本' : '当前线上') : build.status === 'failed' ? '失败' : build.status === 'pending' ? '构建中' : '已完成';
+            const label = build.status === 'deleting' ? '待清理' : current ? (offline ? '保留版本' : '当前线上') : build.status === 'failed' ? '失败' : build.status === 'pending' ? '构建中' : uploadLabel(build);
             const commit = ['commit', 'sha', 'gitCommit'].map((key) => build.buildInfo?.[key]).find((value) => typeof value === 'string');
             const hint = releaseHint(build) ?? (!build.previewId && typeof commit === 'string' ? commit.slice(0, 7) : null);
             return <li key={build.version}><button type="button" onClick={() => isPreviewId(build.previewId)

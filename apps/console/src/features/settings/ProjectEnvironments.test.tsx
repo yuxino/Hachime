@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { setLocale } from '../../i18n/locale';
-import { ProjectEnvironments } from './ProjectEnvironments';
+import { EnvironmentIdentity, ProjectEnvironments } from './ProjectEnvironments';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); setLocale('zh-CN'); });
 
@@ -74,4 +74,41 @@ it('requires a fresh read after an uncertain write and preserves the draft', asy
   await waitFor(() => expect(submit).toHaveProperty('disabled', false));
   expect(input).toHaveProperty('value', 'qa');
   expect(writes).toBe(1);
+});
+
+it('uses the declared parent, never a suffix guess, and shares the lookup between views', async () => {
+  const fetcher = vi.fn(async () => Response.json({ code: 0, data: {
+    parentProject: 'demo', environment: { project: 'demo-stg-pre', label: 'stg-pre' }, environments: [],
+  } }));
+  vi.stubGlobal('fetch', fetcher);
+  const client = new QueryClient();
+  const shell = (read: boolean) => <QueryClientProvider client={client}>
+    <MemoryRouter>
+      <EnvironmentIdentity project="demo-stg-pre" canRead={read} />
+      <EnvironmentIdentity project="demo-stg-pre" canRead={read} />
+    </MemoryRouter>
+  </QueryClientProvider>;
+  const view = render(shell(false));
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(screen.queryByRole('link')).toBeNull();
+  view.rerender(shell(true));
+  const links = await screen.findAllByRole('link', { name: '返回生产项目 demo' });
+  expect(links).toHaveLength(2);
+  expect(links[0].getAttribute('href')).toBe('/projects/demo');
+  expect(screen.getAllByText('stg-pre')).toHaveLength(2);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it('never points at a mismatched parent or leaks unrecognized fields', async () => {
+  setLocale('en');
+  vi.stubGlobal('fetch', async () => Response.json({ code: 0, data: {
+    parentProject: 'other', environment: { project: 'other-stg', label: 'stg', environmentKey: 'secret-marker' },
+  } }));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <MemoryRouter><EnvironmentIdentity project="demo-stg" canRead /></MemoryRouter>
+  </QueryClientProvider>);
+  expect(await screen.findByRole('button', { name: 'Check parent project again' })).toBeTruthy();
+  expect(screen.queryByRole('link')).toBeNull();
+  expect(document.body.textContent).not.toMatch(/secret-marker|other-stg/);
+  expect(screen.getByText('demo-stg')).toBeTruthy();
 });

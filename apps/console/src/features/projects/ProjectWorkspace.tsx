@@ -30,6 +30,7 @@ import type { BuildDispatchFeedback } from '../../utils/build-dispatch';
 import { getGitLabRelease, isGitLabBuild } from '../../utils/gitlab';
 import { isProjectOffline } from '../../utils/project-list-state';
 import { getProjectPreview, getProjectLivePage, isPrivatePreview } from '../../utils/project-preview';
+import { activationAction, uploadLabel } from './release-history';
 import { PreviewActions } from './PreviewActions';
 import { isReleaseBuildPublishable } from '../../utils/release-build';
 import type { ReleaseArtifactManifest } from '../../utils/release-artifact-manifest';
@@ -90,6 +91,7 @@ export type ProjectWorkspaceProps = {
   releaseTasks?: readonly CiTask[];
   workflowUrl?: string | null;
   activityPanel?: ReactNode;
+  environmentIdentity?: ReactNode;
   artifactManifest?: ReleaseArtifactManifest | null;
   artifactManifestLoading?: boolean;
   artifactManifestError?: string | null;
@@ -153,6 +155,7 @@ export function ProjectReleaseHeaderSummary({
         </span>
         {livePage && overview?.isEnvironment ? (
           <PreviewActions project={overview.project} version={null} href={livePage.href}
+            title="打开环境站点"
             className="hidden max-w-32 truncate text-xs font-medium text-ink/70 transition hover:text-ink 2xl:inline">
             {livePage.domain}
           </PreviewActions>
@@ -212,6 +215,7 @@ export function ProjectWorkspace({
   releaseTasks = [],
   workflowUrl,
   activityPanel,
+  environmentIdentity,
   artifactManifest = null,
   artifactManifestLoading = false,
   artifactManifestError = null,
@@ -324,6 +328,7 @@ export function ProjectWorkspace({
 
   return (
     <section className={`mx-auto flex w-full max-w-[1600px] flex-col px-4 py-3 md:px-6 md:py-4 xl:h-full xl:min-h-0 xl:overflow-hidden ${className}`}>
+      {overview?.isEnvironment && environmentIdentity}
       <div
         aria-label="当前发布态势"
         className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-2xl border border-edge/10 bg-canvas/75 px-4 py-3 text-xs shadow-[var(--card-shadow)]"
@@ -514,7 +519,7 @@ export function ProjectWorkspace({
                         </span>
                         <span className={`mt-1 block truncate text-xs ${selected ? 'text-panel/80' : 'text-ink-secondary'}`}>
                           {ciTask
-                            ? `${getCiTaskStateLabel(normalizeCiTaskState(ciTask))} · Run #${ciTask.workflowRunId}`
+                            ? <>{build.status === 'uploaded' && <>{uploadLabel(build)} · </>}{getCiTaskStateLabel(normalizeCiTaskState(ciTask))} · Run #{ciTask.workflowRunId}</>
                             : (isProduction && !gitLab && directSourceLabel(build)) || buildStatusLabel(build, isProduction, offline)}
                         </span>
                         <span className={`mt-0.5 block truncate text-[11px] ${selected ? 'text-panel/70' : 'text-ink-tertiary'}`}>
@@ -818,7 +823,7 @@ function BuildDetailHeader({
 }) {
   const isProduction = isSameReleaseVersion(build.version, productionVersion);
   const canActivate = isReleaseBuildPublishable(build, isProduction);
-  const isRollback = productionVersion != null && build.version < productionVersion;
+  const action = activationAction(build, productionVersion, isRolloutCandidate);
   const previewUrl = getProjectPreview({
     currentStatus: build.status, currentVersion: build.version, currentVersionUrl: build.versionUrl ?? null,
   }) ? build.versionUrl : null;
@@ -827,9 +832,7 @@ function BuildDetailHeader({
   const commit = gitLab?.commit?.slice(0, 7) || getShortCommit(build);
   const actionLabel = isProduction
     ? offline ? '当前保留版本' : '当前线上版本'
-    : isRollback
-      ? `回滚到 ${releaseLabel(build)}`
-      : `切换到 ${releaseLabel(build)}`;
+    : action.label;
 
   return (
     <section aria-label={`${releaseLabel(build)} 构建详情`} className="shrink-0 overflow-hidden border-b border-edge/20 bg-panel">
@@ -863,7 +866,7 @@ function BuildDetailHeader({
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:[&>*]:min-h-11">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:[&>*]:min-h-11 lg:justify-end">
           {previewUrl ? (
             <PreviewActions
               project={project}
@@ -872,9 +875,10 @@ function BuildDetailHeader({
               manage
               offline={offline}
               href={previewUrl}
-              className="mofu-btn-ghost h-9 px-3 text-xs"
+              title={isPrivatePreview(previewUrl) ? '仅预览此版本，单次授权打开' : '仅预览此版本'}
+              className="mofu-btn-primary h-9 px-3 text-xs max-sm:flex-1"
             >
-              {isPrivatePreview(previewUrl) ? '私密预览' : '预览版本'}
+              预览此版本
               <ArrowUpRight className="h-4 w-4" />
             </PreviewActions>
           ) : null}
@@ -882,7 +886,8 @@ function BuildDetailHeader({
             <button
               type="button"
               onClick={() => onStageForRollout(build)}
-              className="mofu-btn-ghost h-9 px-3 text-xs"
+              disabled={pending}
+              className="mofu-btn-ghost h-9 border border-edge/20 px-3 text-xs"
             >
               <FlaskConical className="h-3.5 w-3.5" />
               {isRolloutCandidate ? (rolloutEnabled ? '管理当前灰度' : '继续配置灰度') : '设为灰度候选'}
@@ -892,9 +897,9 @@ function BuildDetailHeader({
             type="button"
             onClick={() => onActivate?.(build)}
             disabled={!canActivate || !onActivate || pending}
-            className="mofu-btn-primary h-9 px-3 text-xs"
+            className="mofu-btn-ghost min-h-9 max-w-full !whitespace-normal break-all border border-edge/20 px-3 text-xs max-sm:w-full"
           >
-            {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : isRollback ? <RotateCcw className="h-4 w-4" /> : null}
+            {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : action.kind === 'rollback' ? <RotateCcw className="h-4 w-4" /> : null}
             {actionLabel}
           </button>
         </div>
@@ -992,7 +997,7 @@ function directSourceLabel(build: ReleaseBuild) {
 
 function buildStatusLabel(build: ReleaseBuild, isProduction: boolean, offline: boolean) {
   if (isProduction) return offline ? '已下线' : '线上';
-  if (build.status === 'uploaded') return '可切换';
+  if (build.status === 'uploaded') return uploadLabel(build);
   if (build.status === 'pending') return '构建中';
   if (build.status === 'deleting') return '待清理';
   if (build.status === 'failed') return '失败';
@@ -1012,7 +1017,8 @@ function getProjectContextSummary(context?: ProjectWorkspaceContext, isEnvironme
   if (context.isLoading) return '项目配置加载中';
   const parts: string[] = [];
   if (context.routingMode) parts.push(`${context.routingMode} 路由`);
-  if (context.accessPolicy) parts.push(context.accessPolicy === 'offline' ? '已下线' : context.accessPolicy === 'passcode' ? '口令访问' : isEnvironment ? '私密环境' : '公开访问');
+  if (isEnvironment) parts.push('私密环境');
+  if (context.accessPolicy) parts.push(context.accessPolicy === 'offline' ? '已下线' : context.accessPolicy === 'passcode' ? '口令访问' : '无需口令');
   if (context.domainCount != null) parts.push(`${context.enabledDomainCount ?? context.domainCount}/${context.domainCount} 域名`);
   if (context.scriptCount != null) parts.push(`${context.enabledScriptCount ?? context.scriptCount}/${context.scriptCount} 脚本`);
   if (context.hasError) parts.push('部分配置不可用');

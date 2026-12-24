@@ -100,6 +100,37 @@ const canary: ProjectReleasePolicy = {
 };
 
 describe('percentage rollout', () => {
+  it('keeps the live split and evidence pinned to the saved policy while editing a draft', () => {
+    const { onSave } = renderPanel(canary, { comparisonSlot: <span>Saved cohorts</span> });
+    fireEvent.click(screen.getByRole('button', { name: '50%' }));
+    expect(screen.getByText('候选目标 25%')).toBeTruthy();
+    expect(screen.getByText('Saved cohorts')).toBeTruthy();
+    expect(screen.getByText(/草稿尚未生效/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '还原' }));
+    expect(screen.queryByText(/草稿尚未生效/)).toBeNull();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('does not show prior candidate evidence when selecting a new draft without a saved target', () => {
+    renderPanel({ ...canary, enabled: false, candidateBuildId: null }, { comparisonSlot: <span>Other releases</span> });
+    fireEvent.change(screen.getByLabelText('按比例发布的候选版本'), { target: { value: '12' } });
+    expect(screen.getByText('候选流量 0%')).toBeTruthy();
+    expect(screen.queryByText('Other releases')).toBeNull();
+    expect(screen.getByText(/草稿尚未生效/)).toBeTruthy();
+  });
+
+  it('disambiguates equally named releases in the live split and promotion review', () => {
+    renderPanel(canary, { builds: builds.slice(0, 2).map((build, index) => ({
+      ...build, versionLabel: 'Dawn', previewId: (index ? 'a' : 'b').repeat(24),
+    })) });
+    expect(screen.getByText('线上 Dawn · bbbbbbbbbb')).toBeTruthy();
+    expect(screen.getByText('候选 Dawn · aaaaaaaaaa')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '全量发布 Dawn' }));
+    const review = screen.getByRole('dialog').textContent;
+    expect(review).toContain('Dawn · bbbbbbbbbb');
+    expect(review).toContain('Dawn · aaaaaaaaaa');
+  });
+
   it('re-renders the last rollout result when changing the console language', async () => {
     const { onSave } = renderPanel(canary);
     fireEvent.click(screen.getByRole('button', { name: '50%' }));

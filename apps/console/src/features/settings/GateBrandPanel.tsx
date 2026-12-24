@@ -4,6 +4,7 @@ import { ArrowRight, Eye, Loader2, LockKeyhole, Upload } from 'lucide-react';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { useLocale, type ConsoleLocale } from '../../i18n/locale';
 import { ApiError, request } from '../../utils/api';
+import { gateSettingsOptions } from './gate-settings-query';
 import { gateCopy } from './data/gate-copy';
 import {
   accents, buttonColor, defaultBrand, invalidCopy, parseGateSettings, readLogo, validAccent,
@@ -64,12 +65,10 @@ export default function GateBrandPanel(props: Props) {
 function Editor({ project, onDirtyChange }: Props) {
   const locale = useLocale();
   const client = useQueryClient();
-  const queryKey = ['gate-brand', project];
+  const options = gateSettingsOptions(project);
+  const { queryKey } = options;
   const endpoint = '/releases/projects/' + encodeURIComponent(project) + '/gate-brand';
-  const query = useQuery({
-    queryKey, retry: false, gcTime: 0, refetchOnWindowFocus: false,
-    queryFn: async ({ signal }) => parseGateSettings(await request<GateSettings>(endpoint, { signal, redirect: 'error' })),
-  });
+  const query = useQuery(options);
   // undefined follows the current response. null explicitly restores server defaults.
   const [draft, setDraft] = useState<GateBrand | null>();
   const [language, setLanguage] = useState<ConsoleLocale | null>(null);

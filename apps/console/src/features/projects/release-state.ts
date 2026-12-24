@@ -1,3 +1,4 @@
+import { activationHistory, uploadLabel } from './release-history';
 import { releaseLabel, releaseAt } from '../../utils/release-identity';
 import type { ProjectOverview, ReleaseBuild, ProjectReleasePolicy, RuntimeConfig } from '../../types';
 import {
@@ -235,14 +236,14 @@ export function deriveProjectReleaseState({
   }
 
   if (
-    latestDelivery?.status === 'uploaded' && !latestDelivery.activatedAt &&
+    latestDelivery?.status === 'uploaded' && activationHistory(latestDelivery) !== 'previous' &&
     latestDelivery.version !== production.version
   ) {
     return createState({
       kind: 'ready',
-      title: `版本 ${releaseLabel(latestDelivery)} 可切换`,
+      title: `版本 ${releaseLabel(latestDelivery)} · ${uploadLabel(latestDelivery)}`,
       description: production.version == null
-        ? '该版本已有独立预览，可以检查后设为线上版本。'
+        ? '当前没有线上版本。上线前请先检查构建与预览。'
         : `线上仍为 ${productionLabel}，检查预览后再决定是否切换。`,
       production,
       latestDelivery,

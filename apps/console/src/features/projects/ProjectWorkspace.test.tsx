@@ -141,6 +141,15 @@ describe('ProjectWorkspace', () => {
     expect(screen.queryByRole('button', { name: '构建新版本' })).toBeNull();
   });
 
+  it('distinguishes an ordinary project with a similar suffix from a registered environment', () => {
+    const project = 'demo-stg';
+    const scope = { project, environmentIdentity: <span>declared parent</span> };
+    const view = render(<ProjectWorkspace {...props({ ...scope, overview: { ...currentOverview, project } })} />);
+    expect(screen.queryByText('declared parent')).toBeNull();
+    view.rerender(<ProjectWorkspace {...props({ ...scope, overview: { ...currentOverview, project, isEnvironment: true } })} />);
+    expect(screen.getByText('declared parent')).toBeTruthy();
+  });
+
   it('moves production and project context into the compact page header summary', () => {
     const onOpenSettings = vi.fn();
     render(
@@ -164,7 +173,7 @@ describe('ProjectWorkspace', () => {
     const summary = screen.getByRole('region', { name: '项目发布摘要' });
     expect(within(summary).getByText('v7')).toBeTruthy();
     expect(within(summary).getByText('线上运行正常')).toBeTruthy();
-    expect(within(summary).getByText('history 路由 · 公开访问 · 1/2 域名 · 3/4 脚本')).toBeTruthy();
+    expect(within(summary).getByText('history 路由 · 无需口令 · 1/2 域名 · 3/4 脚本')).toBeTruthy();
     // The public live entry shares only the console origin and retains opener protection.
     const live = within(summary).getByRole('link', { name: 'hachime.example.com' });
     expect(live.getAttribute('rel')).toBe('noopener');
@@ -202,16 +211,55 @@ describe('ProjectWorkspace', () => {
     expect(onSelectVersion).toHaveBeenCalledWith(5);
   });
 
+  it('keeps previews usable but stops publishing when current sources disagree', () => {
+    const onActivateVersion = vi.fn(), onPublish = vi.fn();
+    render(<ProjectWorkspace {...props({
+      selectedVersion: 3, runtime: { ...currentRuntime, version: 6 }, onActivateVersion, onPublish,
+    })} />);
+    const detail = within(screen.getByRole('region', { name: 'v3 构建详情' }));
+    expect(detail.getByRole('link', { name: '预览此版本' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '刷新生产状态' })).toBeTruthy();
+    expect(detail.getByRole('button', { name: '切换到 v3' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: '发布新版本' })).toHaveProperty('disabled', true);
+  });
+
+  it('offers full release for an older staged build, keeping preview and canary actions distinct', () => {
+    const earlier = { ...build(3, 'uploaded', { previewId: 'b'.repeat(24), versionLabel: 'spring' }), legacyPreview: false };
+    const onOpenRollout = vi.fn();
+    const onActivateVersion = vi.fn();
+    render(<ProjectWorkspace {...props({ selectedVersion: 3, builds: [build(7, 'active'), earlier], onOpenRollout, onActivateVersion })} />);
+    const detail = within(screen.getByRole('region', { name: 'spring 构建详情' }));
+    expect(detail.getByText('待上线')).toBeTruthy();
+    expect(detail.queryByRole('button', { name: /回滚/ })).toBeNull();
+    expect(detail.getByRole('link', { name: '预览此版本' })).toBeTruthy();
+    fireEvent.click(detail.getByRole('button', { name: '设为灰度候选' }));
+    expect(onOpenRollout).toHaveBeenCalledWith(earlier.id);
+    expect(onActivateVersion).not.toHaveBeenCalled();
+    fireEvent.click(detail.getByRole('button', { name: '全量发布 spring' }));
+    expect(onActivateVersion).toHaveBeenCalledWith(earlier);
+  });
+
+  it.each([null, undefined, 'invalid', '123'])('does not infer rollback from version order alone (%s)', activatedAt => {
+    const earlier = { ...build(3, 'uploaded'), activatedAt } as ReleaseBuild;
+    render(<ProjectWorkspace {...props({ selectedVersion: 3, builds: [build(7, 'active'), earlier] })} />);
+    const detail = within(screen.getByRole('region', { name: 'v3 构建详情' }));
+    expect(detail.getByText('已上传')).toBeTruthy();
+    expect(detail.getByRole('button', { name: '切换到 v3' })).toBeTruthy();
+    expect(detail.queryByRole('button', { name: /回滚/ })).toBeNull();
+  });
+
   it('keeps rollback and preview actions in the selected build header', () => {
-    render(<ProjectWorkspace {...props({ selectedVersion: 3 })} />);
+    const earlier = build(3, 'uploaded', { activatedAt: '2026-08-04T00:00:00.000Z' });
+    render(<ProjectWorkspace {...props({ selectedVersion: 3, builds: [build(7, 'active'), earlier] })} />);
 
     const detail = screen.getByRole('region', { name: 'v3 构建详情' });
+    expect(within(detail).getByText('曾上线')).toBeTruthy();
     expect(within(detail).getByRole('button', { name: '回滚到 v3' })).toBeTruthy();
-    expect(within(detail).getByRole('link', { name: '预览版本' }).getAttribute('href')).toBe(
+    expect(within(detail).getByRole('link', { name: '预览此版本' }).getAttribute('href')).toBe(
       'https://mofu-v3.example.com',
     );
-    expect(within(detail).getByRole('link', { name: '预览版本' }).getAttribute('rel')).toBe('noreferrer');
-    expect(within(detail).getByRole('link', { name: '预览版本' }).getAttribute('referrerpolicy')).toBeNull();
+    expect(within(detail).getByRole('link', { name: '预览此版本' }).getAttribute('rel')).toBe('noreferrer');
+    expect(within(detail).getByRole('link', { name: '预览此版本' }).getAttribute('referrerpolicy')).toBeNull();
     expect(within(detail).queryByText('From')).toBeNull();
     expect(within(detail).queryByText('To')).toBeNull();
   });
@@ -219,11 +267,11 @@ describe('ProjectWorkspace', () => {
   it('keeps a protected preview private and lets an offline project revoke existing access', () => {
     const builds = [build(7, 'active', { versionUrl: 'https://pv-1234567890abcdef12345678.example.org/' })];
     const view = render(<ProjectWorkspace {...props({ builds })} />);
-    expect(screen.queryByRole('link', { name: '预览版本' })).toBeNull();
-    expect(screen.getByRole('button', { name: '私密预览' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: '预览此版本' })).toBeNull();
+    expect(screen.getByRole('button', { name: '预览此版本' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '管理 v7 预览' })).toBeTruthy();
     view.rerender(<ProjectWorkspace {...props({ builds, overview: { ...currentOverview, accessPolicy: 'offline' } })} />);
-    expect(screen.queryByRole('button', { name: '私密预览' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '预览此版本' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '管理 v7 预览' }));
     expect(screen.queryByRole('button', { name: /生成分享链接/ })).toBeNull();
     expect(screen.getByRole('button', { name: '撤销全部访问' })).toBeTruthy();
@@ -412,7 +460,7 @@ it('does not claim an offline release is healthy or offer links to its disabled 
   expect(within(summary).queryByRole('link')).toBeNull();
   expect(within(summary).queryByText('线上运行正常')).toBeNull();
   expect(within(summary).getByText('已下线')).toBeTruthy();
-  expect(screen.queryByRole('link', { name: '预览版本' })).toBeNull();
+  expect(screen.queryByRole('link', { name: '预览此版本' })).toBeNull();
   expect(screen.getByText('当前保留版本')).toBeTruthy();
 });
 

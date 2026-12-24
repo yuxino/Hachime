@@ -1,7 +1,7 @@
 import { overviewRelease, releaseLabel } from '../../utils/release-identity';
 import { locale } from '../../i18n/locale';
 import { useState, type ReactNode } from 'react';
-import { AlertCircle, ArrowUpRight, BarChart3, ChevronLeft, ChevronRight, FlaskConical, FolderKanban, FolderUp, GitBranch, LayoutGrid, List, LockKeyhole, Pin, PowerOff, RefreshCw, Search } from 'lucide-react';
+import { AlertCircle, ArrowUpRight, BarChart3, ChevronLeft, ChevronRight, FileCode2, FlaskConical, FolderKanban, FolderUp, GitBranch, LayoutGrid, List, LockKeyhole, Pin, PowerOff, RefreshCw, Search } from 'lucide-react';
 import type { ProjectOverview } from '../../types';
 import { getProjectLivePage, getProjectPreview } from '../../utils/project-preview';
 import { isProjectOffline, projectNeedsAttention, type ProjectSort, type ProjectStatusFilter } from '../../utils/project-list-state';
@@ -91,17 +91,22 @@ export function ProjectListPage(props: Props) {
 
   if (!counts.all && !props.hasPendingProjects && !props.error) {
     return <section aria-label="还没有项目" className="mx-auto flex min-h-[54svh] max-w-[620px] flex-col items-center justify-center py-10 text-center">
-      <div className="hachime-folder mb-7 flex h-[112px] w-[224px] items-center justify-center" aria-hidden="true">
-        <div className="rotate-[-6deg] rounded-[18px] border border-edge/15 bg-panel p-4 shadow-[var(--sheet-shadow)]">
-          <FolderUp size={38} strokeWidth={1.4} />
+      <div className="hachime-folder mb-5 flex h-[124px] w-[min(100%,292px)] items-center justify-center" aria-hidden="true">
+        <div className="-rotate-3 rounded-2xl border border-edge/15 bg-panel px-5 py-3 text-left font-mono text-xs shadow-[var(--sheet-shadow)]">
+          <span className="flex items-center gap-2 font-semibold"><FolderKanban size={16} />dist/</span>
+          <span className="ml-2 mt-2 flex items-center gap-2 border-l border-edge/25 pl-3 text-ink-secondary">
+            <FileCode2 size={15} />index.html
+          </span>
         </div>
       </div>
       <h2 className="text-[22px] font-semibold tracking-tight">发布第一个站点</h2>
-      <p className="mt-3 max-w-[350px] text-sm leading-6 text-ink-secondary">
-        选择包含 <code className="font-mono text-[13px]">index.html</code> 的目录，输入发布密钥。<br className="hidden sm:block" />每次发布都会保留一个可回滚的版本。
+      <p className="mt-3 max-w-[385px] text-sm leading-6 text-ink-secondary">
+        选择根目录含 index.html 的 dist 或 build 文件夹，再输入初始化时保存的发布密钥。
       </p>
-      <button type="button" onClick={props.onCreate} className="mofu-btn-primary mt-6 h-11 px-5"><FolderUp size={16} />发布站点</button>
-      <p className="mt-4 text-xs text-ink-tertiary">也可以在发布窗口切换到「命令行」查看 CLI 命令。</p>
+      <button type="button" onClick={props.onCreate} className="mofu-btn-primary mt-6 min-h-11 px-5">
+        <FolderUp size={16} aria-hidden="true" />上传构建目录
+      </button>
+      <p className="mt-4 max-w-[370px] text-xs leading-5 text-ink-secondary">首次发布默认公开。选择目录后，可先核对文件再发布。</p>
     </section>;
   }
 
@@ -176,7 +181,7 @@ export function ProjectListPage(props: Props) {
                 {project.isEnvironment && <span className="rounded-md bg-raised px-1.5 py-0.5 text-[11px] text-ink-secondary">私密环境</span>}
                 {offline ? <PowerOff aria-label="已下线" className="h-3 w-3 shrink-0 text-ink-tertiary" /> : project.accessPolicy === 'passcode' ? <LockKeyhole aria-label="口令访问" className="h-3 w-3 shrink-0 text-ink-tertiary" /> : null}
               </span>
-              <span className="mt-0.5 block truncate text-xs text-ink-secondary">{project.description || (project.displayName && project.displayName !== project.project ? project.project : project.accessPolicy === 'passcode' ? '口令访问' : offline ? '暂停访问' : project.isEnvironment ? '凭预览链接访问' : '公开访问')}</span>
+              <span className="mt-0.5 block truncate text-xs text-ink-secondary">{project.description || (project.displayName && project.displayName !== project.project ? project.project : project.accessPolicy === 'passcode' ? '口令访问' : offline ? '暂停访问' : project.isEnvironment ? '凭预览链接访问' : project.accessPolicy === 'public' ? '无需口令' : '访问策略未知')}</span>
             </span>
           </button>
           <div className="mofu-project-production min-w-0">

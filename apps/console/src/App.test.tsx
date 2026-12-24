@@ -1254,6 +1254,35 @@ describe('App history and draft navigation', () => {
     expect(router.state.location.pathname).toBe('/projects/sora/settings/gate');
   });
 
+  it('reuses project-scoped SSO settings and only reads environment ownership for declared children', async () => {
+    const child = project('Demo Stg', { isEnvironment: true });
+    const ordinary = project('Docs Stg');
+    const fetchMock = vi.fn(async (path: string) => {
+      const data = path.endsWith('/overview') ? [child, ordinary]
+        : path.endsWith('/demo-stg/gate-brand') ? { brand: null, sso: 'required' }
+        : path.endsWith('/docs-stg/gate-brand') ? { brand: null, sso: 'off' }
+        : path.endsWith('/environments') ? { parentProject: 'demo', environment: { project: 'demo-stg', label: 'stg' }, environments: [] }
+        : path.endsWith('/runtime-settings') ? { ...runtimeSettings, accessPolicy: path.includes('demo-stg') ? 'passcode' : 'public' } : [];
+      return Response.json({ code: 0, data });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const router = createMemoryRouter([{ path: '*', element: <App adminAuthRequired /> }], {
+      initialEntries: ['/projects/demo-stg/settings/runtime'],
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+    expect(await screen.findByRole('link', { name: '返回生产项目 demo' })).toBeTruthy();
+    expect(screen.getByLabelText('站点访问要求').textContent).toContain('环境授权组织登录实例共享口令');
+    await act(() => router.navigate('/projects/demo-stg/settings/gate'));
+    await screen.findByRole('textbox', { name: '中文标题' });
+    expect(fetchMock.mock.calls.filter(([path]) => path.endsWith('/gate-brand'))).toHaveLength(1);
+    await act(() => router.navigate('/projects/docs-stg/settings/runtime'));
+    expect(await screen.findByText('无需登录或口令')).toBeTruthy();
+    expect(screen.queryByText('环境授权')).toBeNull();
+    expect(screen.queryByText('组织登录')).toBeNull();
+    expect(fetchMock.mock.calls.filter(([path]) => path.endsWith('/environments'))).toHaveLength(1);
+  });
+
   it('keeps sign-in design unavailable in instances with admin authentication disabled', async () => {
     const fetchMock = mockProjectRoutes([project('Sora')]);
     mount(['/projects/sora/settings/gate']);
@@ -1324,7 +1353,7 @@ describe('App history and draft navigation', () => {
     const older = '012345678901234567890123';
     const builds: ReleaseBuild[] = [
       { id: 2485, project: 'sora', version: 42, versionLabel: 'v2.7.0', previewId: newest, status: 'active', createdAt: '2026-10-15T00:00:00Z', activatedAt: null, isCurrent: true },
-      { id: 2469, project: 'sora', version: 38, versionLabel: 'abcdef1', previewId: older, status: 'uploaded', createdAt: '2026-10-14T00:00:00Z', activatedAt: null, isCurrent: false },
+      { id: 2469, project: 'sora', version: 38, versionLabel: 'abcdef1', previewId: older, status: 'uploaded', createdAt: '2026-10-14T00:00:00Z', activatedAt: '2026-10-14T01:00:00Z', isCurrent: false },
     ];
     const routes = mockProjectRoutes([project('Sora', { currentVersion: 42, currentVersionLabel: 'v2.7.0', currentStatus: 'active' })], builds);
     const router = mount(['/projects/sora']);
@@ -1340,13 +1369,41 @@ describe('App history and draft navigation', () => {
     expect(screen.getByRole('heading', { name: '回滚到 abcdef1' })).toBeTruthy();
   });
 
+  it.each(['runtime', 'policy'])('names the rollout scope and stops an outdated switch confirmation after a %s refresh', async (source) => {
+    const previewId = 'd'.repeat(24);
+    const target = { id: 42, project: 'demo-stg', version: 2, versionLabel: 'spring', previewId, legacyPreview: false,
+      status: 'uploaded' as const, createdAt: '2026-10-15T00:00:00Z', activatedAt: null, isCurrent: false };
+    const routes = mockProjectRoutes([project('Demo Stg', { isEnvironment: true, currentVersion: 1, currentStatus: 'active' })], [target]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const key = ['project-rollout-policy', 'demo-stg'];
+    mount(['/projects/demo-stg/versions/' + previewId], client);
+    await screen.findByRole('button', { name: '全量发布 spring' });
+    const policy = { project: 'demo-stg', revision: 4, enabled: true, candidateBuildId: 42, candidateBuild: target };
+    await act(async () => { client.setQueryData(key, policy); });
+    await screen.findByRole('button', { name: '管理当前灰度' });
+    fireEvent.click(screen.getByRole('button', { name: '全量发布 spring' }));
+    const confirm = within(screen.getByRole('dialog', { name: '全量发布 spring' }));
+    expect(confirm.getByText(/仅切换私密环境 demo-stg/)).toBeTruthy();
+    expect(confirm.getByText(/正在进行的灰度会立即结束/)).toBeTruthy();
+    expect(confirm.getByRole('button', { name: '确认全量发布' })).toHaveProperty('disabled', false);
+    await act(async () => {
+      if (source === 'runtime') client.setQueryData(['project-runtime', 'demo-stg'], { project: 'demo-stg', version: 3, status: 'active' });
+      else client.setQueryData(key, { ...policy, revision: 5, enabled: false });
+    });
+    expect(await confirm.findByRole('alert')).toHaveProperty('textContent', expect.stringContaining('发布状态已变化'));
+    const button = confirm.getByRole('button', { name: '确认全量发布' });
+    expect(button).toHaveProperty('disabled', true);
+    fireEvent.click(button);
+    expect(routes.mock.calls.some(([url]) => /\/(activate|promote)$/.test(String(url)))).toBe(false);
+  });
+
   it('keeps list return context through automatic version selection, another build and project settings', async () => {
     const builds = [2, 1].map(version => ({ id: version, project: 'preview', version, status: 'uploaded', createdAt: '2026-10-15T00:00:00Z', isCurrent: false } as ReleaseBuild));
     mockProjectRoutes([project('Preview')], builds);
     const router = mount(['/projects?q=Preview&status=attention&sort=name']);
     fireEvent.click(await screen.findByRole('button', { name: '打开项目 Preview' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/projects/preview/versions/2'));
-    fireEvent.click(screen.getByRole('button', { name: /^v1可切换/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^v1已上传/ }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/projects/preview/versions/1'));
     fireEvent.click(screen.getByRole('button', { name: '项目设置' }));
     await screen.findByRole('heading', { name: '访问与运行' });
@@ -1403,11 +1460,11 @@ describe('App history and draft navigation', () => {
     } else if (trigger === 'older build completion') {
       builds = builds.map(build => build.version === 1 ? { ...build, status: 'uploaded' } : build);
       await act(async () => { client.setQueryData(['project-build-detail', 'mofu', 1], builds.at(-1)); });
-      expect(await history.findByRole('button', { name: /^v1 已完成/ })).toBeTruthy();
+      expect(await history.findByRole('button', { name: /^v1 已上传/ })).toBeTruthy();
     } else {
       builds = builds.map(build => build.version === 26 ? { ...build, status: 'uploaded' } : build);
       await act(async () => { client.setQueryData(['project-builds', 'mofu'], builds.slice(0, 10)); });
-      expect(await history.findByRole('button', { name: /^v26 已完成/ })).toBeTruthy();
+      expect(await history.findByRole('button', { name: /^v26 已上传/ })).toBeTruthy();
     }
     expect(screen.getByText('已加载 26 条 · 已到末尾')).toBeTruthy();
     expect(history.getAllByRole('listitem')).toHaveLength(26);
