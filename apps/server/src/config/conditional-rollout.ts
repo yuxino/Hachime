@@ -49,6 +49,7 @@ export type ConditionalRolloutCondition =
   | KeyedOneOfCondition
   | { source: 'path'; operator: 'equals' | 'prefix'; value: string }
   | { source: 'domain'; operator: 'equals' | 'suffix'; value: string }
+  | { source: 'percentage'; percent: number }
   | { source: 'device'; devices: RolloutDeviceClass[] }
   | { source: 'ip'; cidrs: string[] };
 
@@ -76,6 +77,7 @@ export type ConditionalRolloutContext = {
   domain: string;
   ip: string;
   device: RolloutDeviceClass;
+  bucket?: number;
 };
 
 export type ConditionalRolloutMatch = {
@@ -453,6 +455,15 @@ function normalizeCondition(value: unknown, label: string): ConditionalRolloutCo
     };
   }
 
+  if (source === 'percentage') {
+    assertKnownFields(condition, ['source', 'percent'], label);
+    const percent = condition.percent;
+    if (typeof percent !== 'number' || !Number.isInteger(percent) || percent < 1 || percent > 100) {
+      fail(label + ' 的比例必须是 1 到 100 的整数');
+    }
+    return { source, percent };
+  }
+
   if (source === 'device') {
     assertKnownFields(condition, ['source', 'devices'], label);
     const devices = requireStringArray(condition.devices, `${label}.devices`, DEVICE_CLASSES.length)
@@ -638,6 +649,11 @@ function conditionMatches(
       return domain === condition.value;
     }
     return domain === condition.value || domain.endsWith(`.${condition.value}`);
+  }
+
+  if (condition.source === 'percentage') {
+    const bucket = context.bucket;
+    return typeof bucket === 'number' && Number.isInteger(bucket) && bucket >= 0 && bucket < condition.percent;
   }
 
   if (condition.source === 'device') {

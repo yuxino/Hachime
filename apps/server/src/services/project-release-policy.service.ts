@@ -245,9 +245,12 @@ function normalizeEvaluationInput(input: unknown): ConditionalRolloutContext {
   const value = requireObject(input, '评估上下文');
   assertExactFields(
     value,
-    ['query', 'cookies', 'headers', 'path', 'domain', 'ip', 'device'],
+    ['query', 'cookies', 'headers', 'path', 'domain', 'ip', 'device', 'bucket'],
     '评估上下文',
   );
+  if (value.bucket !== undefined && (!Number.isInteger(value.bucket) || Number(value.bucket) < 0 || Number(value.bucket) > 99)) {
+    policyError('模拟分组编号必须是 0 到 99 的整数', 400);
+  }
   const device = value.device ?? 'desktop';
   if (!['mobile', 'tablet', 'desktop', 'bot'].includes(String(device))) {
     policyError('device 必须是 mobile、tablet、desktop 或 bot', 400);
@@ -261,6 +264,7 @@ function normalizeEvaluationInput(input: unknown): ConditionalRolloutContext {
     domain: requireOptionalString(value.domain, '', 'domain', 253),
     ip: requireOptionalString(value.ip, '', 'ip', 64),
     device: device as RolloutDeviceClass,
+    ...(typeof value.bucket === 'number' ? { bucket: value.bucket } : {}),
   };
 }
 

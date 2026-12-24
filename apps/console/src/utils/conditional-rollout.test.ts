@@ -256,3 +256,16 @@ describe('conditional rollout API serialization', () => {
     expect(JSON.parse(String(init.body))).toEqual(input);
   });
 });
+
+it('keeps the percentage when editing a staged release and rejects unsafe percentages', () => {
+  const draft = createConditionalRolloutDraft(policy);
+  const sample = { source: 'percentage' as const, percent: 10 };
+  draft.rules.groups[1].conditions = [sample];
+  expect(summarizeRolloutCondition(sample)).toContain('10%');
+  expect(validateConditionalRolloutDraft(draft)).toEqual([]);
+  expect(serializeConditionalRolloutDraft(draft, policy.revision).rules.groups[1].conditions).toEqual([sample]);
+  for (const percent of [0, 0.2, 101, NaN]) {
+    sample.percent = percent;
+    expect(validateConditionalRolloutDraft(draft).join('')).toContain('比例');
+  }
+});

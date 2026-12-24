@@ -127,8 +127,11 @@ function getPolicyStatus(policy: ProjectReleasePolicy) {
   };
 }
 
-function createPresetRule(kind: 'preview' | 'mobile'): RolloutRuleGroup {
+function createPresetRule(kind: 'preview' | 'mobile' | 'sample'): RolloutRuleGroup {
   const base = createRolloutRuleGroup(0);
+  if (kind === 'sample') {
+    return { ...base, name: '按比例试用', conditions: [{ source: 'percentage', percent: 10 }] };
+  }
   if (kind === 'mobile') {
     return {
       ...base,
@@ -249,7 +252,7 @@ function SettingsDrawer({
     }
   }
 
-  function addPreset(kind: 'preview' | 'mobile') {
+  function addPreset(kind: 'preview' | 'mobile' | 'sample') {
     setDraft((current) => ({
       ...current,
       rules: {
@@ -392,6 +395,9 @@ function SettingsDrawer({
                   <p className="text-sm font-medium text-ink">添加一个常用条件</p>
                   <p className="mt-1 text-xs leading-5 text-ink/45">选模板后仍可进入高级规则细调。</p>
                   <div className="mt-3 flex flex-wrap gap-2">
+                    <button type="button" onClick={() => addPreset('sample')} className="mofu-btn-ghost px-3 py-2.5">
+                      随机开放 10%
+                    </button>
                     <button type="button" onClick={() => addPreset('preview')} className="mofu-btn-ghost px-3 py-2.5">
                       预览链接 ?preview=yes
                     </button>

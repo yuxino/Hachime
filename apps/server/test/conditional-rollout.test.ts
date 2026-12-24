@@ -275,3 +275,16 @@ describe('rollout device classification', () => {
     expect(classifyRolloutDevice(userAgent, mobileHint)).toBe(expected);
   });
 });
+
+it('uses exact integer percentage boundaries and excludes unknown sample buckets', () => {
+  const rules = candidatePolicy({ source: 'percentage', percent: 10 });
+  const matches = Array.from({ length: 100 }, (_, bucket) =>
+    evaluateConditionalRolloutRules(rules, { ...baseContext, bucket })?.action === 'candidate');
+  expect(matches.filter(Boolean)).toHaveLength(10);
+  expect(matches[9]).toBe(true);
+  expect(matches[10]).toBe(false);
+  expect(evaluateConditionalRolloutRules(rules, baseContext)).toBeNull();
+  for (const percent of [-1, 0, 1.5, 101, '10', null]) {
+    expect(() => candidatePolicy({ source: 'percentage', percent })).toThrow();
+  }
+});

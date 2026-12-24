@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import {
   classifyRolloutDevice,
   evaluateConditionalRolloutRules,
@@ -79,6 +80,7 @@ type RolloutRuntimeReader = {
 };
 
 type RolloutRequestDependencies = {
+  chooseBucket: () => number;
   policyReader: RolloutPolicyReader;
   runtimeReader: RolloutRuntimeReader;
   signingRootSecret: () => string;
@@ -88,6 +90,7 @@ type RolloutRequestDependencies = {
 type VerifiedRolloutSticky = NonNullable<ReturnType<typeof verifyRolloutCookieValue>>;
 
 const defaultDependencies: RolloutRequestDependencies = {
+  chooseBucket: () => randomInt(100),
   policyReader: projectReleasePolicyService,
   runtimeReader: releaseService,
   signingRootSecret: () => getEnvironment().adminToken,
@@ -345,8 +348,9 @@ export class RolloutRequestService {
       );
     }
 
+    let rules: typeof policy.rules;
     try {
-      policy.rules = normalizeConditionalRolloutRules(policy.rules);
+      rules = normalizeConditionalRolloutRules(policy.rules);
     } catch {
       if (failClosedCandidate) {
         return candidateUnavailableSelection(stable, verifiedSticky);
@@ -362,11 +366,19 @@ export class RolloutRequestService {
     }
 
     if (context.isDocumentNavigation) {
-      const match = evaluateConditionalRolloutRules(
-        policy.rules,
-        buildEvaluationContext(context),
-      );
-      return this.selectForNavigation(context, stable, policy, match);
+      const sample = rules.groups.some(group =>
+        group.enabled && group.conditions.some(condition => condition.source === 'percentage'));
+      let bucket: number | undefined;
+      if (sample) {
+        const previous = this.readSticky(context);
+        // Reapply all rules on every document. Reuse only the anonymous position
+        // for this specific pair, so widening the percentage keeps the first cohort.
+        if (previous?.project === context.project && previous.stableBuildId === stable.id
+          && previous.candidateBuildId === policy.candidateBuildId) bucket = previous.bucket;
+        bucket ??= this.dependencies.chooseBucket();
+      }
+      const match = evaluateConditionalRolloutRules(rules, { ...buildEvaluationContext(context), bucket });
+      return this.selectForNavigation(context, stable, policy, match, bucket);
     }
 
     return this.selectForSubresource(context, stable, policy, verifiedSticky);
@@ -380,6 +392,7 @@ export class RolloutRequestService {
       candidateBuild: ProjectReleaseBuildSummary;
     },
     match: ConditionalRolloutMatch | null,
+    bucket?: number,
   ): Promise<RolloutRequestSelection> {
     const wantsCandidate = match?.action === 'candidate';
     let selected = stable;
@@ -402,6 +415,7 @@ export class RolloutRequestService {
       const signingRootSecret = this.dependencies.signingRootSecret();
       const now = this.dependencies.now();
       const baseBinding = {
+        ...(bucket == null ? {} : { bucket }),
         project: context.project,
         stableBuildId: stable.id,
         candidateBuildId: policy.candidateBuildId,
@@ -485,6 +499,10 @@ export class RolloutRequestService {
     context: RolloutRequestContext,
   ): VerifiedRolloutSticky | null {
     if (context.isDocumentNavigation) return null;
+    return this.readSticky(context);
+  }
+
+  private readSticky(context: RolloutRequestContext): VerifiedRolloutSticky | null {
     const rawSticky = context.cookies[ROLLOUT_COOKIE_NAME];
     if (typeof rawSticky !== 'string') return null;
     try {

@@ -31,6 +31,7 @@ export interface ConditionalRolloutRuleEditorProps {
 
 const CONDITION_SOURCES: RolloutConditionSource[] = [
   'query',
+  'percentage',
   'cookie',
   'header',
   'path',
@@ -243,6 +244,14 @@ function ConditionEditor({
                 />
               </label>
             </div>
+          ) : condition.source === 'percentage' ? (
+            <label className="block">
+              <span className="block text-xs font-medium text-ink/60">流量比例 (%)</span>
+              <input type="number" className="mofu-input mt-1 min-h-10" min={1} max={100} step={1}
+                aria-label={conditionName + '的流量比例'} required value={condition.percent || ''}
+                onChange={event => onChange({ ...condition, percent: Number(event.target.value) })} />
+              <span className="mt-1.5 block text-xs leading-5 text-ink-secondary">按浏览器随机分组，实际占比会波动。使用 HTTPS 并允许 Cookie 可保持分组。和其他条件组合时，选「全部满足」可限制范围。</span>
+            </label>
           ) : condition.source === 'device' ? (
             <fieldset>
               <legend className="mb-1.5 text-xs font-medium text-ink/50">设备类型</legend>

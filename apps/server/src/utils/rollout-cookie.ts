@@ -22,6 +22,7 @@ export type RolloutCookieBinding = {
   revision: number;
   targetBuildId: number;
   groupId: string | null;
+  bucket?: number;
 };
 
 export type RolloutCookiePayload = RolloutCookieBinding & {
@@ -69,6 +70,10 @@ function isValidPayload(value: unknown): value is RolloutCookiePayload {
     'targetBuildId',
     'version',
   ];
+  if (Object.prototype.hasOwnProperty.call(value, 'bucket')) {
+    if (!Number.isInteger(value.bucket) || Number(value.bucket) < 0 || Number(value.bucket) > 99) return false;
+    expectedKeys.unshift('bucket');
+  }
   if (Object.keys(value).sort().join('\0') !== expectedKeys.join('\0')) return false;
 
   return value.version === 1

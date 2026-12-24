@@ -1012,3 +1012,29 @@ describe('public rollout routes', () => {
     }));
   });
 });
+
+it('keeps a signed sample across reloads and widening a cohort, including stable traffic', async () => {
+  const view = policy();
+  const rule = { source: 'percentage' as const, percent: 10 };
+  view.rules.groups[0].conditions = [rule];
+  const { policyReader, runtimeReader } = setup(view);
+  const chooseBucket = vi.fn().mockReturnValueOnce(15).mockReturnValue(85);
+  const service = new RolloutRequestService({
+    policyReader, runtimeReader, signingRootSecret: () => ROOT_SECRET, now: () => NOW, chooseBucket,
+  });
+  const first = await service.select(rolloutContext());
+  expect(first.action).toBe('stable');
+  if (first.cookieAction?.type !== 'set') throw Error('Missing rollout cookie');
+  const cookies = { [ROLLOUT_COOKIE_NAME]: first.cookieAction.value };
+  expect((await service.select(rolloutContext({ cookies }))).action).toBe('stable');
+  view.revision++;
+  rule.percent = 20;
+  const expanded = await service.select(rolloutContext({cookies}));
+  expect(expanded.action).toBe('candidate');
+  if (expanded.cookieAction?.type !== 'set') throw Error('Missing candidate cookie');
+  const assigned = { [ROLLOUT_COOKIE_NAME]: expanded.cookieAction.value };
+  expect((await service.select(rolloutContext({cookies:assigned,isDocumentNavigation:false,responseKind:'asset'}))).action).toBe('candidate');
+  expect(chooseBucket).toHaveBeenCalledTimes(1);
+  expect((await service.select(rolloutContext({cookies:{[ROLLOUT_COOKIE_NAME]:'invalid'}}))).action).toBe('stable');
+  expect(chooseBucket).toHaveBeenCalledTimes(2);
+});

@@ -41,6 +41,7 @@ const SOURCE_LABELS: Record<RolloutConditionSource, string> = {
   header: '请求头',
   path: '路径',
   domain: '域名',
+  percentage: '流量比例',
   device: '设备',
   ip: 'IP',
 };
@@ -157,6 +158,7 @@ function cloneCondition(condition: ConditionalRolloutCondition): ConditionalRoll
       return { ...condition, devices: [...condition.devices] };
     case 'ip':
       return { ...condition, cidrs: [...condition.cidrs] };
+    case 'percentage':
     case 'path':
     case 'domain':
       return { ...condition };
@@ -193,6 +195,8 @@ export function createRolloutCondition(
       return { source, operator: 'prefix', value: '/' };
     case 'domain':
       return { source, operator: 'equals', value: '' };
+    case 'percentage':
+      return { source, percent: 10 };
     case 'device':
       return { source, devices: ['mobile'] };
     case 'ip':
@@ -279,6 +283,8 @@ export function summarizeRolloutCondition(condition: ConditionalRolloutCondition
       return condition.operator === 'suffix'
         ? `域名为 ${condition.value || '未填写'} 或其子域`
         : `域名等于 ${condition.value || '未填写'}`;
+    case 'percentage':
+      return '约 ' + condition.percent + '% 的浏览器';
     case 'device':
       return `设备是${condition.devices.length > 0
         ? condition.devices.map((device) => DEVICE_LABELS[device]).join('或')
@@ -394,6 +400,10 @@ export function validateConditionalRolloutDraft(draft: RolloutPolicyDraft) {
         }
       } else if (condition.source === 'domain') {
         if (!isValidRolloutDomain(condition.value)) errors.push(`${label}的域名格式不合法。`);
+      } else if (condition.source === 'percentage') {
+        if (!Number.isInteger(condition.percent) || condition.percent < 1 || condition.percent > 100) {
+          errors.push(label + '的流量比例必须是 1 到 100 的整数。');
+        }
       } else if (condition.source === 'device') {
         if (condition.devices.length === 0) errors.push(`${label}至少需要选择一种设备。`);
         if (condition.devices.includes('bot')) {

@@ -298,6 +298,7 @@ export type ConditionalRolloutCondition =
   | RolloutHeaderCondition
   | RolloutPathCondition
   | RolloutDomainCondition
+  | { source: 'percentage'; percent: number }
   | RolloutDeviceCondition
   | RolloutIpCondition;
 
