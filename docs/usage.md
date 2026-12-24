@@ -104,7 +104,7 @@ For the separately published version, run `npm install -g hachime` and `hachime 
 In your frontend repository, build as usual and upload the output directory.
 
 ```bash
-npm run build
+npm run build &&
 hachime deploy dist --project demo-site
 ```
 
@@ -119,7 +119,7 @@ If the build needs the final public URL at build time, reserve the version first
 hachime deploy --build --project demo-site --dir dist
 ```
 
-The CLI runs `npm run build` with `BUILD_VERSION`, `RELEASE_PROJECT` and `BUILD_PUBLIC_BASE_URL`. With `--build`, the default output directory is `dist/`. For a build that writes to `out/`, specify `--dir out`.
+The CLI runs `npm run build` with `BUILD_VERSION`, `RELEASE_PROJECT` and `BUILD_PUBLIC_BASE_URL`. With `--build`, the default output directory is `dist/`. For a build that writes to `out/`, specify `--dir out`. The child process receives runtime essentials, common public settings such as `VITE_*` and `NEXT_PUBLIC_*`, and those three build values. Names suggesting credentials are filtered. For other settings, build separately, then run `hachime deploy dist --project demo-site`. Only build trusted code. Scripts retain access to local files readable by the same user.
 
 ### Activate, roll back and remove
 
@@ -136,6 +136,8 @@ To choose a specific build, replace the selector in `hachime rollback demo-site 
 
 **Deletion is permanent.** `hachime rm demo-site` removes a project and its artifacts. Interactive use requires the project name to confirm. Non-interactive use requires `--force`. To pause access, use `hachime pass demo-site offline`.
 
+Deletion takes the site offline before removing its files. If cleanup stops, the project stays in **Cleanup pending**. Check storage permissions, then select **Resume cleanup** or repeat the delete command for the same project. Only a backup can restore removed files. Deleting a configured GitHub repository requires an explicit choice and runs separately. Check GitHub directly if the outcome is uncertain.
+
 ### Recover an interrupted release
 
 | Symptom | Next step |
@@ -145,6 +147,8 @@ To choose a specific build, replace the selector in `hachime rollback demo-site 
 | Browser upload completed but confirmation timed out | Choose **Check version again** or inspect the version status in the same dialog. If you closed it, check the timeline first. |
 | The source CLI cannot confirm the release | Keep `.release-build.json` in the working directory. Run the same `deploy` command there against the same instance and project. A pending final confirmation retries only the finalize step. |
 | The CLI uploads successfully but browser uploads fail | Inspect the failing `PUT`, [bucket CORS](deployment.md#object-storage) and proxy upload limits. |
+| A release, rollout or rollback reports an incomplete build | The live pointer is unchanged. Check the entry file, file count and manifest. New clients require `meta.json`. Older builds without a manifest can only be checked against the information available. Upload a complete build and leave live files intact. |
+| Object copy stopped | Check permissions on both prefixes and conditional copy support, then retry confirmation of the same version. |
 | Upload succeeded but the old version is live | Check staged mode and rollout rules. Compare live and preview addresses before investigating proxy caches. |
 
 ## Site routing
@@ -184,7 +188,7 @@ hachime pass demo-site off       # remove the project passcode
 hachime pass demo-site offline   # return 503
 ```
 
-`deploy --pass` requires both tokens. The CLI applies `on` or `offline` after upload and before confirming the version. It applies `off` after confirmation. The policy affects the live release and all previews, even when staging a build. Preview authorization comes first. The passcode gate then returns `401` until verification succeeds. The `auth` and `404` projects are always excluded.
+`deploy --pass` requires both tokens. The CLI applies `on` or `offline` after upload and before confirming the version. It applies `off` only after activation, when the gateway supports the version guard and confirms this build is still live. For a staged upload, check the policy in the console. The policy affects the live release and all previews, even when staging a build. Preview authorization comes first. The passcode gate then returns `401` until verification succeeds. The `auth` and `404` projects are always excluded.
 
 This gate is a simple restriction for demos and internal previews, not a user-account system or per-user authorization. **It does not change the ACL of an object storage bucket, CDN or public storage URL.** Anyone who knows the underlying artifact URL can bypass the gateway. Keep sensitive data in an authenticated backend, or arrange private origins and signed access separately.
 
@@ -278,12 +282,12 @@ security auditing. For definitions, retention and optional geography lookups, se
 
 The [GitLab CI template](../packages/cli/examples/gitlab-ci.yml) builds the protected default branch, transfers `dist/` to the deployment job and serializes releases. Merge these jobs into your existing pipeline if you have one. Replace both occurrences of `demo-site`. Use the CLI from this checkout to record GitLab metadata.
 
-Run `npm ci` at the Hachime root. Then, in a site repository with a package lock, run the following commands, substituting your checkout path.
+Run `npm ci` at the Hachime root. Then, in a site repository with a package lock, run the following commands, substituting your checkout path. Keep only the matching Hachime tarball in `vendor/`.
 
 ```sh
-mkdir -p vendor
-npm pack /path/to/Hachime/packages/cli --pack-destination "$PWD/vendor"
-npm install --save-dev --save-exact ./vendor/hachime-*.tgz
+mkdir -p vendor &&
+npm pack /path/to/Hachime/packages/cli --pack-destination "$PWD/vendor" &&
+npm install --ignore-scripts --save-dev --save-exact ./vendor/hachime-*.tgz &&
 cp -n node_modules/hachime/examples/gitlab-ci.yml .gitlab-ci.yml
 ```
 
@@ -293,7 +297,15 @@ Open a release to follow its GitLab pipeline. Retrying a completed job in the sa
 
 ### GitHub Actions and other runners
 
-Run `npm install --save-dev --save-exact hachime` in the site repository and commit the lockfile. Set the repository variable `HACHIME_API_BASE_URL` and Actions secret `HACHIME_RELEASE_TOKEN`. Only the publish step needs the token.
+Run `npm ci` at the root of the Hachime checkout matching your gateway. In the site repository, replace the path below and pin that CLI as a development dependency. Keep only the matching Hachime tarball in `vendor/`.
+
+```sh
+mkdir -p vendor &&
+npm pack /path/to/Hachime/packages/cli --pack-destination "$PWD/vendor" &&
+npm install --ignore-scripts --save-dev --save-exact ./vendor/hachime-*.tgz
+```
+
+Commit the tarball, package manifest and lockfile. Protect `main` and review scripts and dependencies. Set repository variable `HACHIME_API_BASE_URL` to your HTTPS API URL and Actions secret `HACHIME_RELEASE_TOKEN` to the release key. Replace `demo-site` with your project and expose the key only in the final step.
 
 ```yaml
 name: Deploy with Hachime
@@ -305,18 +317,31 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: hachime-release-${{ github.repository }}
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24'
-      - run: npm ci
+      - run: npm ci --include=dev
       - run: npm run build
       - name: Publish to Hachime
-        run: npx --no-install hachime deploy dist --project demo-site
+        run: |
+          case "$HACHIME_API_BASE_URL" in
+            https://*/api/v1) ;;
+            *) echo "Set the production HTTPS API URL ending in /api/v1."; exit 1 ;;
+          esac
+          test -n "$HACHIME_RELEASE_TOKEN" || { echo "Missing release token."; exit 1; }
+          test -f dist/index.html
+          ./node_modules/.bin/hachime deploy dist --project demo-site --api "$HACHIME_API_BASE_URL"
         env:
           HACHIME_API_BASE_URL: ${{ vars.HACHIME_API_BASE_URL }}
           HACHIME_RELEASE_TOKEN: ${{ secrets.HACHIME_RELEASE_TOKEN }}
@@ -324,4 +349,16 @@ jobs:
 
 `HACHIME_API_BASE_URL` must include `/api/v1`, for example `https://hachime.example.com/api/v1`. CI only needs a Release Token. Keep the Admin Token for manual management. Pin the CLI and any GitHub Action to a reviewed version or commit for production workflows.
 
-`hachime init` can generate a starter workflow in a local project with separate reserve, build and release steps, and add a `release` script to `package.json`. Review its server URL, secret names and `uses` path before committing. See the [CLI reference](../packages/cli/README.md) for flags, environment variables and split CI commands.
+If publication times out, check the project, commit and live build in the console first. Rerunning a GitHub job can create another build. A staged upload still requires manual activation.
+
+**If the build needs a reserved version or asset URL**, install the matching CLI as shown above and generate the workflow below. Use one workflow per site to avoid duplicate releases.
+
+```sh
+npx --no-install hachime init --project demo-site --dir dist
+```
+
+Review `.github/workflows/hachime-release.yml` and the `release` script in `package.json`. The explicit project name applies to reservation, upload, failure handling and the generated local script. Without it, the workflow uses the GitHub repository name while local deployment may use a different name from the project configuration. Check the target of any existing script you keep.
+
+The template runs only on `main` in a non-fork repository. The runner needs Node.js 20 or newer for reservation. The project build defaults to Node.js 22. Set repository variable `HACHIME_BUILD_NODE_VERSION` to select a different version, at least 20. Provide `package-lock.json` and an `npm run build` script. The build receives `BUILD_VERSION`, `RELEASE_PROJECT` and `BUILD_PUBLIC_BASE_URL`. Check for `index.html` in the output. The CLI skips symlinks and hidden paths except `.well-known`.
+
+Only reservation, release and failure handling receive the Release Token. All steps share a runner. Protect `main` and review workflow changes, full Action commit hashes, build scripts and dependencies. Keep `.release-build.json` out of version control and leave it untouched. A changed reservation stops both upload and failure reporting. After a timeout, interruption or cancellation, check the original commit and build in the console. See the [CLI reference](../packages/cli/README.md) for more commands.

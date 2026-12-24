@@ -37,17 +37,19 @@ The root launcher runs the server from `apps/server`. Use absolute paths for cus
 ## Run with Node.js
 
 ```bash
-git clone https://github.com/yuxino/Hachime.git
-cd Hachime
-npm ci
-npm run build
-npm start
+git clone https://github.com/yuxino/Hachime.git &&
+cd Hachime &&
+npm ci &&
+npm run build &&
+HACHIME_BIND_HOST=127.0.0.1 npm start
 ```
+
+Run this in a private Bash or zsh terminal. This command binds to IPv4 loopback. Older builds may ignore `HACHIME_BIND_HOST`, so check the version and firewall first. Leaving it unset keeps the original all-interface behavior. If the port is taken or another instance exists, stop and check its service and data directory.
 
 Open `http://localhost:2003` and complete setup with the one-time Setup Token from the log. For production, give the service user read and write access to a stable directory **before the first start**. The command below can replace `npm start` above.
 
 ```bash
-PORT=8080 MOFU_DATA_DIR=/var/lib/hachime npm start
+HACHIME_BIND_HOST=127.0.0.1 PORT=8080 MOFU_DATA_DIR=/var/lib/hachime npm start
 ```
 
 For a public hostname, configure the reverse proxy and `MOFU_ADMIN_ORIGIN=https://hachime.example.com` first. Complete setup through that hostname. Use the scheme, host and optional port only. **When moving from localhost to a public hostname**, check the management origin, release root domain and artifact base URL together. For local disk, override a previously saved `http://localhost:2003/__local-releases` with `RELEASE_PUBLIC_BASE_URL` as needed. Older releases may still refer to the previous host. Test previews, scripts and stylesheets before switching traffic.
@@ -59,15 +61,16 @@ The server does not load a `.env` file automatically. Use systemd `Environment=`
 ## Run with Docker Compose
 
 ```bash
-git clone https://github.com/yuxino/Hachime.git hachime
-cd hachime/deploy
-docker compose up -d --build
+git clone https://github.com/yuxino/Hachime.git &&
+cd Hachime/deploy &&
+export HACHIME_PUBLISHED_PORT=127.0.0.1:2003 &&
+docker compose up -d --build &&
 docker compose logs -f hachime
 ```
 
 Open `http://localhost:2003` and enter the one-time Setup Token. Compose stores configuration and local releases in `hachime-data`, usually prefixed with the Compose project name. Keep that name and the original mount on upgrade. Check mounts with `docker inspect hachime --format '{{json .Mounts}}'`. `docker compose down` preserves volumes. Adding `-v` removes the data.
 
-The checked-in Compose file publishes port `2003` on every host interface. When only a local reverse proxy needs access, bind it to loopback, for example `ports: ["127.0.0.1:2003:2003"]`, and restrict access with the host firewall. Apply Compose changes with `docker compose up -d`.
+Both Compose files support `HACHIME_PUBLISHED_PORT`. The export above lasts for the current shell only. Save `HACHIME_PUBLISHED_PORT=127.0.0.1:2003` in `deploy/.env`, preserving other settings, to keep the port local in future sessions and upgrades. The unset default remains `2003:2003` on all interfaces. Check that `docker compose port hachime 2003` reports `127.0.0.1:2003`. Keep logs private and press Ctrl+C to stop following them.
 
 ## MySQL 8
 
@@ -76,7 +79,8 @@ For an external MySQL 8 server, create a dedicated empty database and import [my
 To start MySQL alongside Hachime, run the following from the repository root. Compose requires `MOFU_MYSQL_PASSWORD` and `MOFU_MYSQL_ROOT_PASSWORD`. Export both through your secret manager or private environment configuration to keep values out of shell history.
 
 ```bash
-cd deploy
+cd deploy &&
+export HACHIME_PUBLISHED_PORT=127.0.0.1:2003 &&
 docker compose -f docker-compose.mysql.yml up -d --build
 ```
 
@@ -96,6 +100,10 @@ Setup supports Local Disk, Aliyun OSS, Tencent COS, Cloudflare R2 and S3-compati
 - For **S3-compatible storage**, provide the provider's S3 endpoint, region, bucket and credentials.
 
 Each driver also needs a public base URL reachable by clients or the gateway (`publicBaseUrl` / `RELEASE_PUBLIC_BASE_URL`) and a bucket that the server can read and write. Storage credentials stay on the server. Grant only the access needed for that bucket, not root-account credentials. Point the public base URL at the service that actually serves artifacts. If you use a CDN, configure its access policy, cache invalidation and certificates separately.
+
+**Upgrading an object storage instance.** Pause deployments and stop issuing upload URLs. Wait until all old links expire (15 minutes by default) and all in-flight transfers finish before starting the new gateway. Keep the old and new gateways from writing to the same bucket at the same time. Upgrading cannot revoke existing links that write directly to release files.
+
+New signed uploads go to `fe-upload/<preview-id>/`. The server conditionally copies the listed objects to `fe-build/` and checks the result before switching traffic. Verify list, read, write, conditional copy and delete operations in a test bucket. Keep the temporary prefix private. Set a lifecycle rule on that prefix alone, allowing enough time for retries and expiring late uploads and leftover files. Expect extra storage requests and temporary duplicate objects. Legacy uploaders with independent bucket credentials can still edit files directly. Prefer gateway-issued upload links. For private sites, also prevent direct access to the bucket and CDN. The gate covers requests that reach the gateway.
 
 For browser uploads, allow the exact console origin, the `PUT` method and the signed request headers such as `Content-Type` and `Cache-Control` in your bucket CORS rules. The CLI can also upload from a machine with access to the storage endpoint.
 

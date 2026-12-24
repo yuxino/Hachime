@@ -76,6 +76,20 @@ flowchart LR
 - **自定义门禁页。** 部署名为 `auth` 的项目后，受保护站点的 `401` 响应会使用该项目 HTML，并注入验证所需元数据。页面通过服务端 API 提交共享口令。
 - **可选 GitHub 集成。** 设置 `MOFU_GITHUB_OWNER` 后启用额外的 bootstrap 和中央发布工作流集成。未设置时关闭，与直接使用 CLI 发布是两回事。
 
+**团队共用构建服务时**，可用下面的中央发布方案。普通站点使用 `hachime init` 即可，两套模板占用同一源工作流路径，不能同时安装。
+
+1. `apps/server/.github/workflows/release-project.yml` 是嵌套的参考文件，GitHub 不会自动发现。先在隔离的测试仓库审查和改写，再将它放到中央仓库受保护的 `main` 上，路径为 `.github/workflows/release-project.yml`。保留 `workflow_dispatch` 的 `project` 和 `source_sha` 输入。逐一替换示例组织 `acme-labs`、中央仓库 `acme-labs/mofu-api`、运行地址和身份校验中的仓库名、API 地址，以及三处发布 Action。将 Action 固定到 `yuxino/Hachime/packages/cli@<已审查的完整提交号>`。
+2. 网关设置 `MOFU_GITHUB_OWNER` 和 `MOFU_CENTRAL_RELEASE_REPO`（同一组织下的小写 `owner/repository`）。服务端的 `MOFU_BOOTSTRAP_GITHUB_TOKEN` 用于读取源仓库信息和构建配置、派发中央工作流并读取任务状态。中央仓库同名的 Actions secret 应使用另一枚仅可读源仓库内容的凭据。中央发布密钥为 `MOFU_RELEASE_TOKEN`。两枚 GitHub 凭据和发布密钥都不能放到源项目。
+3. 在 Hachime 注册与源仓库同名的项目。源仓库须为非派生仓库，保护默认分支 `main`。在根目录提交 `.mofu-build.json`，网关按精确提交检查文件，参考工作流检查内容。下面是 npm 项目的示例。
+
+```json
+{"schemaVersion":1,"template":"react-ts","nodeVersion":22,"packageManager":"npm","artifactDir":"dist"}
+```
+
+参考工作流接受 `react-ts`、`vue-ts` 或 `slidev`，使用 Node.js 22，输出到 `dist/`。选择 `npm`、`pnpm` 或 `yarn`，根目录只保留一份匹配的锁文件。
+
+4. 把 `apps/server/scripts/templates/hachime-release.yml` 复制到源仓库的 `.github/workflows/hachime-release.yml`。配置受信任的 Actions 变量 `HACHIME_ADMIN_ORIGIN`（管理端 HTTPS 来源，无末尾斜杠）和 `HACHIME_CENTRAL_REPOSITORY`（与网关的中央仓库一致）。受众默认为管理来源加 `/github-release`。自定义时令 `HACHIME_GITHUB_RELEASE_AUDIENCE` 与网关的 `MOFU_GITHUB_RELEASE_OIDC_AUDIENCE` 一致。检查测试提交的完整 SHA、预留记录和最终产物。超时后先核对中央任务，避免重复派发。
+
 ## 边界
 
 Hachime 托管静态文件，不会替站点运行后端、服务端渲染或 Server Actions，项目口令会话也不会自动授权其他独立服务的 API。

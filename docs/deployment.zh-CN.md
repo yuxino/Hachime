@@ -37,17 +37,19 @@
 ## 使用 Node.js 运行
 
 ```bash
-git clone https://github.com/yuxino/Hachime.git
-cd Hachime
-npm ci
-npm run build
-npm start
+git clone https://github.com/yuxino/Hachime.git &&
+cd Hachime &&
+npm ci &&
+npm run build &&
+HACHIME_BIND_HOST=127.0.0.1 npm start
 ```
+
+在 Bash 或 zsh 的私密终端运行。此命令将服务限制在本机 IPv4 回环地址。旧版本可能不识别 `HACHIME_BIND_HOST`，启动前请核对版本和防火墙。未设置时保留原有的全接口监听方式。已有实例或端口被占用时先停止安装，核实数据目录和运行中的服务。
 
 首次访问 `http://localhost:2003`，输入日志中的一次性 Setup Token 完成引导。正式部署建议在**第一次启动之前**就固定目录并授予运行用户读写权限。例如，以下命令可替换上面的 `npm start`。
 
 ```bash
-PORT=8080 MOFU_DATA_DIR=/var/lib/hachime npm start
+HACHIME_BIND_HOST=127.0.0.1 PORT=8080 MOFU_DATA_DIR=/var/lib/hachime npm start
 ```
 
 如果使用正式域名，先配置代理和 `MOFU_ADMIN_ORIGIN=https://hachime.example.com`，通过该域名完成引导。来源只包含协议、主机和可选端口，不含路径。**从本机地址迁移到域名时**，同时核对管理来源、发布根域名和产物基础地址。使用本地存储时，原先保存的 `http://localhost:2003/__local-releases` 可能需要通过 `RELEASE_PUBLIC_BASE_URL` 覆盖。旧版本可能仍引用旧地址，切换前检查版本预览、脚本和样式请求。
@@ -59,15 +61,16 @@ PORT=8080 MOFU_DATA_DIR=/var/lib/hachime npm start
 ## 使用 Docker Compose
 
 ```bash
-git clone https://github.com/yuxino/Hachime.git hachime
-cd hachime/deploy
-docker compose up -d --build
+git clone https://github.com/yuxino/Hachime.git &&
+cd Hachime/deploy &&
+export HACHIME_PUBLISHED_PORT=127.0.0.1:2003 &&
+docker compose up -d --build &&
 docker compose logs -f hachime
 ```
 
 打开 `http://localhost:2003`，填入一次性 Setup Token 完成初始化。配置和本地版本文件保存在 `hachime-data`。实际卷名通常带 Compose 项目前缀。升级时保持相同的项目名和卷挂载，可用 `docker inspect hachime --format '{{json .Mounts}}'` 核对。`docker compose down` 保留卷，`down -v` 会删除卷内数据。
 
-仓库中的 Compose 配置把 `2003` 映射到了主机所有地址。仅在本机通过反向代理访问时，建议改为只绑定回环地址，例如 `ports: ["127.0.0.1:2003:2003"]`，并限制主机防火墙。修改 Compose 后可执行 `docker compose up -d` 应用。
+两个 Compose 配置都支持 `HACHIME_PUBLISHED_PORT`。上面的导出仅在当前终端生效。请将 `HACHIME_PUBLISHED_PORT=127.0.0.1:2003` 写入 `deploy/.env` 并保留原有设置，避免换终端或升级时重新开放端口。未设置的实例仍沿用 `2003:2003`，会向所有网络接口发布端口。用 `docker compose port hachime 2003` 核对，预期为 `127.0.0.1:2003`。保密启动日志，按 Ctrl+C 退出日志查看。
 
 ## MySQL 8
 
@@ -76,7 +79,8 @@ docker compose logs -f hachime
 如果需要随应用启动一个 MySQL 服务，在工程根目录运行下列命令。启动前必须通过密钥管理工具或私有环境配置提供 `MOFU_MYSQL_PASSWORD` 与 `MOFU_MYSQL_ROOT_PASSWORD`，避免将真实密码放入命令历史。
 
 ```bash
-cd deploy
+cd deploy &&
+export HACHIME_PUBLISHED_PORT=127.0.0.1:2003 &&
 docker compose -f docker-compose.mysql.yml up -d --build
 ```
 
@@ -96,6 +100,10 @@ MySQL 容器会在新数据卷首次启动时自动执行建表脚本。已有�
 - **S3 兼容** 填写服务商的 S3 endpoint、区域、桶和访问凭据。
 
 还要提供浏览器或网关可以访问的**公开基础地址**（`publicBaseUrl` / `RELEASE_PUBLIC_BASE_URL`），以及可读写的存储桶。存储的凭据只保存在服务端。只授予该账号目标桶所需的读写权限，不要复用根账号密钥。公开基础地址应指向实际提供产物的域名。若配合 CDN，访问控制、刷新缓存和证书都由该 CDN 独立处理。
+
+**从旧网关升级云存储实例。** 暂停发布和签发，等所有旧上传链接过期（默认 15 分钟），确认没有仍在传输的请求，再启动新网关。避免新旧网关同时写同一个桶。已签发的旧链接仍能写入原位置，升级无法撤销它们。
+
+新签名只写临时目录 `fe-upload/<预览标识>/`。服务端按对象标识有条件地复制到 `fe-build/`，再次核对文件后才切换流量。请在测试桶验证列举、读取、写入、有条件复制和删除权限。限制临时目录的公开访问，只对该目录设置足够长的过期清理规则，以处理迟到的上传和清理失败。复制会增加请求数和短时存储用量。持有桶写权限的旧式直传工具仍可修改文件，建议改用网关签发的上传链接。门禁只保护经过网关的请求，私密项目还要禁止绕过网关直接读取存储桶或 CDN。
 
 从浏览器上传时，请在存储桶的 CORS 规则中允许控制台的准确来源、`PUT` 方法和签名要求的请求头（如 `Content-Type` 和 `Cache-Control`）。只给控制台配置需要的权限。若无法修改桶的 CORS，可在本地使用 CLI 发布。
 

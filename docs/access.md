@@ -14,6 +14,10 @@
 
 The checks are cumulative. An environment still requires its own preview grant. If a project has both SSO and a passcode, visitors must satisfy both. Selecting public removes only the project passcode check. When a project requires SSO, an unlisted preview origin stays blocked. Changing the gate design never changes authorization. The Admin Token and Release Token are for operators and publishers. Neither belongs in a visitor’s browser.
 
+**Rotate the shared passcode.** When the gateway can determine a root domain, sites under it share the passcode cookie. Changing the passcode alone leaves issued cookies valid until they expire. Rotate both `AUTH_GATE_PASSWORD` and `AUTH_GATE_COOKIE_SECRET` on the server. Use a fresh random signing secret of at least 32 characters. Restart the gateway and check that an old session now prompts for the passcode.
+
+**Review access after upgrading.** Earlier builds could incorrectly save a protected project as `public`. That value is indistinguishable from intentional public access. The patch leaves existing policies unchanged. Review each project and environment, check access in a fresh session and re-enable the gate where needed.
+
 ## Customize the sign-in page
 
 1. Sign in to the console as an administrator and open the project’s **Sign-in design** settings.
