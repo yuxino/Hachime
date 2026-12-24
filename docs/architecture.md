@@ -32,7 +32,7 @@ The operator supplies a reverse proxy to terminate TLS and preserve the request 
 
 1. **Resolve the site.** For a project request, the gateway maps the `Host` header to a project and optional version using the configured release root domain or an enabled custom-domain binding.
 2. **Choose a release.** A project normally serves its live build. Rollout rules can direct selected traffic to a candidate. A `pv-` hostname requires its own grant and stays pinned to one build. An environment requires a separate environment grant.
-3. **Apply the access policy.** `offline` projects receive `503`. Protected (`passcode`) projects receive `401` plus the gate page until the browser presents a valid signed cookie. `public` projects skip this check.
+3. **Apply the access policy.** `offline` projects receive `503`. Protected (`passcode`) projects receive `401` plus the gate page until the browser presents a valid signed cookie. `public` skips only the passcode check. Any configured [OIDC and group requirements](access.md) still apply.
 4. **Read and transform HTML.** The server retrieves the selected HTML, applies the project's enabled scripts at their configured positions and, when enabled, injects the analytics collector. Assets are fetched or served without HTML rewriting.
 5. **Return the response.** The server applies release-aware cache headers. Stable HTML is not cached indefinitely, while versioned assets can be cached as immutable.
 

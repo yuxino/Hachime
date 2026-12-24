@@ -71,7 +71,7 @@ The checked-in Compose file publishes port `2003` on every host interface. When 
 
 ## MySQL 8
 
-For an external MySQL 8 server, create a dedicated empty database and import [mysql-init.sql](../deploy/mysql-init.sql) into it. This creates six core tables for releases, domains, runtime settings, scripts and rollout policies. For an existing instance, check its schema and upgrade instructions before migrating. Reserve the initialization script for empty databases. Setup validates the connection and schema before saving the configuration, so you can correct a failed attempt and retry.
+For an external MySQL 8 server, create a dedicated empty database and import [mysql-init.sql](../deploy/mysql-init.sql) into it. This creates the core tables for releases, domains, runtime settings, environments, scripts, rollout policies and preview grants. For an existing instance, check its schema and upgrade instructions before migrating. Reserve the initialization script for empty databases. Setup validates the connection and schema before saving the configuration, so you can correct a failed attempt and retry.
 
 To start MySQL alongside Hachime, run the following from the repository root. Compose requires `MOFU_MYSQL_PASSWORD` and `MOFU_MYSQL_ROOT_PASSWORD`. Export both through your secret manager or private environment configuration to keep values out of shell history.
 

@@ -84,7 +84,7 @@ node packages/cli/dist/cli.js deploy ./demo-site --project demo-site
 node packages/cli/dist/cli.js versions demo-site
 ```
 
-The [npm release](https://www.npmjs.com/package/hachime) provides a global command and ships separately from this source tree. See the [CLI reference](packages/cli/README.md) for version compatibility, flags and CI.
+[GitHub Releases](https://github.com/yuxino/Hachime/releases) pairs the source archive with a matching CLI package. Verify either file with `gh attestation verify FILE --repo yuxino/Hachime`. The [npm release](https://www.npmjs.com/package/hachime) provides a global command and ships separately from this source tree. See the [CLI reference](packages/cli/README.md) for version compatibility, flags and CI.
 
 ## Next steps
 

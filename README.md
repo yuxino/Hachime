@@ -84,7 +84,7 @@ node packages/cli/dist/cli.js deploy ./demo-site --project demo-site
 node packages/cli/dist/cli.js versions demo-site
 ```
 
-习惯全局命令可以安装 [npm 已发布版](https://www.npmjs.com/package/hachime)。它和当前源码独立发布。命令、版本兼容性与 CI 见 [CLI 文档](packages/cli/README.md)。
+也可以从 [GitHub Releases](https://github.com/yuxino/Hachime/releases) 下载同一版本的源码与 CLI 安装包，按[验签说明](packages/cli/README.md#验证发布包)核对来源。习惯全局命令可以安装 [npm 已发布版](https://www.npmjs.com/package/hachime)。它和当前源码独立发布。命令、版本兼容性与 CI 见 [CLI 文档](packages/cli/README.md)。
 
 ## 接下来
 

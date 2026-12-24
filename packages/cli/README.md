@@ -11,6 +11,17 @@
 
 下文描述当前源码。自动回滚和发布中断恢复需要匹配的实现，npm 版和网关可以独立升级。
 
+## 验证发布包
+
+从 [GitHub Releases](https://github.com/yuxino/Hachime/releases) 选择与网关一致的版本。下载同一发布中的 CLI 安装包，使用 GitHub CLI 验证构建来源，再安装。下面以 0.2.0 为例，校验失败时请停止安装并检查文件和版本。
+
+```bash
+gh attestation verify hachime-0.2.0.tgz --repo yuxino/Hachime --source-ref refs/tags/v0.2.0 &&
+npm install --save-dev --save-exact ./hachime-0.2.0.tgz
+```
+
+使用 `npx --no-install hachime --help` 查看本地命令。团队需要重复安装时，将安装包和锁文件一同纳入版本管理。源码包可用相同的验签命令核对，只需把文件名换为 `Hachime-v0.2.0.zip`。
+
 ## 登录与首次发布
 
 先启动网关并完成初始化。打开本地交互终端，运行 `hachime login`，按提示填写 API 地址及密钥。当前源码也可以直接指定地址，输入密钥时终端不回显。
