@@ -1,5 +1,5 @@
 name: hachime-release
-description: Internal artifact release action for hachime
+description: Publish a static build to Hachime using the caller’s Node.js runtime (20 or newer).
 
 inputs:
   command:
@@ -40,21 +40,17 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Setup Node.js
-      # actions/setup-node v7.0.0
-      uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-      with:
-        node-version: '20'
-
-    - name: Install hachime-release dependencies
+    # This action must not switch the caller's Node version. The workflow
+    # chooses its own runtime before invoking the action on a trusted branch.
+    - name: Prepare Hachime CLI without publishing credentials
       shell: bash
       working-directory: ${{ github.action_path }}
-      run: npm ci
-
-    - name: Build hachime-release
-      shell: bash
-      working-directory: ${{ github.action_path }}
-      run: npm run build
+      run: |
+        unset HACHIME_RELEASE_TOKEN MOFU_RELEASE_TOKEN HACHIME_ADMIN_TOKEN MOFU_ADMIN_TOKEN
+        unset OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET
+        node -e "if (Number(process.versions.node.split('.')[0]) < 20) throw new Error('Hachime requires Node.js 20 or newer. Set up Node before this step.')"
+        npm ci --ignore-scripts --include=dev
+        npm run build
 
     - name: Run hachime-release
       id: run-release
@@ -82,7 +78,14 @@ runs:
         OSS_INTERNAL_ENDPOINT: ${{ env.OSS_INTERNAL_ENDPOINT }}
         OSS_TIMEOUT_MS: ${{ env.OSS_TIMEOUT_MS }}
       run: |
+        case "$INPUT_COMMAND" in
+          reserve|release|deploy|fail-pending) ;;
+          *) echo "Use reserve, release, deploy or fail-pending." >&2; exit 1 ;;
+        esac
         args=("$INPUT_COMMAND")
+        if [[ -n "$HACHIME_API_BASE_URL" ]]; then
+          args+=("--api" "$HACHIME_API_BASE_URL")
+        fi
 
         if [[ -n "$INPUT_DIR" ]]; then
           args+=("--dir" "$INPUT_DIR")
@@ -112,11 +115,19 @@ runs:
         const path = require('node:path');
 
         const stateFile = path.join(process.cwd(), '.release-build.json');
+        if (!fs.lstatSync(stateFile).isFile()) throw new Error('Invalid reservation file');
         const raw = fs.readFileSync(stateFile, 'utf8');
         const state = JSON.parse(raw);
         const publicUrl = String(state.reservedBuild.publicUrl || '').trim().replace(/\/$/, '');
-        if (!publicUrl) {
-          throw new Error('Hachime 服务端 reserve response is missing publicUrl');
+        const url = URL.canParse(publicUrl) ? new URL(publicUrl) : null;
+        if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password ||
+            url.search || url.hash || /[\r\n]/.test(publicUrl)) {
+          throw new Error('Invalid public asset URL in reservation');
+        }
+        const { version, ossPrefix, project } = state.reservedBuild;
+        if (project !== state.project || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(project) ||
+            !/^[1-9][0-9]*$/.test(String(version)) || ossPrefix !== 'fe-build/' + project + '/' + version + '/') {
+          throw new Error('Invalid project or build identity in reservation');
         }
         const output = [
           `project=${state.project}`,

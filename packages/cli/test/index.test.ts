@@ -28,7 +28,7 @@ import {
 } from '../src/index.js';
 
 const originalEnv = { ...process.env };
-const EXPECTED_HARDENED_ACTION_SHA = '94b362969b09461e4a8e598f4c8cc102705c719b';
+const EXPECTED_HARDENED_ACTION_SHA = '1b85f8729a5a8db72b79815283538228fcccbebb';
 const EXPECTED_HARDENED_ACTION_REFERENCE =
   `uses: yuxino/Hachime/packages/cli@${EXPECTED_HARDENED_ACTION_SHA}`;
 
@@ -694,18 +694,32 @@ describe('templates', () => {
     expect(template).toContain('id: reserve');
     expect(template).toContain('command: reserve');
     expect(template).toContain('command: release');
-    expect(template).toContain('dir: out');
+    expect(template).toContain("dir: 'out'");
     expect(template).toContain("MOFU_API_TIMEOUT_MS: '30000'");
     expect(template).toContain("MOFU_API_RETRIES: '5'");
     expect(template).toContain('BUILD_VERSION: ${{ steps.reserve.outputs.version }}');
     expect(template).toContain('BUILD_PUBLIC_BASE_URL: ${{ steps.reserve.outputs.public-url }}');
     expect(template).toContain('command: fail-pending');
-    expect(template).toContain("steps.reserve.outcome != 'skipped'");
+    expect(template).toContain("steps.reserve.outcome == 'success'");
+    expect(template).toContain("steps.integrity.outcome == 'success'");
+    expect(template).toContain('persist-credentials: false');
+    expect(template).toContain('HACHIME_BUILD_NODE_VERSION');
+    const reserve = template.indexOf('command: reserve');
+    const build = template.indexOf('run: npm run build');
+    expect(reserve).toBeGreaterThan(template.indexOf('test ! -e .release-build.json'));
+    expect(reserve).toBeLessThan(template.indexOf('run: npm ci'));
+    expect(template.indexOf('actions/setup-node@')).toBeGreaterThan(reserve);
+    expect(template.indexOf('actions/setup-node@')).toBeLessThan(build);
+    expect(template.slice(reserve, template.indexOf('id: release'))).not.toMatch(/secrets\.|RELEASE_TOKEN/);
+    expect(template.match(/secrets\.HACHIME_RELEASE_TOKEN/g)).toHaveLength(3);
   });
 
   it('forwards release configuration and explicit source metadata through the action', async () => {
     const manifest = await fs.readFile(path.resolve(process.cwd(), 'action.yml'), 'utf8');
 
+    expect(manifest).not.toContain('uses: actions/setup-node');
+    expect(manifest).toContain('npm ci --ignore-scripts --include=dev');
+    expect(manifest).toContain('unset HACHIME_RELEASE_TOKEN MOFU_RELEASE_TOKEN');
     expect(manifest).toContain('MOFU_RELEASE_TOKEN: ${{ env.MOFU_RELEASE_TOKEN }}');
     expect(manifest).toContain('MOFU_SOURCE_REPOSITORY: ${{ env.MOFU_SOURCE_REPOSITORY }}');
     expect(manifest).toContain('MOFU_SOURCE_REF: ${{ env.MOFU_SOURCE_REF }}');
@@ -718,6 +732,45 @@ describe('templates', () => {
 });
 
 describe('init integration', () => {
+  it('pins an explicit project across every step and the local release command', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hachime-target-'));
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await fs.writeFile(path.join(tempDir, 'package.json'), JSON.stringify({ name: 'wrong-repo', scripts: { build: 'vite build' } }));
+      await runReleaseWorkflow(['init', '--project', 'studio-stg', '--dir', 'public/build']);
+      const text = await fs.readFile(path.join(tempDir, '.github/workflows/hachime-release.yml'), 'utf8');
+      for (const command of ['reserve', 'release', 'fail-pending']) {
+        expect(text).toContain(`command: ${command}\n          dir: 'public/build'\n          project: 'studio-stg'`);
+      }
+      expect(text.match(/project: 'studio-stg'/g)).toHaveLength(3);
+      const pkg = JSON.parse(await fs.readFile(path.join(tempDir, 'package.json'), 'utf8'));
+      expect(pkg.scripts.release).toBe('npx --no-install hachime deploy --build --dir public/build --project studio-stg');
+      expect(log.mock.calls.flat().join(' ')).toContain('studio-stg');
+    } finally {
+      cwd.mockRestore();
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects invalid project names or root paths before touching files', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hachime-safe-init-'));
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
+    try {
+      for (const project of ['-target', 'a/b', 'b'.repeat(64), 'demo; exit 1', 'demo\n  extra: yes', 'x${{ env.KEY }}']) {
+        await expect(runReleaseWorkflow(['init', '--project', project])).rejects.toThrow(/项目/);
+      }
+      for (const dir of ['.', './', 'nested/../out', '.github', 'docs/.git', 'node_modules']) {
+        await expect(runReleaseWorkflow(['init', '--dir', dir])).rejects.toThrow(/相对路径/);
+      }
+      expect(await fs.readdir(tempDir)).toEqual([]);
+      expect(renderWorkflowTemplate('true', '123')).toContain("dir: 'true'\n          project: '123'");
+    } finally {
+      cwd.mockRestore();
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it('adds a release script when missing', async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hachime-release-init-'));
     const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
@@ -743,7 +796,7 @@ describe('init integration', () => {
       'utf8',
     );
 
-    expect(packageJson.scripts.release).toBe('npm run build && npx hachime release --dir out');
+    expect(packageJson.scripts.release).toBe('npx --no-install hachime deploy --build --dir out');
     expect(workflow).toContain(EXPECTED_HARDENED_ACTION_REFERENCE);
     expect(workflow).toContain('command: reserve');
     expect(workflow).toContain('command: release');
@@ -799,7 +852,7 @@ describe('init integration', () => {
       await fs.readFile(path.join(tempDir, 'package.json'), 'utf8'),
     ) as { scripts: Record<string, string> };
 
-    expect(packageJson.scripts.release).toBe('npm run build && npx hachime release --dir out');
+    expect(packageJson.scripts.release).toBe('npx --no-install hachime deploy --build --dir out');
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
@@ -822,7 +875,7 @@ describe('init integration', () => {
       await fs.readFile(path.join(tempDir, 'package.json'), 'utf8'),
     ) as { scripts: Record<string, string> };
 
-    expect(packageJson.scripts.release).toBe('npx hachime release --dir public');
+    expect(packageJson.scripts.release).toBe('npx --no-install hachime deploy --dir public');
     expect(packageJson.scripts.dev).toBe('vite');
     await fs.rm(tempDir, { recursive: true, force: true });
   });
@@ -890,7 +943,7 @@ describe('init integration', () => {
       'utf8',
     );
 
-    expect(packageJson.scripts.release).toBe('npm run build && npx hachime release --dir out');
+    expect(packageJson.scripts.release).toBe('npx --no-install hachime deploy --build --dir out');
     expect(workflow).toContain(EXPECTED_HARDENED_ACTION_REFERENCE);
     expect(workflow).toContain('command: reserve');
     expect(workflow).toContain('command: release');

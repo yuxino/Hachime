@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { printCliHelp } from '../src/commands.js';
 import { parseArgs, runReleaseWorkflow } from '../src/index.js';
 
 const base = 'https://host.test/api/v1';
@@ -200,6 +201,34 @@ describe('upload consistency', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it('passes build metadata and frontend config to npm without deployment or runner credentials', async () => {
+    await setup({}, async () => new Response());
+    const privateNames = ['HACHIME_RELEASE_TOKEN', 'HACHIME_ADMIN_TOKEN', 'MOFU_RELEASE_TOKEN', 'MOFU_ADMIN_TOKEN',
+      'HACHIME_CONFIG_PATH', 'GITHUB_TOKEN', 'CI_JOB_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'NPM_TOKEN', 'VITE_ADMIN_TOKEN',
+      'OSS_SECURITY_TOKEN', 'SERVICE_PASSWORD'];
+    for (const name of privateNames.slice(5)) vi.stubEnv(name, 'dummy');
+    vi.stubEnv('MOFU_RELEASE_TOKEN', 'dummy');
+    vi.stubEnv('MOFU_ADMIN_TOKEN', 'dummy');
+    vi.stubEnv('VITE_PUBLIC_API', 'https://public.test');
+    await writeFile(path.join(dir, 'package.json'), JSON.stringify({ scripts: { build: 'node build.cjs' } }));
+    await writeFile(path.join(dir, 'build.cjs'), `
+      const { BUILD_VERSION, BUILD_PUBLIC_BASE_URL, RELEASE_PROJECT, VITE_PUBLIC_API } = process.env;
+      require('node:fs').writeFileSync('build-observed.json', JSON.stringify({
+        BUILD_VERSION, BUILD_PUBLIC_BASE_URL, RELEASE_PROJECT, VITE_PUBLIC_API,
+        leaked: ${JSON.stringify(privateNames)}.filter(key => key in process.env),
+      }));`);
+    await runReleaseWorkflow(['deploy', '--build', '--project', 'demo']);
+    expect(JSON.parse(await readFile(path.join(dir, 'build-observed.json'), 'utf8'))).toEqual({
+      RELEASE_PROJECT: 'demo', BUILD_VERSION: '3', BUILD_PUBLIC_BASE_URL: 'https://cdn.test/fe-build/demo/3',
+      VITE_PUBLIC_API: 'https://public.test', leaked: [],
+    });
+  });
+
+  it('explains when --pass affects the current live project', () => {
+    printCliHelp();
+    expect(console.log).toHaveBeenCalledWith(expect.stringMatching(/on.*offline.*确认前.*整个项目.*off.*上线后/));
+  });
+
   it('publishes only the generated dist on the first --build even when the source root contains index.html', async () => {
     const put = vi.fn(async () => new Response());
     await setup({}, put);
@@ -253,5 +282,75 @@ describe('upload consistency', () => {
     const batches = events.flatMap((event, i) => event.endsWith('/upload-urls') ? [i] : []);
     expect(batches.length).toBeGreaterThan(1);
     expect(batches[1]).toBeGreaterThan(batches[0] + 1);
+  });
+});
+
+describe('release recovery on another CLI invocation', () => {
+  const reservation = {
+    ...live, previewId: '1234'.repeat(6), status: 'pending', isCurrent: false,
+    ossPrefix: 'fe-build/demo/3/', publicUrl: 'https://cdn.test/fe-build/demo/3/', ossBucket: 'local', ossRegion: 'local',
+  };
+  const start = async () => {
+    request.mockResolvedValueOnce(result(reservation));
+    await runReleaseWorkflow(['reserve', '--project', 'demo']);
+    const first = JSON.parse(String(request.mock.calls[0][1]?.body)).requestKey;
+    request.mockReset();
+    return first;
+  };
+
+  it('rechecks an existing reservation before uploading or changing the live access policy', async () => {
+    const key = await start();
+    request.mockResolvedValueOnce(result({ ...reservation, ...live }));
+    await runReleaseWorkflow(['deploy', 'dist', '--project', 'demo', '--pass', 'off']);
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0][0]).toBe(base + '/releases/builds/reserve');
+    expect(JSON.parse(String(request.mock.calls[0][1]?.body)).requestKey).toBe(key);
+    await expect(readFile(statePath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('does not trust a stale reservation with a reused numeric id but different external identity', async () => {
+    await start();
+    const stale = await readFile(statePath, 'utf8');
+    request.mockResolvedValueOnce(result({ ...reservation, previewId: 'abcd'.repeat(6) }));
+    await expect(runReleaseWorkflow(['deploy', 'dist', '--project', 'demo'])).rejects.toThrow('不符');
+    expect(request).toHaveBeenCalledOnce();
+    expect(await readFile(statePath, 'utf8')).toBe(stale);
+  });
+
+  const saveConfirmation = async () => {
+    await start();
+    const old = JSON.parse(await readFile(statePath, 'utf8'));
+    await writeFile(statePath, JSON.stringify({ ...old,
+      phase: 'finalize-attempted', finalizePayload: { buildInfo: { fileCount: 1 } },
+    }));
+  };
+
+  it.each(['uploaded', 'legacy', 'current'])('only removes protection on a verified current build (%s)', async scenario => {
+    await saveConfirmation();
+    request.mockResolvedValueOnce(result({
+      ...reservation, ...live, canGuardAccessByBuild: scenario !== 'legacy',
+      ...(scenario === 'uploaded' ? { status: 'uploaded', isCurrent: false } : {}),
+    })).mockResolvedValueOnce(result({ accessPolicy: 'public' }));
+    if (scenario === 'legacy') {
+      await expect(runReleaseWorkflow(['deploy', 'dist', '--project', 'demo', '--pass', 'off']))
+        .rejects.toThrow(/升级|手动/);
+    } else {
+      await runReleaseWorkflow(['deploy', 'dist', '--project', 'demo', '--pass', 'off']);
+    }
+    if (scenario === 'current') {
+      expect(request.mock.calls[1][0]).toBe(project + '/runtime-settings');
+      expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toEqual({ accessPolicy: 'public', expectedCurrentBuildId: 42 });
+    }
+    expect(request.mock.calls).toHaveLength(scenario === 'current' ? 2 : 1);
+  });
+
+  it('restores the same reservation for re-upload only after a definite integrity refusal', async () => {
+    await saveConfirmation();
+    request.mockResolvedValueOnce(Response.json({ code: 409, message: '入口缺失', data: { reason: 'artifact_mismatch' } }, { status: 409 }));
+    await expect(runReleaseWorkflow(['deploy', 'dist', '--project', 'demo'])).rejects.toThrow(/入口缺失.*重新上传/);
+    const state = JSON.parse(await readFile(statePath, 'utf8'));
+    expect(state).toMatchObject({ phase: 'reserved', reservedBuild: reservation });
+    expect(state.finalizePayload).toBeUndefined();
+    expect(request.mock.calls).toHaveLength(1);
   });
 });

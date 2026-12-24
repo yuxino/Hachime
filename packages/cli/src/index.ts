@@ -50,10 +50,17 @@ const DEFAULT_OSS_TIMEOUT_MS = 300000;
 const PRESIGN_BATCH_SIZE = 200;
 const PRESIGN_UPLOAD_CONCURRENCY = 6;
 export function resolveGithubActionRef(env: NodeJS.ProcessEnv = process.env): string {
-  return readEnvValue(env, 'GITHUB_ACTION') || 'yuxino/Hachime/packages/cli@' + HARDENED_ACTION_SHA;
+  const value = readEnvValue(env, 'GITHUB_ACTION');
+  if (!value) return 'yuxino/Hachime/packages/cli@' + HARDENED_ACTION_SHA;
+  // Only a repository action and an explicit ref can occupy a YAML uses field.
+  if (value.length > 512 || !/^[\w-]+\/[\w.-]+(?:\/[\w.-]+)*@[\w.-]+(?:\/[\w.-]+)*$/.test(value)
+      || value.split(/[\/@]/).some(part => part === '.' || part.includes('..'))) {
+    throw new Error('HACHIME_GITHUB_ACTION 应为 owner/repo/path@ref，请指定已审查的完整提交号。');
+  }
+  return value;
 }
 
-export const HARDENED_ACTION_SHA = '94b362969b09461e4a8e598f4c8cc102705c719b';
+export const HARDENED_ACTION_SHA = '1b85f8729a5a8db72b79815283538228fcccbebb';
 
 const VALID_COMMANDS = new Set<CliCommand>([
   'release',
@@ -431,14 +438,28 @@ export function parseArgs(argv: string[]): ParsedArgs {
   return args;
 }
 
-export function renderWorkflowTemplate(artifactDir: string) {
-  const normalizedDir = artifactDir || DEFAULT_ARTIFACT_DIR;
-  if (!/^(?:\.\/)?[\w.][\w./-]*$/.test(normalizedDir) || normalizedDir.split('/').includes('..')) {
-    throw new Error('工作流的产物目录应为仓库内的相对路径，仅支持字母、数字、下划线、短横线、点和斜杠');
+function checkedInitTarget(artifactDir: string, project: string) {
+  // Values are embedded in a workflow and in a package script. Accept only
+  // ordinary relative directories and the gateway's project slug format.
+  const dir = (artifactDir || DEFAULT_ARTIFACT_DIR).replace(/^\.\//, '').replace(/\/+$/, '');
+  if (!/^[\w.][\w./-]*$/.test(dir) || dir.split('/').some(part =>
+      !part || ['.', '..', '.git', '.github', 'node_modules'].includes(part))) {
+    throw new Error('工作流的产物目录应为仓库内的相对路径，如 dist 或 public/build，不能发布仓库根目录。');
   }
+  if (project && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(project)) {
+    throw new Error('项目名只能包含小写字母、数字和中划线，以字母或数字开头，最长 63 个字符。');
+  }
+  return dir;
+}
 
+export function renderWorkflowTemplate(artifactDir: string, project = '') {
+  const dir = checkedInitTarget(artifactDir, project);
+  const target = `dir: '${dir}'` + (project ? `\n          project: '${project}'` : '');
+  const action = resolveGithubActionRef();
   return `name: Release via hachime
 
+# Trusted main only. Build scripts and release actions share a runner.
+# Review code, dependencies and any custom Action before allowing publication.
 on:
   push:
     branches:
@@ -454,8 +475,9 @@ concurrency:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event.repository.fork == false
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       HACHIME_API_BASE_URL: \${{ vars.HACHIME_API_BASE_URL }}
       MOFU_API_TIMEOUT_MS: '30000'
@@ -463,20 +485,40 @@ jobs:
 
     steps:
       - name: Checkout code
-        # actions/checkout v7.0.1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Check release configuration
+        shell: bash
+        run: |
+          [[ "$HACHIME_API_BASE_URL" == https://*/api/v1 ]] || { echo "Set HACHIME_API_BASE_URL to your HTTPS API ending in /api/v1."; exit 1; }
+          test ! -e .release-build.json && test ! -L .release-build.json || { echo "Remove the checked-in reservation before publishing."; exit 1; }
 
       - name: Reserve build in hachime
         id: reserve
-        uses: ${resolveGithubActionRef()}
+        uses: ${action}
         env:
           HACHIME_RELEASE_TOKEN: \${{ secrets.HACHIME_RELEASE_TOKEN || secrets.MOFU_RELEASE_TOKEN }}
         with:
           command: reserve
-          dir: ${normalizedDir}
+          ${target}
+
+      - name: Record reservation checksum
+        id: snapshot
+        shell: bash
+        run: |
+          test -f .release-build.json && test ! -L .release-build.json || exit 1
+          echo "sha=$(sha256sum .release-build.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up project Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: \${{ vars.HACHIME_BUILD_NODE_VERSION || '22' }}
+          package-manager-cache: false
+
+      - name: Install project dependencies
+        run: npm ci --include=dev
 
       - name: Build
         run: npm run build
@@ -485,54 +527,91 @@ jobs:
           RELEASE_PROJECT: ${'${{ steps.reserve.outputs.project }}'}
           BUILD_PUBLIC_BASE_URL: ${'${{ steps.reserve.outputs.public-url }}'}
 
+      - name: Check reservation before publication or failure reporting
+        id: integrity
+        if: \${{ always() && steps.reserve.outcome == 'success' && steps.snapshot.outcome == 'success' }}
+        shell: bash
+        env:
+          EXPECTED_CHECKSUM: \${{ steps.snapshot.outputs.sha }}
+        run: |
+          if [[ ! -f .release-build.json || -L .release-build.json || "$(sha256sum .release-build.json | cut -d' ' -f1)" != "$EXPECTED_CHECKSUM" ]]; then
+            echo "Reservation changed during the build. Check Hachime before retrying."
+            exit 1
+          fi
+
+      - name: Check build output
+        shell: bash
+        env:
+          OUTPUT_DIR: '${dir}'
+        run: |
+          test -f "$OUTPUT_DIR/index.html"
+          [[ "$(realpath "$OUTPUT_DIR")" == "$GITHUB_WORKSPACE/$OUTPUT_DIR" ]] || { echo "Unexpected build output path."; exit 1; }
+
       - name: Release artifact
+        if: \${{ success() && steps.integrity.outcome == 'success' }}
         id: release
-        uses: ${resolveGithubActionRef()}
+        uses: ${action}
         env:
           HACHIME_RELEASE_TOKEN: \${{ secrets.HACHIME_RELEASE_TOKEN || secrets.MOFU_RELEASE_TOKEN }}
         with:
           command: release
-          dir: ${normalizedDir}
+          ${target}
 
       - name: Report release failure
-        if: \${{ always() && steps.reserve.outcome != 'skipped' && steps.release.outcome != 'success' }}
-        uses: ${resolveGithubActionRef()}
+        if: \${{ always() && steps.integrity.outcome == 'success' && steps.release.outcome != 'success' }}
+        uses: ${action}
         env:
           HACHIME_RELEASE_TOKEN: \${{ secrets.HACHIME_RELEASE_TOKEN || secrets.MOFU_RELEASE_TOKEN }}
         with:
           command: fail-pending
+          ${target}
 `;
 }
 
 async function initProject(args: ParsedArgs) {
-  const artifactDir = args.dir || DEFAULT_ARTIFACT_DIR;
+  if (args.api || args.releaseToken || args.adminToken || args.pass || args.noIndexCheck || args.build) {
+    throw new Error('init 只接受 --project、--dir 和 --force。请在 GitHub Actions 设置变量和发布密钥。');
+  }
+  const artifactDir = checkedInitTarget(args.dir, args.project);
   const workflowDir = path.join(process.cwd(), '.github', 'workflows');
   const workflowPath = path.join(workflowDir, 'hachime-release.yml');
   const packageJsonPath = path.join(process.cwd(), 'package.json');
 
-  const workflow = renderWorkflowTemplate(artifactDir);
-  await fs.mkdir(workflowDir, { recursive: true });
-  await writeTemplateFile(workflowPath, workflow, args.force);
-  const packageJsonUpdated = await ensurePackageScripts(packageJsonPath, artifactDir, args.force);
-
-  console.log('已生成 hachime-release 接入模板:');
-  console.log(`- ${workflowPath}`);
-  if (packageJsonUpdated) {
-    console.log(`- ${packageJsonPath} 已补充 release 脚本`);
+  const workflow = renderWorkflowTemplate(artifactDir, args.project);
+  await checkInitDestination(path.dirname(workflowDir), true);
+  await checkInitDestination(workflowDir, true);
+  const exists = await checkInitDestination(workflowPath);
+  if (exists && !args.force) {
+    throw new Error(`文件已存在，请先检查后再重试，或使用 --force 覆盖: ${workflowPath}`);
   }
+
+  const packageJson = await preparePackageScripts(packageJsonPath, artifactDir, args.force, args.project);
+  await fs.mkdir(workflowDir, { recursive: true });
+  await fs.writeFile(workflowPath, workflow, { encoding: 'utf8', flag: args.force ? 'w' : 'wx' });
+  if (packageJson) await fs.writeFile(packageJsonPath, packageJson, 'utf8');
+
+  console.log(`已生成工作流 ${workflowPath}`);
+  console.log(args.project
+    ? `目标项目 ${args.project}，发布目录 ${artifactDir}。`
+    : '未指定 --project。工作流按 GitHub 仓库名发布，本地 deploy 按项目配置推断。需要固定目标时请显式指定项目。');
+  if (packageJson) {
+    console.log('已补充 npm run release。请先在站点项目中安装配套的 hachime CLI。');
+  } else {
+    console.log('未改动 package.json。请核对已有脚本的目标项目与发布目录。');
+  }
+  console.log('请先检查目标和构建命令，再为受保护的 main 设置 HACHIME_API_BASE_URL 和 HACHIME_RELEASE_TOKEN。构建脚本与发布步骤共用运行环境，只允许可信代码。');
 }
 
-async function writeTemplateFile(targetPath: string, content: string, force: boolean) {
-  const exists = await fs
-    .stat(targetPath)
-    .then(() => true)
-    .catch(() => false);
-
-  if (exists && !force) {
-    throw new Error(`文件已存在，请先检查后再重试，或使用 --force 覆盖: ${targetPath}`);
+async function checkInitDestination(file: string, directory = false) {
+  const stat = await fs.lstat(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (!stat) return false;
+  if (stat.isSymbolicLink() || (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1)) {
+    throw new Error(`无法初始化 ${file}，请检查符号链接、硬链接或文件类型。`);
   }
-
-  await fs.writeFile(targetPath, content, 'utf8');
+  return true;
 }
 
 export async function confirmOverwriteReleaseScript() {
@@ -558,21 +637,38 @@ export async function ensurePackageScripts(
   packageJsonPath: string,
   artifactDir: string,
   force = false,
+  project = '',
 ) {
-  const packageJsonRaw = await fs.readFile(packageJsonPath, 'utf8').catch(() => null);
-  if (!packageJsonRaw) {
-    return false;
-  }
+  const content = await preparePackageScripts(packageJsonPath, artifactDir, force, project);
+  if (!content) return false;
+  await fs.writeFile(packageJsonPath, content, 'utf8');
+  return true;
+}
 
-  const packageJson = JSON.parse(packageJsonRaw) as {
-    scripts?: Record<string, string>;
-  };
+async function preparePackageScripts(packageJsonPath: string, artifactDir: string, force: boolean, project: string) {
+  const dir = checkedInitTarget(artifactDir, project);
+  if (!await checkInitDestination(packageJsonPath)) return null;
+  const packageJsonRaw = await fs.readFile(packageJsonPath, 'utf8');
+  let packageJson: { scripts?: Record<string, string> };
+  try {
+    packageJson = JSON.parse(packageJsonRaw);
+    if (!packageJson || typeof packageJson !== 'object' || Array.isArray(packageJson) ||
+        (packageJson.scripts !== undefined && (!packageJson.scripts ||
+          typeof packageJson.scripts !== 'object' || Array.isArray(packageJson.scripts)))) {
+      throw new Error();
+    }
+  } catch {
+    throw new Error('无法初始化，请先修复 package.json 的 JSON 格式和 scripts 配置。');
+  }
 
   const scripts = packageJson.scripts || {};
   let changed = false;
-  const nextReleaseScript = scripts.build
-    ? `npm run build && npx hachime release --dir ${artifactDir}`
-    : `npx hachime release --dir ${artifactDir}`;
+  const nextReleaseScript = [
+    'npx --no-install hachime deploy',
+    ...(scripts.build ? ['--build'] : []),
+    '--dir', dir,
+    ...(project ? ['--project', project] : []),
+  ].join(' ');
 
   if (!scripts.release) {
     scripts.release = nextReleaseScript;
@@ -586,13 +682,9 @@ export async function ensurePackageScripts(
     }
   }
 
-  if (!changed) {
-    return false;
-  }
-
+  if (!changed) return null;
   packageJson.scripts = scripts;
-  await fs.writeFile(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`, 'utf8');
-  return true;
+  return `${JSON.stringify(packageJson, null, 2)}\n`;
 }
 
 function sanitizeProjectSlug(raw: string): string {
@@ -688,6 +780,20 @@ async function resolveDeployArtifactDir(explicitDir: string): Promise<string> {
   return defaultDist;
 }
 
+// A project build runs arbitrary project code. Pass only process essentials
+// and intentionally public application settings, never credentials from CI.
+// This limits environment inheritance, not access to the user's filesystem.
+function childEnvironment(build = false): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  const essentials = /^(PATH|HOME|USERPROFILE|SYSTEMROOT|COMSPEC|PATHEXT|APPDATA|LOCALAPPDATA|WINDIR|TEMP|TMP|TMPDIR|LANG|LC_ALL|TZ|TERM|NO_COLOR|FORCE_COLOR)$/i;
+  const frontend = /^(CI$|NODE_ENV$|BROWSERSLIST_ENV$|VITE_|VUE_APP_|REACT_APP_|NEXT_PUBLIC_|NUXT_PUBLIC_|EXPO_PUBLIC_|GATSBY_|PUBLIC_)/;
+  const privateName = /(TOKEN|PASSWORD|PASSCODE|SECRET|CREDENTIAL|ACCESS_KEY|PRIVATE_KEY|AUTHORIZATION)/i;
+  for (const [key, value] of Object.entries(process.env)) {
+    if (essentials.test(key) || (build && frontend.test(key) && !privateName.test(key))) env[key] = value;
+  }
+  return env;
+}
+
 function runLocalNpmBuild(envOverrides: Record<string, string>): Promise<void> {
   return new Promise((resolve, reject) => {
     const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
@@ -695,7 +801,7 @@ function runLocalNpmBuild(envOverrides: Record<string, string>): Promise<void> {
       cwd: process.cwd(),
       stdio: 'inherit',
       env: {
-        ...process.env,
+        ...childEnvironment(true),
         ...envOverrides,
       },
     });
@@ -743,7 +849,7 @@ async function deployCommand(runtime: Runtime, cliConfig: HachimeCliConfig) {
     }
   }
 
-  const applyAccess = async () => {
+  const applyAccess = async (expectedCurrentBuildId?: number) => {
     if (!runtime.args.pass) return;
     const adminToken = resolveAdminTokenWithConfig(runtime.args.adminToken, process.env, cliConfig);
     await runPassCommand(
@@ -754,14 +860,22 @@ async function deployCommand(runtime: Runtime, cliConfig: HachimeCliConfig) {
       },
       runtime.project,
       runtime.args.pass,
+      expectedCurrentBuildId,
     );
   };
   // A failed policy update must not leave a newly published private build public.
   const restrict = runtime.args.pass === 'on' || runtime.args.pass === 'offline';
   const published = await release(runtime, restrict ? applyAccess : undefined);
   if (published && runtime.args.pass === 'off') {
+    if (published.status !== 'active' || published.isCurrent !== true) {
+      console.log('此版本尚未上线，已保留线上访问策略。请在切换后核对并手动调整。');
+      return;
+    }
+    if (published.canGuardAccessByBuild !== true) {
+      throw new Error('版本已上线。当前网关不支持核对线上版本后解除门禁，请升级网关或在控制台核对后手动调整。');
+    }
     try {
-      await applyAccess();
+      await applyAccess(Number(published.id));
     } catch (error) {
       throw new Error('构建已确认，但未能确认公开访问策略。' + formatError(error) +
         ' 请检查访问设置，必要时运行 hachime pass ' + runtime.project + ' off，无需重新部署。');
@@ -969,7 +1083,7 @@ async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
     );
     await clearReleaseState();
     printReleaseResult(recoveredBuild, buildInfo);
-    return true;
+    return recoveredBuild;
   }
 
   const ossConfig = runtime.ossConfig;
@@ -1064,7 +1178,7 @@ async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
   }
 
   printReleaseResult(finalizedBuild, buildInfo);
-  return true;
+  return finalizedBuild;
 }
 
 export function buildFinalizePayload(buildInfo: BuildInfo, fileCount: number): ReleaseFinalizePayload {
@@ -1169,8 +1283,7 @@ export function validateReservedBuild(value: unknown, expectedProject: string): 
   }
 
   const build = value as Partial<ReservedBuild>;
-  const validId = (typeof build.id === 'number' && build.id > 0) ||
-    (typeof build.id === 'string' && build.id.trim().length > 0);
+  const validId = /^[1-9]\d*$/.test(String(build.id)) && Number.isSafeInteger(Number(build.id));
   const version = Number(build.version);
   if (
     !validId ||
@@ -1178,8 +1291,7 @@ export function validateReservedBuild(value: unknown, expectedProject: string): 
     (build.previewId != null && !isPreviewId(build.previewId)) ||
     !Number.isSafeInteger(version) ||
     version <= 0 ||
-    typeof build.ossPrefix !== 'string' ||
-    !build.ossPrefix ||
+    build.ossPrefix !== 'fe-build/' + expectedProject + '/' + version + '/' ||
     typeof build.publicUrl !== 'string' ||
     !build.publicUrl ||
     typeof build.ossBucket !== 'string' ||
@@ -1201,18 +1313,19 @@ async function ensureReservedBuild(runtime: Runtime) {
   const existingState = await readReleaseState(runtime);
   // A runner may restore a stale reservation after a different attempt finished.
   // Recheck the server before uploading, including with direct OSS credentials.
-  if (existingState && (!existingState.buildInfo.gitlab || runtime.reservedBuild ||
-      existingState.phase === 'finalize-attempted')) {
+  if (existingState && (runtime.reservedBuild || existingState.phase === 'finalize-attempted')) {
     runtime.reservedBuild = existingState.reservedBuild;
     return existingState;
   }
 
-  const buildInfo = await collectBuildInfo(runtime);
-  const requestKey = createReleaseRequestKey(buildInfo);
+  const buildInfo = existingState && !existingState.buildInfo.gitlab
+    ? existingState.buildInfo : await collectBuildInfo(runtime);
+  const requestKey = existingState?.requestKey || createReleaseRequestKey(buildInfo);
   logStep('Step 1/4', '预留构建版本');
   const reserved = await reserveBuild(runtime, buildInfo, requestKey);
   if (existingState && (String(existingState.reservedBuild.id) !== String(reserved.id) ||
-      Number(existingState.reservedBuild.version) !== Number(reserved.version))) {
+      Number(existingState.reservedBuild.version) !== Number(reserved.version) ||
+      (existingState.reservedBuild.previewId && existingState.reservedBuild.previewId !== reserved.previewId))) {
     throw new Error('服务端返回的版本与 .release-build.json 不符，已停止发布，请核对项目版本。');
   }
   if (reserved.status === 'failed') {
@@ -1227,7 +1340,7 @@ async function ensureReservedBuild(runtime: Runtime) {
 
   const state: ReleaseState = {
     apiBaseUrl: runtime.releaseApiBaseUrl,
-    ...(buildInfo.gitlab ? { requestKey } : {}),
+    requestKey,
     project: runtime.project,
     reservedBuild: runtime.reservedBuild,
     buildInfo,
@@ -1280,6 +1393,8 @@ async function reserveBuild(runtime: Runtime, buildInfo: BuildInfo, requestKey: 
   return validateReservedBuild(response.data, runtime.project);
 }
 
+class ArtifactMismatchError extends Error {}
+
 async function finalizeBuild(runtime: Runtime, reserved: ReservedBuild, payload: object) {
   try {
     const response = await requestJson(runtime, '/releases/builds/' + reserved.id + '/finalize', {
@@ -1296,6 +1411,14 @@ async function finalizeBuild(runtime: Runtime, reserved: ReservedBuild, payload:
     }
     return result;
   } catch (error) {
+    if (error instanceof ArtifactMismatchError) {
+      const state = await readReleaseState(runtime);
+      if (state && String(state.reservedBuild.id) === String(reserved.id) &&
+          state.reservedBuild.previewId === reserved.previewId && state.phase === 'finalize-attempted') {
+        await writeReleaseState({ ...state, phase: 'reserved', finalizePayload: undefined });
+        throw new Error(error.message + ' 请检查产物后在原目录执行同一命令重新上传。');
+      }
+    }
     throw new Error(
       runtime.project + ' ' + describeBuild(reserved) + ' 的发布结果尚未确认。' + formatError(error) +
       ' 已保留 .release-build.json，请在原目录重新执行相同命令，只会确认该版本，不会重复上传。',
@@ -1502,7 +1625,12 @@ async function requestJson(runtime: Runtime, url: string, init: RequestInit) {
     | null;
 
   if (!response.ok || payload?.code !== 0) {
-    throw new Error(formatApiFailure(response, payload, '发布'));
+    const message = formatApiFailure(response, payload, '发布');
+    if (response.status === 409 && payload?.code === 409 && url.endsWith('/finalize') &&
+        (payload.data as { reason?: unknown } | null)?.reason === 'artifact_mismatch') {
+      throw new ArtifactMismatchError(message);
+    }
+    throw new Error(message);
   }
 
   return payload;
@@ -1746,7 +1874,7 @@ async function safeGit(args: string[]) {
   try {
     const { stdout } = await execFileAsync('git', args, {
       cwd: process.cwd(),
-      env: process.env,
+      env: childEnvironment(),
     });
     return stdout.trim() || null;
   } catch {
@@ -1788,7 +1916,16 @@ async function readReleaseState(runtime: Runtime) {
 }
 
 async function writeReleaseState(state: ReleaseState) {
-  await fs.writeFile(getReleaseStateFile(), JSON.stringify(state, null, 2));
+  // Keep the previous recovery record intact until the replacement is complete.
+  const target = getReleaseStateFile();
+  const temp = await fs.mkdtemp(target + '.');
+  try {
+    const file = path.join(temp, 'state');
+    await fs.writeFile(file, JSON.stringify(state, null, 2), { mode: 0o600, flush: true });
+    await fs.rename(file, target);
+  } finally {
+    await fs.rm(temp, { recursive: true, force: true });
+  }
 }
 
 async function clearReleaseState() {

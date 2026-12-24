@@ -45,8 +45,8 @@ export function printCliHelp() {
   --project <name>                显式指定项目名
   --dir <path>                    指定产物目录（--build 默认 dist，纯静态目录可用 .）
   --build                         先预留版本再注入 BUILD_PUBLIC_BASE_URL 执行 npm run build
-  --pass <on|off|offline>         部署后同步设置访问策略
-  --no-index-check                跳过 index.html 检查
+  --pass <on|off|offline>         on 和 offline 在发布确认前影响整个项目，off 仅在本次上线后核对版本再公开
+  --no-index-check                跳过本地 index.html 检查，服务端仍核对项目入口
   --force                         跳过确认或强制覆盖
   --api <url>                     指定 Hachime 服务端地址
   --release-token <token>         指定发布令牌（HACHIME_RELEASE_TOKEN，兼容 MOFU_RELEASE_TOKEN）
@@ -137,6 +137,7 @@ type ProjectOverviewItem = {
   liveUrl?: string | null;
   liveDomain?: string | null;
   lastBuildAt?: string | null;
+  lastBuildStatus?: string | null;
 };
 
 export async function runListProjectsCommand(ctx: AdminContext) {
@@ -154,6 +155,10 @@ export async function runListProjectsCommand(ctx: AdminContext) {
 
   console.log(`共 ${projects.length} 个项目:\n`);
   for (const item of projects) {
+    if (item.lastBuildStatus === 'deleting') {
+      console.log(item.project + '  站点已停止服务，存储待清理，请重试删除。');
+      continue;
+    }
     const ver = item.currentVersion == null ? '未上线' : describeBuild({
       version: item.currentVersion, previewId: item.currentPreviewId, versionLabel: item.currentVersionLabel,
     });
@@ -210,7 +215,9 @@ export async function runListVersionsCommand(ctx: AdminContext, project: string)
       `${marker} ${describeBuild(b, undefined, false).padEnd(14)} ${b.status.padEnd(10)} ${src.padEnd(8)} ${ts}${lifecycle}${preview}`,
     );
   }
-  if (builds.some(item => isPreviewId(item.previewId))) console.log(previewHint);
+  if (builds.some(item => item.status === 'deleting')) {
+    console.log('站点已停止服务，存储待清理，请重试删除。');
+  } else if (builds.some(item => isPreviewId(item.previewId))) console.log(previewHint);
 }
 
 type HistoryPage = { items: BuildHistoryItem[]; hasMore: boolean; nextCursor: string | null };
@@ -330,6 +337,7 @@ export async function runPassCommand(
   ctx: AdminContext,
   project: string,
   mode: AccessPolicyFlag | string,
+  expectedCurrentBuildId?: number,
 ) {
   const accessPolicy = mapAccessPolicyFlag(mode);
   await ctx.request(
@@ -338,7 +346,7 @@ export async function runPassCommand(
     `/releases/projects/${encodeURIComponent(project)}/runtime-settings`,
     {
       method: 'PUT',
-      body: JSON.stringify({ accessPolicy }),
+      body: JSON.stringify({ accessPolicy, expectedCurrentBuildId }),
     },
   );
   console.log(`已将项目 ${project} 访问策略更新为 ${accessPolicy}`);

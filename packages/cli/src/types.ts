@@ -87,6 +87,7 @@ export type OssConfig = {
 };
 
 export type ReservedBuild = {
+  canGuardAccessByBuild?: boolean;
   previewId?: string | null;
   versionLabel?: string | null;
   createdAt?: string;
