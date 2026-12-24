@@ -281,8 +281,11 @@ describe('tracker anonymous visits and static events', () => {
     const reloaded = browser({ session: first.session, timestamp: NOW.getTime() + 1000 });
     expect(reloaded.payloads()[0]).toMatchObject({ sessionId: payloads[0].sessionId, sequence: 4 });
     reloaded.navigate('/later', NOW.getTime() + 30 * 60000 + 1000);
-    expect(reloaded.payloads()[1].sessionId).not.toBe(payloads[0].sessionId);
-    expect(reloaded.payloads()[1].sequence).toBe(1);
+    const afterTimeout = reloaded.payloads();
+    expect(afterTimeout.map(p => p.type)).toEqual(['pageview', 'telemetry', 'pageview']);
+    expect(afterTimeout[1]).not.toHaveProperty('sequence');
+    expect(afterTimeout[2].sessionId).not.toBe(payloads[0].sessionId);
+    expect(afterTimeout[2]).toMatchObject({ sequence: 1, path: '/later' });
   });
   it('does not count a prerendered document until the visitor activates it', () => {
     const session = storage();

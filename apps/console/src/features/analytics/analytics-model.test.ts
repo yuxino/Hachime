@@ -124,3 +124,15 @@ describe('analytics date and URL model', () => {
     expect(dimensionValue('project', 'mobile')).toBe('mobile');
   });
 });
+
+it('uses UTC for quality day buckets across a Beijing midnight, retaining explicit comparison dates', () => {
+  const boundary = new Date('2026-01-01T17:30:00Z');
+  expect(parseAnalyticsSearch('?section=quality', 'sora', boundary)).toEqual({
+    project: 'sora', from: '2025-12-26', to: '2026-01-01',
+  });
+  expect(parseAnalyticsSearch('?section=quality&from=2026-01-02&to=2026-01-02', undefined, boundary))
+    .toEqual({ from: '2026-01-02', to: '2026-01-02' });
+  expect(parseAnalyticsSearch('', undefined, boundary).to).toBe('2026-01-02');
+  expect(validateRange('2025-10-04', '2026-01-01', boundary, 'UTC')).toBeNull();
+  expect(validateRange('2025-10-04', '2026-01-01', boundary)).toContain('90 天');
+});

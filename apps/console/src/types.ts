@@ -119,8 +119,8 @@ export interface ProjectAnalyticsConfig {
 export interface ProjectRecentAnalytics {
   days: number;
   pageViews: number;
-  uniqueVisitors: number;
-  errorCount: number;
+  uniqueVisitors: number | null;
+  errorCount: number | null;
   daily: number[];
 }
 
@@ -379,7 +379,8 @@ export type AnalyticsDashboard = {
 
 export interface AnalyticsAcquisitionReport {
   enabled: boolean;
-  timezone: 'Asia/Shanghai';
+  unavailableReason?: 'schema';
+  timezone: 'UTC';
   range: { from: string; to: string };
   filters: Partial<Record<AnalyticsDimension, string>>;
   generatedAt: string;
@@ -424,7 +425,8 @@ export interface AnalyticsQualityError {
 
 export interface AnalyticsQualityReport {
   enabled: boolean;
-  timezone: 'Asia/Shanghai';
+  unavailableReason?: 'schema';
+  timezone: 'UTC';
   range: { from: string; to: string };
   filters: Partial<Record<AnalyticsDimension, string>>;
   generatedAt: string;
@@ -475,7 +477,8 @@ export interface AnalyticsReleaseVariantMetrics {
 
 export interface AnalyticsReleaseComparisonReport {
   enabled: boolean;
-  timezone: 'Asia/Shanghai';
+  unavailableReason?: 'schema';
+  timezone: 'UTC';
   project: string;
   range: { from: string; to: string };
   generatedAt: string;

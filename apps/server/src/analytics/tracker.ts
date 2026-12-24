@@ -274,11 +274,8 @@ function flushEngagement(isPageHide){
  var referrer=entrySource();
  var payload={path:currentTrackedPath,referrer:referrer,type:'telemetry'};
  if(sourceState&&sourceState.linkSource)payload.linkSource=sourceState.linkSource;
- var id=visitor();if(id)payload.visitorId=id;
- var ev=visit();
- if(!ev)return;
- var browserId=sharedVisitor();if(browserId)payload.browserId=browserId;
- Object.assign(payload,ev);
+ // Signals bypass the behavior table. Advancing its sequence here breaks funnels.
+ if(!visitState)return;
  attachContext(payload);
  if(hasEng){
   payload.engagement={activeDurationMs:duration,maxScrollDepth:maxScroll,bounced:pageCountInSession<=1&&!hadInteractionInSession&&duration<10000};
@@ -324,6 +321,7 @@ function track(){
  var path=normalize(raw,publicPaths);if(path===null)return;
  send(path);
  if(cfg.collectEngagement)startEngagement(path);
+ else if(cfg.collectVitals)currentTrackedPath=path;
 }
 function custom(name,target,props){if(optedOut())return;var eventName=normalizeEvent(name),path=normalize(location.pathname,publicPaths);if(eventName&&path!==null)send(path,eventName,normalizeTarget(target),props);}
 window.mofuAnalytics={track:custom};
@@ -402,14 +400,11 @@ if(typeof window.addEventListener==='function'){
    errorCounts[key]=count;totalErrors++;
    var path=normalize(location.pathname,publicPaths);if(path===null)return;
    var referrer=entrySource();
-   var ev=visit();if(!ev)return;
+   if(!visitState)return;
    var payload={path:path,referrer:referrer,type:'error',error:{name:String(name||'Error').slice(0,64),message:String(message).slice(0,240),firstInSession:count===1}};
    if(source)payload.error.source=String(source).slice(0,256);
    if(typeof line==='number'&&line>=0)payload.error.line=line;
    if(typeof col==='number'&&col>=0)payload.error.col=col;
-   var id=visitor();if(id)payload.visitorId=id;
-   var browserId=sharedVisitor();if(browserId)payload.browserId=browserId;
-   Object.assign(payload,ev);
    attachContext(payload);
    collect(payload).catch(function(){});
   };

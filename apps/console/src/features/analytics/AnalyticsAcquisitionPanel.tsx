@@ -3,6 +3,9 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, Globe2, Link2, Smartphone } from 'lucide-react';
 import type { AnalyticsDashboardFilters } from '../../types';
 import { getAnalyticsAcquisition } from '../../utils/api';
+import { dashboardMatchesFilters } from './analytics-model';
+import { referrerPage, telemetryScopeNotice } from './telemetry-model';
+import { TelemetryNotice } from './TelemetryNotice';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 
 const APP_CONTAINER_LABELS: Record<string, string> = {
@@ -31,27 +34,30 @@ export function AnalyticsAcquisitionPanel({
   onSelectReferrer?: (host: string) => void;
 }) {
   const [subTab, setSubTab] = useState<SubTab>('apps');
+  const notice = telemetryScopeNotice('acquisition', filters);
   const query = useQuery({
+    enabled: !notice,
     queryKey: ['analytics-acquisition', filters],
     queryFn: ({ signal }) => getAnalyticsAcquisition(filters, signal),
     retry: false,
     staleTime: 60_000,
   });
 
+  if (notice) return <p className="analytics-notice" role="status">{notice}</p>;
   if (query.isLoading) {
     return <p className="py-6 text-xs text-ink-tertiary">正在加载渠道归因与打开环境数据…</p>;
   }
 
-  if (query.isError) {
-    return (
-      <p className="py-4 text-xs text-ink-secondary">
-        渠道增强数据暂不可用（请确认 `Hachime 服务端` 已升级并完成增量迁移）。
-      </p>
-    );
-  }
-
   const data = query.data;
-  if (!data || !data.enabled) return null;
+  const mismatch = data?.enabled && (data.timezone !== 'UTC' || !dashboardMatchesFilters(data, filters));
+  if (query.isError || !data?.enabled || mismatch) {
+    return <TelemetryNotice title="渠道归因与打开环境" error={query.error} mismatch={mismatch}
+      schema={data?.unavailableReason === 'schema'} retry={() => void query.refetch()} />;
+  }
+  const sources = data.referrerUrls.flatMap(row => {
+    const url = referrerPage(row);
+    return url ? [{ ...row, url }] : [];
+  });
 
   return (
     <section aria-label="渠道归因与打开环境" className="space-y-4">
@@ -59,7 +65,7 @@ export function AnalyticsAcquisitionPanel({
         <div>
           <h3 className="text-sm font-semibold text-ink">精细来源与打开环境</h3>
           <p className="mt-0.5 text-xs text-ink-tertiary">
-            补齐 App 内置浏览器环境、UTM 推广活动与外部具体引流页面（增量采集口径，不覆盖历史数据）
+            按 UTC 自然日汇总，北京时间每天 08:00 换日。仅含启用渠道采集后的记录。
           </p>
         </div>
         <div className="analytics-segment" role="group" aria-label="精细来源维度">
@@ -70,7 +76,7 @@ export function AnalyticsAcquisitionPanel({
             UTM 活动 ({data.utmCampaigns.length})
           </button>
           <button type="button" aria-pressed={subTab === 'urls'} onClick={() => setSubTab('urls')}>
-            具体来源页 ({data.referrerUrls.length})
+            具体来源页 ({sources.length})
           </button>
         </div>
       </div>
@@ -136,14 +142,14 @@ export function AnalyticsAcquisitionPanel({
             </table>
           </div>
         )
-      ) : data.referrerUrls.length === 0 ? (
+      ) : sources.length === 0 ? (
         <p className="rounded-lg border border-edge/10 px-4 py-6 text-xs text-ink-tertiary">
           所选范围内暂无外部来源具体页面路径记录。
         </p>
       ) : (
         <div className="divide-y divide-edge/10 rounded-xl border border-edge/15 bg-panel">
-          {data.referrerUrls.map((row) => (
-            <div key={row.url} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
+          {sources.map((row, index) => (
+            <div key={`${row.url}:${index}`} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 <Link2 className="h-3.5 w-3.5 shrink-0 text-ink-tertiary" aria-hidden="true" />
                 <a

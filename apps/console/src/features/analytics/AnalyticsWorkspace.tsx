@@ -42,7 +42,6 @@ import {
   parseAnalyticsSearch,
   parseAnalyticsView,
   rangeForDays,
-  beijingToday,
   validateRange,
   type AnalyticsViewState,
 } from './analytics-model';
@@ -99,7 +98,10 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
   const section = filters.project && view.section === 'projects' ? 'trend' : view.section;
   const metric = view.breakdownMetric;
   const { geoView: geoTab, techView: techTab } = view;
-  const rangeError = validateRange(filters.from, filters.to);
+  const calendar = section === 'quality' ? 'UTC' : 'Asia/Shanghai';
+  const now = new Date();
+  const recentRange = (days: number) => rangeForDays(days, now, calendar);
+  const rangeError = validateRange(filters.from, filters.to, now, calendar);
   const [customOpen, setCustomOpen] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [draftFrom, setDraftFrom] = useState(filters.from), [draftTo, setDraftTo] = useState(filters.to);
@@ -113,13 +115,14 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
     staleTime: 60_000,
     refetchInterval: autoRefresh ? 60_000 : false,
   });
-  const relatedRefresh = useAnalyticsRefresh(filters, () => section === 'visitors' ? Promise.resolve() : query.refetch());
+  const relatedRefresh = useAnalyticsRefresh(filters, () => section === 'visitors' || section === 'quality' ? Promise.resolve() : query.refetch());
   const refreshing = query.isFetching || relatedRefresh.isFetching;
   const projectsQuery = useQuery({ queryKey: ['project-overviews'], queryFn: getProjectOverviews, staleTime: 60_000, retry: false });
-  const projects = Array.isArray(projectsQuery.data) ? projectsQuery.data.filter((item) => item.project.toLowerCase() !== 'mofu') : [];
+  const projectsDenied = projectsQuery.error instanceof ApiError && [401, 403].includes(projectsQuery.error.status);
+  const accessDenied = projectsDenied || (query.error instanceof ApiError && [401, 403].includes(query.error.status));
+  const projects = !accessDenied && Array.isArray(projectsQuery.data) ? projectsQuery.data.filter((item) => item.project.toLowerCase() !== 'mofu') : [];
   const projectOverview = projects.find((item) => item.project === filters.project);
   const projectName = projectOverview?.displayName || filters.project;
-  const accessDenied = [query.error, projectsQuery.error].some((error) => error instanceof ApiError && [401, 403].includes(error.status));
   const snapshot = accessDenied || rangeError ? undefined : query.data;
   const data = snapshot?.dashboard, trends = filters.project ? undefined : snapshot?.trends;
   const projectSummary = trends?.enabled ? summarizeProjects(trends) : undefined;
@@ -139,14 +142,20 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
   const change = summary ? metricChange(summary.metrics, summary.coverage, 'pv', summary.coverage.comparisonComplete) : undefined;
   const uvChange = summary ? metricChange(summary.metrics, summary.coverage, 'uv', summary.coverage.comparisonComplete) : undefined;
   const activeDays = Math.round((Date.parse(filters.to) - Date.parse(filters.from)) / DAY) + 1;
-  const today = beijingToday(), yesterday = dateOffset(today, -1);
+  const today = recentRange(1).to, yesterday = dateOffset(today, -1);
   const preset = filters.to === today && dateOptions.includes(activeDays) ? activeDays : null;
   const activeFilters = FILTER_KEYS.filter((key) => key !== 'project' && filters[key]);
   const enabled = data?.enabled || trends?.enabled;
 
   function updateFilters(patch: Partial<Record<AnalyticsDimension | 'from' | 'to', string | undefined>>, viewPatch: Partial<AnalyticsViewState> = {}) {
     const scopeChanged = Object.entries(patch).some(([key, value]) => filters[key as keyof AnalyticsDashboardFilters] !== value);
-    navigate({ pathname: location.pathname, hash: location.hash, search: analyticsViewSearch(analyticsSearch(location.search, { ...filters, ...patch }, project), {
+    const next = { ...filters, ...patch };
+    // Preserve explicit dates. For the implicit last week, use the destination report's day boundary.
+    if (viewPatch.section && (viewPatch.section === 'quality') !== (section === 'quality') && activeDays === 7 &&
+      !patch.from && !patch.to && !new URLSearchParams(location.search).has('from') && !new URLSearchParams(location.search).has('to')) {
+      Object.assign(next, rangeForDays(7, new Date(), viewPatch.section === 'quality' ? 'UTC' : 'Asia/Shanghai'));
+    }
+    navigate({ pathname: location.pathname, hash: location.hash, search: analyticsViewSearch(analyticsSearch(location.search, next, project), {
       ...view, browserVisitor: undefined, ...(scopeChanged ? { browserPage: 1 } : {}), ...viewPatch,
     }) });
   }
@@ -209,7 +218,7 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
     if (key === 'custom') {
       setDraftFrom(filters.from); setDraftTo(filters.to); setDateError(null); setCustomOpen(true);
     } else {
-      updateFilters(key === 'today' ? { from: today, to: today } : key === 'yesterday' ? { from: yesterday, to: yesterday } : rangeForDays(Number(key)));
+      updateFilters(key === 'today' ? { from: today, to: today } : key === 'yesterday' ? { from: yesterday, to: yesterday } : recentRange(Number(key)));
       setCustomOpen(false);
     }
   }
@@ -238,7 +247,7 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
               {filters.project ? (
                 <Link to={`/projects/${encodeURIComponent(filters.project)}`} className="inline-flex h-7 items-center text-xs text-ink-tertiary underline-offset-4 hover:text-ink hover:underline">返回项目</Link>
               ) : null}
-              {report?.generatedAt ? (
+              {section !== 'quality' && section !== 'visitors' && report?.generatedAt ? (
                 <button
                   type="button"
                   aria-pressed={autoRefresh}
@@ -278,20 +287,20 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
               <option value="range" disabled>已选日期范围</option><option value="custom">自定义日期…</option>
             </Select></label>
             <div className="analytics-period-range">
-              <button type="button" className="analytics-icon h-8 w-8" aria-label="前一个等长周期" disabled={Boolean(rangeError) || dateOffset(filters.from, -activeDays) < rangeForDays(90).from} onClick={() => movePeriod(-1)}><ChevronLeft className="h-3.5 w-3.5" /></button>
-              <span>{filters.from} — {filters.to}</span>
+              <button type="button" className="analytics-icon h-8 w-8" aria-label="前一个等长周期" disabled={Boolean(rangeError) || dateOffset(filters.from, -activeDays) < recentRange(90).from} onClick={() => movePeriod(-1)}><ChevronLeft className="h-3.5 w-3.5" /></button>
+              <span>{filters.from} — {filters.to}{section === 'quality' ? ' UTC' : ''}</span>
               <button type="button" className="analytics-icon h-8 w-8" aria-label="后一个等长周期" disabled={Boolean(rangeError) || dateOffset(filters.to, activeDays) > today} onClick={() => movePeriod(1)}><ChevronRight className="h-3.5 w-3.5" /></button>
-              <HelpTip label="日期与比较说明">{section === 'visitors' ? '北京时间每日 00:00 换日，默认留存最近 90 天；今天尚未结束。' : '北京时间每日 00:00 换日，保留最近 90 天；前期为相邻等长周期，今天尚未结束。'}</HelpTip>
+              <HelpTip label="日期与比较说明">{section === 'quality' ? '体验按 UTC 自然日汇总，北京时间每天 08:00 换日。' : section === 'visitors' ? '北京时间每日 00:00 换日，默认留存最近 90 天；今天尚未结束。' : '北京时间每日 00:00 换日，保留最近 90 天；前期为相邻等长周期，今天尚未结束。'}</HelpTip>
             </div>
           </div>
           {customOpen ? <form id="analytics-date-form" noValidate onSubmit={(event) => {
             event.preventDefault();
-            const error = validateRange(draftFrom, draftTo); setDateError(error);
+            const error = validateRange(draftFrom, draftTo, new Date(), calendar); setDateError(error);
             if (!error) { updateFilters({ from: draftFrom, to: draftTo }); setCustomOpen(false); }
           }} className="mt-2.5 border-t border-edge/10 pt-2.5">
             <div className="flex flex-wrap items-end gap-3">
-              <label className="text-xs text-ink/65">开始日期<input aria-label="开始日期" aria-invalid={Boolean(dateError)} type="date" min={rangeForDays(90).from} max={today} value={draftFrom} onChange={(event) => setDraftFrom(event.target.value)} className={`${control} mt-1 block max-w-[155px]`} /></label>
-              <label className="text-xs text-ink/65">结束日期<input aria-label="结束日期" aria-invalid={Boolean(dateError)} type="date" min={rangeForDays(90).from} max={today} value={draftTo} onChange={(event) => setDraftTo(event.target.value)} className={`${control} mt-1 block max-w-[155px]`} /></label>
+              <label className="text-xs text-ink/65">开始日期<input aria-label="开始日期" aria-invalid={Boolean(dateError)} type="date" min={recentRange(90).from} max={today} value={draftFrom} onChange={(event) => setDraftFrom(event.target.value)} className={`${control} mt-1 block max-w-[155px]`} /></label>
+              <label className="text-xs text-ink/65">结束日期<input aria-label="结束日期" aria-invalid={Boolean(dateError)} type="date" min={recentRange(90).from} max={today} value={draftTo} onChange={(event) => setDraftTo(event.target.value)} className={`${control} mt-1 block max-w-[155px]`} /></label>
               <button type="submit" className={`${control} bg-ink text-canvas`}>应用日期</button><button type="button" onClick={() => setCustomOpen(false)} className={control}>取消</button>
             </div>
             {dateError ? <p role="alert" className="mt-2 text-sm text-danger-text">{dateError}</p> : null}
@@ -309,14 +318,14 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
           onReadingChange={({ page, pageSize, sort, density }) => updateBrowserReading({ ...(page === undefined ? {} : { browserPage: page }), ...(pageSize === undefined ? {} : { browserPageSize: pageSize }), ...(sort === undefined ? {} : { browserSort: sort }), ...(density === undefined ? {} : { browserDensity: density }) })}
           onSource={referrer => chooseDimension('referrer', referrer)} onPage={(rowProject, path) => { updateFilters({ project: project || rowProject, path }, { section: 'visitors' }); focusDestination(); }}
         />}
-        {section === 'quality' && !rangeError && !accessDenied ? (
+        {section === 'quality' && !rangeError && !accessDenied && !ownRecords && !exploration.length ? (
           <AnalyticsQualityPanel filters={filters} />
         ) : null}
         <div hidden={(section === 'visitors' || section === 'quality') && !rangeError && !accessDenied}>
           {projectsQuery.isError && !accessDenied ? <p className="analytics-notice">项目名称更新失败，当前统计仍保留。<button type="button" onClick={() => void projectsQuery.refetch()} className="ml-2 underline">重试项目列表</button></p> : null}
           {showingPreviousScope ? <p role="status" className="analytics-notice">{query.isFetching ? '正在更新当前筛选' : '返回的数据与当前筛选不一致，请刷新'}。下方暂为上一次结果：{report?.range.from} — {report?.range.to}，{report?.filters.project || '全部项目'}；更新完成前不可继续细分。</p> : query.isFetching && report ? <p role="status" className="sr-only">正在刷新，保留上次成功读取的结果…</p> : null}
-          {rangeError ? <StateMessage title="日期范围需要调整" description={rangeError}><button className={control} type="button" onClick={() => updateFilters(rangeForDays(section === 'visitors' ? 90 : 7))}>{section === 'visitors' ? '恢复全部留存（90 天）' : '恢复近 7 天'}</button></StateMessage>
-            : accessDenied || (query.isError && !snapshot) ? <StateMessage title="访问统计暂时无法加载" description={accessDenied ? '管理会话已失效或无权访问，请重新解锁控制台。' : query.error instanceof Error ? query.error.message : '请稍后重试。'} alert><button className={control} type="button" onClick={() => void query.refetch()}>重新加载</button></StateMessage>
+          {rangeError ? <StateMessage title="日期范围需要调整" description={rangeError}><button className={control} type="button" onClick={() => updateFilters(recentRange(section === 'visitors' ? 90 : 7))}>{section === 'visitors' ? '恢复全部留存（90 天）' : '恢复近 7 天'}</button></StateMessage>
+            : accessDenied || (query.isError && !snapshot) ? <StateMessage title="访问统计暂时无法加载" description={accessDenied ? '管理会话已失效或无权访问，请重新解锁控制台。' : query.error instanceof Error ? query.error.message : '请稍后重试。'} alert><button className={control} type="button" onClick={() => void (projectsDenied ? projectsQuery.refetch() : query.refetch())}>重新加载</button></StateMessage>
               : query.isPending ? <StateMessage title="正在读取访问数据" description="正在汇总浏览次数、访客数与访问分布。"><Loader2 className="h-5 w-5 animate-spin text-ink/55" /></StateMessage>
                 : snapshot && !enabled && (data || trends) ? <StateMessage title="访问统计尚未启用" description="完成服务端统计配置后，这里会展示新的访问数据。历史访问不会补录。" />
                   : snapshot ? <>
@@ -411,10 +420,11 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
                       <summary><strong>更多分析</strong><span>UTM 渠道与 App、行为点击、机器人流量、网络 ASN 与数据口径</span></summary>
                       {moreOpen ? <div className="analytics-more-content">
                         <div className="analytics-section">
-                          <AnalyticsAcquisitionPanel filters={filters} onSelectReferrer={(host) => chooseDimension('referrer', host)} />
+                          {section !== 'quality' && section !== 'visitors' && !ownRecords && !exploration.length && !showingPreviousScope &&
+                            <AnalyticsAcquisitionPanel filters={filters} onSelectReferrer={(host) => chooseDimension('referrer', host)} />}
                         </div>
                         <AnalyticsTraffic id="analytics-traffic" traffic={report?.traffic} projectScoped={Boolean(filters.project)} />
-                        {filters.project && !showingPreviousScope ? <AnalyticsBehavior active={section !== 'visitors' && !ownRecords && !exploration.length} projects={projects} key={filters.project} showRefresh={false} filters={{ ...filters, project: filters.project }} /> : null}
+                        {filters.project && !showingPreviousScope ? <AnalyticsBehavior active={section !== 'visitors' && section !== 'quality' && !ownRecords && !exploration.length} projects={projects} key={filters.project} showRefresh={false} filters={{ ...filters, project: filters.project }} /> : null}
                         {!filters.project && trends ? <section id="analytics-project-comparison" className="analytics-section"><h3 className="mb-2 text-base font-semibold">项目比较与筛选</h3><AnalyticsProjectTrends data={trends} overviews={projects} filters={filters} metric={metric} isLoading={query.isPending} isFetching={query.isFetching} error={snapshot.trendsError} onRetry={() => void query.refetch()} onExplore={(value) => chooseDimension('project', value)} /></section> : null}
                         {data ? <>
                         <section id="analytics-distributions" aria-label="网络组织与覆盖" className="analytics-section">
@@ -427,7 +437,7 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
                     </details> : null}
                   </> : null}
         </div>
-        <div id="analytics-browser" className="analytics-section mt-5"><AnalyticsConfidence recordsOpen={ownRecords} onOpenRecords={!accessDenied && !rangeError ? source => { if (ownRecords) closeOwnRecords(); else { ownRecordSource.current = source; setOwnRecordId(browser.identity); } } : undefined} /></div>
+        {!accessDenied && <div id="analytics-browser" className="analytics-section mt-5"><AnalyticsConfidence recordsOpen={ownRecords} onOpenRecords={!rangeError ? source => { if (ownRecords) closeOwnRecords(); else { ownRecordSource.current = source; setOwnRecordId(browser.identity); } } : undefined} /></div>}
         {exploration.length && !accessDenied && !rangeError ? <AnalyticsExplorer base={filters} steps={exploration} metric={metric} projects={projects} onSteps={setExploration} onClose={() => setExploration([], true)} /> : null}
       </div>
       {ownRecords && !accessDenied && !rangeError && <AnalyticsVisitor projects={projects} filters={{ visitorId: ownRecordId, from: filters.from, to: filters.to }} backLabel="返回统计" onBack={closeOwnRecords} />}

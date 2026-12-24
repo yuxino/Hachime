@@ -111,3 +111,14 @@ it('keeps live links and candidate previews available in grid view and remembers
   expect(screen.getByRole('button', { name: '网格视图' }).getAttribute('aria-pressed')).toBe('true');
   localStorage.clear();
 });
+
+it('marks unavailable analytics separately from measured zeroes in the project list', () => {
+  const fields = { days: 7, pageViews: 11, daily: [1, 0, 2, 3, 1, 4, 0] };
+  show(overview({ project: 'sora', displayName: 'Sora', recentAnalytics: { ...fields, uniqueVisitors: null, errorCount: null } }));
+  expect(screen.getByText('异常数据不可用')).toBeTruthy();
+  expect(screen.getByTitle(/UV 暂不可用.*异常数据不可用/)).toBeTruthy();
+  cleanup();
+  show(overview({ project: 'sora', displayName: 'Sora', recentAnalytics: { ...fields, uniqueVisitors: 4, errorCount: 0 } }));
+  expect(screen.queryByText('异常数据不可用')).toBeNull();
+  expect(screen.getByTitle(/4 UV.*0 次异常/)).toBeTruthy();
+});

@@ -6,25 +6,36 @@
 
 访问按项目和访问 ID 去重。缺失身份独立计数，混合身份保留各个准确身份的部分片段，不能相互附着或把各行访问次数相加。最近轨迹只取一次访问内最新的连续身份片段，最多 5 条，并以 `recentVisit.totalSteps` 说明省略；静态公开页面目录中的准确名称可通过可选 `title` 返回，原路径和 URL 不变。来源候选不升级为已证实来源，下载和外链数量只表示点击。识别到机器人时排除同范围整次访问；CDN 节点地区不参与访客地区筛选。
 
-`coverage.eventLimit=null`、`truncated=false` 表示目录完整读取所选范围，`scannedEvents` 返回实际读取数；采集容量及部分记录仍由 `coverage` 报告。完整读取不能恢复未采集或已清理的数据，数字不表示生命周期、新访客、真实人数或工作台 UV。默认及显式 Hachime 范围均不提供控制台自身目录。接口沿用管理员认证、禁止缓存及 90 天事件保留，不新增采集或迁移。设计和验证边界见 [浏览器目录设计](plans/2026-10-12-browser-directory.md)；实际 SQL 和长访问测试位于 `test/analytics-behavior-mysql.test.ts`，仅在隔离 MySQL 测试库启用。
+`coverage.eventLimit=null`、`truncated=false` 表示目录完整读取所选范围，`scannedEvents` 返回实际读取数；采集容量及部分记录仍由 `coverage` 报告。完整读取不能恢复未采集或已清理的数据，数字不表示生命周期、新访客、真实人数或工作台 UV。默认及显式 Hachime 范围均不提供控制台自身目录。接口沿用管理员认证、禁止缓存及 90 天事件保留，不新增采集或迁移。实际 SQL 和长访问测试位于 `test/analytics-behavior-mysql.test.ts`，仅在隔离 MySQL 测试库启用。
 
-统计复用 mofu-api 的托管 HTML 注入链路与 MySQL，不依赖第三方分析服务。默认关闭；开启后，已托管的 history SPA 与静态 HTML 自动获得同源采集脚本，无须重新构建各站点。认证页和 404 兜底页不注入。现有脚本库里的第三方监控属于独立配置，不会被删除或自动重复安装。
+Hachime 通过托管 HTML 注入脚本，核心统计保存在 MySQL。选择 IP 地区服务后，服务端会向对应提供商查询公网 IP。默认关闭；开启后，已托管的 history SPA 与静态 HTML 自动获得同源采集脚本，无须重新构建各站点。认证页和 404 兜底页不注入。现有脚本库里的第三方监控属于独立配置，不会被删除或自动重复安装。
 
 ## 开启与迁移
 
-1. 使用现有数据库环境变量 `DB_HOST`、`DB_PORT`（默认 3306）、`DB_USER`、`DB_PASSWORD`、`DB_NAME`。
-2. `npm ci && npm run build`。
-3. `node dist/scripts/migrate-analytics.js` 预览 DDL；`npm run migrate:analytics` 显式创建/升级 `page_view_aggregates`、`analytics_buckets`、`analytics_visitors`、`analytics_events`、`analytics_event_budgets`；`npm run migrate:analytics:check` 验证列和主键/保留期索引。旧桶仅添加默认值为 0 的 `identifiedPageViews`，不会回填访客。生产不使用 TypeORM synchronize。
-4. 设置 `ANALYTICS_ENABLED=true` 后重启服务。开启时启动/就绪检查要求统计 schema 正确；迁移缺失或不兼容会拒绝就绪。关闭时不要求统计表存在。
-5. 反向代理需保留原始 Host、可信 HTTPS 协议及 `/api/v1/analytics/collect` 的 POST 转发。只有 `RELEASE_ROOT_DOMAIN` 范围内的发行域名或已登记的自定义域名可以写入；任意 Host 推导不适用于采集。
+统计需要 MySQL 8。SQLite 实例会关闭统计，即使已设置 `ANALYTICS_ENABLED=true`。在 `apps/server` 下运行迁移，先核对目标数据库并备份。迁移工具直接读取 `DB_HOST`、`DB_PORT`（默认 3306）、`DB_USER`、`DB_PASSWORD` 和 `DB_NAME`。
 
-如果已有同名不兼容表，幂等迁移不会破坏或自动重建该表，检查将报错；请先备份并由运维修正 schema。该迁移不修改其他业务表。
+1. 运行 `npm ci` 和 `npm run build`，再用 `node dist/scripts/migrate-analytics.js` 预览 DDL。
+2. 使用目标库有建表、增列权限的账号运行 `npm run migrate:analytics`。迁移会创建或升级统计表，并在已有的 `project_runtime_configs` 上补充 `analyticsConfig` 列。新表包含[来源、体验、版本及异常汇总](sql/2026-12-21-analytics-telemetry-v2.sql)。
+3. 用运行账号执行 `npm run migrate:analytics:check`，确认所有统计表可用。启动时只检查核心统计表，附加报表需要单独确认。
+4. 设置 `ANALYTICS_ENABLED=true` 后重启网关。反向代理需要保留实际 Host、可信 HTTPS 协议及 `POST /api/v1/analytics/collect` 转发。项目统计开关控制新加载页面的脚本注入，已打开页面及旧 HTML 缓存可能继续使用旧脚本。
 
-使用仓库部署流程时，先等同一 `main` 提交的 CI（含真实 MySQL 8 集成测试）通过，再手动运行 **Migrate Analytics Schema** 工作流并选择 `apply`。工作流复用现有数据库配置，在独立目录内执行已检查的增量迁移并再次验证 schema，不重启服务或授予数据库权限。`check` 只检查现有结构；`apply` 需要现有账号已有 `CREATE/ALTER` 权限。迁移成功后再运行 Deploy：部署仅执行只读 schema 检查，不能代替迁移。
+## 来源、体验和灰度对比
 
-若生产运行账号只有数据读写权限，由数据库管理员在 `mofu` 数据库执行 [新增行为表 SQL](sql/2026-09-12-analytics-behavior.sql)，随后以现有运行账号执行迁移 workflow 的 `check`。此 SQL 仅适用于原有三张统计表已经通过检查、首次加入行为分析的情况；不修改旧表或旧数据，也不授予运行账号额外权限。新表检查通过后再部署 API，并激活 Hachime 候选版本。
+这三类报表均要求管理员身份，响应禁止缓存。每天按 UTC 汇总，`from`、`to` 包含首尾日期，默认 UTC 今天及此前 6 天。数据表没有小时字段，无法将历史汇总精确换算成北京时间。北京时间 00:00 至 08:00 之间，共用日期选择器可能包含尚未开始的 UTC 日期。
 
-点击目标功能另外需要管理员执行 [点击目标增量 SQL](sql/2026-09-13-analytics-event-target.sql)，为既有 `analytics_events` 添加 `target` 列。脚本可重复运行；旧事件默认为空字符串，表示未记录目标，不会伪造历史地址。首次创建行为表时也需完成这一步。新版本部署前必须通过只读 schema 检查，运行账号仍无需 DDL 权限。
+| 管理接口 | 可用筛选和指标 |
+| --- | --- |
+| `GET /api/v1/analytics/acquisition` | 支持项目、来源。按 UTM、外部来源路径和应用内浏览器统计 PV 及入口数。 |
+| `GET /api/v1/analytics/quality` | 支持项目、路径、设备、版本和灰度分组。异常汇总只按日期、项目、版本和分组筛选，`samplePath` 仅供定位。 |
+| `GET /api/v1/analytics/release-comparison` | 必须指定项目。稳定组和候选组按访问时的分组分别计算。传入 `stableVersion` 或 `candidateVersion` 会再限定对应版本。未指定版本且同组有多个版本时，`version` 为空。预览流量只进入各版本总计。 |
+
+`enabled: false` 表示未启用或报表不可用。另有 `unavailableReason: "schema"` 时，应先检查表结构。启用后计数为零表示该范围没有记录。未采集、脚本被拦截和采集开关关闭均可能导致缺失。旧脚本没有上报附加指标时，报表 PV 可能低于仪表盘。
+
+- JS 异常率为异常次数除以 PV 再乘 100，每次浏览可能触发多次异常。`affectedSessions` 累加各页面对同类异常的首次报告，不能作为去重会话数。
+- 平均活跃时长、滚动深度和跳出率以参与样本为分母。采集器将仅浏览一页、没有记录交互且前台停留不足 10 秒的样本计为跳出。
+- 每个质量桶每项性能指标最多保留 64 个分位样本。P75 为样本估计，无保留样本时为空。达标率使用全部有效上报次数。
+- 项目列表按北京时间统计最近 7 天 PV、UV，按 UTC 统计最近 7 天异常次数。有 PV 但无标识时 UV 为空，缺少异常表时异常次数为空。
+- `test/analytics-mysql.test.ts` 中的 `synthetic sora` 用例用独立测试库写入 90 条稳定版 v3、10 条候选版 v4 和 1 条预览版 v4 浏览。每条均有参与和性能样本。候选组 2 次异常对应每百 PV 20 次，额外 1 次预览异常只进入 v4 汇总。日志中的 `SPA report` 为合成测试结果。
 
 ## 接口与指标
 
@@ -43,7 +54,7 @@
 
 ## 隐私、存储与边界
 
-使用第一方随机浏览器标识，不使用指纹或第三方追踪服务。浏览器用安全随机 UUID v4 标识保存在同源 `localStorage`，最长复用 90 天；UV 服务器存储 `SHA-256([project, UUID])` 哈希，不存原始标识；跨站行为标识另见下文。行为事件向统计库保存可信请求的完整公网 IP（仅作辅助），不保存原始 User-Agent、URL query/hash、来源路径；来源 URL 内的 IP 字面量也不保留。行为分析另存逐次页面/事件及匿名访问顺序，具体字段和边界见下节。浏览器与服务端均尊重 DNT=1 和 GPC，退出时不读写访客存储。聚合统计的路径与来源维持原有规范化；逐次行为另存完整原始 pathname，去掉查询参数与片段。聚合路径中，邮箱、数字/UUID、长不透明值、已知账号/令牌等敏感路由后的动态段替换为 `:id`。
+使用第一方随机浏览器标识，不使用指纹或第三方追踪服务。浏览器用安全随机 UUID v4 标识保存在同源 `localStorage`，最长复用 90 天；UV 服务器存储 `SHA-256([project, UUID])` 哈希，不存原始标识；跨站行为标识另见下文。行为事件向统计库保存可信请求的完整公网 IP（仅作辅助），不保存原始 User-Agent 或完整 URL 查询串和片段。选定的 UTM 标签、去敏后的外部来源路径和事件属性可能写入附加表；来源 URL 内的 IP 字面量也不保留。行为分析另存逐次页面/事件及匿名访问顺序，具体字段和边界见下节。浏览器与服务端均尊重 DNT=1 和 GPC，退出时不读写访客存储。聚合统计的路径与来源维持原有规范化；逐次行为另存完整原始 pathname，去掉查询参数与片段。聚合路径中，邮箱、数字/UUID、长不透明值、已知账号/令牌等敏感路由后的动态段替换为 `:id`。
 
 UV 表示项目内匿名浏览器标识数量，不是现实人数；跨项目行为关联使用独立的共享浏览器标识，UV 口径保持不变。不同设备、不同域名、清除存储或标识到期会重新计数；同浏览器不代表同一个人。存储读写失败或安全随机数不可用时只记录 PV，不上传每次刷新都会变化的临时标识。`uvComplete` 只说明匹配 PV 是否都有匿名标识，不能证明真实访客身份或消除上述估计误差。
 
@@ -67,7 +78,7 @@ PV 表保存 UTC 日期、项目、有限维度及聚合计数；访客表保存
 
 新 tracker 以 30 分钟不活动为界，在当前标签页保存一次匿名访问的 UUID 和递增顺序。每次上报带独立事件 UUID，服务端只保存按项目隔离的哈希。页面浏览增加原有 PV/UV；自定义事件仅进入行为记录。重复事件与 PV/UV 计数位于同一事务，不会因重试增加 PV。老 tracker 的 PV 请求仍有效，但不能补出历史路径。
 
-静态事件可以使用 `window.mofuAnalytics.track('download')`、`data-mofu-event="开始使用"`，或兼容的 `data-umami-event`。事件名称仅接受不超过 50 字、不带首尾空格的静态标签；不接收事件属性、表单内容或页面标题。普通下载链接自动记为 `download`，其他站外链接记为 `outbound`。事件额外记录去敏后的点击目标；链接内有静态事件标签时，以标签为事件名并保留链接目标，一次点击只产生一个事件。命名 API 仍兼容原用法，也可传入第二个字符串参数 `window.mofuAnalytics.track('download', 'https://example.com/App_1.0.0.dmg')`；对象属性不会采集。
+静态事件可以使用 `window.mofuAnalytics.track('download')`、`data-mofu-event="开始使用"`，或兼容的 `data-umami-event`。事件名称仅接受不超过 50 字、不带首尾空格的静态标签；可通过第三个参数或 `data-mofu-prop-*` 提交最多 8 个标量属性，避免传入身份信息和密钥。普通下载链接自动记为 `download`，其他站外链接记为 `outbound`。事件额外记录去敏后的点击目标；链接内有静态事件标签时，以标签为事件名并保留链接目标，一次点击只产生一个事件。命名 API 仍兼容原用法，也可传入第二个字符串参数 `window.mofuAnalytics.track('download', 'https://example.com/App_1.0.0.dmg')`。
 
 目标仅限 HTTP(S)，最多 2048 字符：去掉用户名、密码、端口、查询参数、片段，省略 IP、localhost 和内网主机；保留域名与完整 pathname，不再把数字、版本、动态段或长文件名替换为 `:id`。例如 GitHub 的 `.../releases/download/v1.3.0/Lumen_1.3.0_aarch64.dmg` 可区分具体安装包，带签名参数的链接不会保存签名。目标规范化在浏览器和服务端分别执行，并在再次规范化时保持不变。这里记录的是**点击链接**，不会访问目标或追踪跳转后的最终下载结果，也不能据此声称下载完成。
 
@@ -83,7 +94,7 @@ DNT/GPC 开启时不生成、读取或上报身份信息；恢复采集时重新
 
 单次报告最多读取 20,000 条记录，按完整访问边界裁剪，`coverage.truncated` 明确标示截断。查询参数只用于绑定值；实际先限定项目和日期再读取。若记录序号有缺口，该访问保留在访问/页面/事件总数中，但不拼成完整路径或转化漏斗，数量见 `coverage.incompleteVisits`。机器人识别沿用现有浏览器特征；行为报告排除已识别机器人，不能保证其余都是真人，原有 PV/UV 仍包含机器人。`firstEventAt` 表示项目当前保留记录中的开始时间，`retentionFrom` 表示保留边界；过去的汇总数据不会回填行为记录。“无后续记录”不代表已关闭页面，也可能是日期范围、隐私设置、网络或浏览器限制。
 
-行为表由同一显式增量迁移创建，并在服务启动时检查列、二进制排序规则、唯一序列键、范围/保留索引和 InnoDB。首次部署前，先运行 `Migrate Analytics Schema` workflow（`mode=apply`）；它要求同一源码的 MySQL CI 成功，并在独立目录执行迁移，不重启服务。部署 workflow 仅执行 schema 检查，不自动修改表；新表就绪后再部署。`test/analytics-behavior-mysql.test.ts` 使用同一固定测试数据库，但创建/移除本文件专用的带随机后缀表，覆盖并发去重、容量锁、过滤后的完整路径、严格漏斗、北京时间边界与保留期。
+行为表由同一显式增量迁移创建，并在服务启动时检查列、二进制排序规则、唯一序列键、范围/保留索引和 InnoDB。`test/analytics-behavior-mysql.test.ts` 使用同一固定测试数据库，但创建/移除本文件专用的带随机后缀表，覆盖并发去重、容量锁、过滤后的完整路径、严格漏斗、北京时间边界与保留期。
 
 实现参考 Umami 的访问事件、路径/漏斗和静态点击标签设计，具体版本与 MIT 许可见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。
 
@@ -102,7 +113,7 @@ DNT/GPC 开启时不生成、读取或上报身份信息；恢复采集时重新
 - `breakdownMetric`：可选请求参数 `pv`（默认）或 `uv`，响应回显实际排行指标；不会改变总量、每日趋势及联合筛选的范围。
 - `breakdowns`：`projects`、`pages`、`referrers`、`countries`、`regions`、`cities`、`operators`、`devices`、`browsers`、`os`、`languages`，每组最多 50 项 `{value,pageViews}`，均受全部当前筛选条件约束。UV 模式额外返回 `uniqueVisitors`、`identifiedPageViews`、`uvComplete`，在完整维度上按已识别 UV 降序取前 50 项，同量按原始值排序；不会只重排 PV 的前 50 项。
 - `coverage`：已识别地区 PV `geoPageViews`、未知地区 PV `unknownGeoPageViews`、维度容量溢出 PV `overflowPageViews`、前期是否完全位于保留区间 `comparisonComplete`，以及 `identifiedPageViews`、`previousIdentifiedPageViews`、`uvComplete`、`previousUvComplete`。比较期不完整时前期 PV/UV 仅表示可用日期内的数据，`previousUvComplete` 为 false。
-- `geography:{configured,available}`：服务器是否配置本地地区数据库以及当前是否能读取。
+- `geography:{configured,available}`：服务器是否配置地区提供商及其可用状态。
 - `enabled`、`timezone:"Asia/Shanghai"`、`filters` 与生成时间 `generatedAt`。
 
 读取通过一条 MySQL 8 CTE/UNION SQL 完成，确保多个面板来自同一个 InnoDB 读视图；前端看到的项目、页面、地域、设备分布是同一组访问的联合筛选结果，不是旧单维报表的交叉拼接。分组列表只展示前 50 项，因此分组列表的展示总和可能小于总体 PV。
@@ -168,8 +179,7 @@ DNT/GPC 开启时不生成、读取或上报身份信息；恢复采集时重新
 
 UA 分类补充 GoogleOther（含 Image/Video）、Google-InspectionTool，以及不以 bot/spider 自报的常见抓取（ChatGPT-User、Claude-User、meta-externalagent、Chrome-Lighthouse、Mediapartners-Google 等）。汇总 PV/UV 仍包含机器人，行为分析排除采集时识别的机器人；历史 UA 未保存，规则修复不会自动还原过去的分类。预渲染文档在访客真正打开前不上报。
 
-`demo-blog-public-pages.json` 是显式公开页面名单及标题，来自已发布博客源码，不采集任意 DOM 标题。更新公开文章后运行 `node scripts/sync-analytics-public-pages.mjs /path/to/demo-blog` 并审查差异。名单只在 demo-blog 采集和漏斗路径验证中生效，客户端和服务端使用相同名单。未知路由仍执行原有隐私脱敏；已汇总为 `:id` 的历史文章不能恢复。
-
+当前源码的 `src/analytics/public-pages.ts` 默认不附带项目专用公开路径和标题。未列出的路径按隐私规则归一化，历史上的 `:id` 无法恢复。
 
 ## 浏览器唯一编号与跨站轨迹（2026-09-16）
 
@@ -200,7 +210,7 @@ UV 使用已有 `(project, visitorHash)` 组内跨日、跨桶去重，不使用
 
 ### Acquisition evidence
 
-`direct` means **来源未知**: no usable entry Referrer was provided. It does not establish a typed URL or a human visit. Entry attribution retains only reviewed `utm_source` and `ref` labels through the existing 30-minute tab window. See [source attribution design](plans/2026-10-08-source-attribution.md), [verified collection gaps](plans/2026-10-13-source-attribution-gaps.md) and the vocabulary in `src/analytics/source.ts`. The reviewed UTM vocabulary includes the console's established social, developer, search and AI channels; `ref` remains limited to Xinquji and Product Hunt.
+`direct` means **来源未知**: no usable entry Referrer was provided. It does not establish a typed URL or a human visit. Entry attribution retains only reviewed `utm_source` and `ref` labels through the existing 30-minute tab window. See the [source vocabulary](../src/analytics/source.ts). The reviewed UTM vocabulary includes the console's established social, developer, search and AI channels; `ref` remains limited to Xinquji and Product Hunt.
 
 The collector accepts optional `linkSource: { param: "utm_source" | "ref", value: <reviewed alias> }`. A real Referrer wins; otherwise the existing source dimension uses an explicit `utm_source:chatgpt.com` / `ref:producthunt.com` key. These are link assertions. Raw query, campaign, `sessionid`, `flow_extra`, app UA and document IDs are not collected as acquisition sources.
 

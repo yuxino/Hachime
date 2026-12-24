@@ -108,7 +108,7 @@ describe('Console redesign components and Telemetry v2 views', () => {
   it('displays stable vs candidate comparison and highlights elevated candidate JS error rates', () => {
     const report: AnalyticsReleaseComparisonReport = {
       enabled: true,
-      timezone: 'Asia/Shanghai',
+      timezone: 'UTC',
       project: 'demo-blog',
       range: { from: '2026-12-14', to: '2026-12-20' },
       generatedAt: '2026-12-20T12:00:00Z',
@@ -149,7 +149,7 @@ describe('Console redesign components and Telemetry v2 views', () => {
   it('renders App WebView containers, UTM campaigns, and sanitized Referrer URLs in AnalyticsAcquisitionPanel', async () => {
     const acq: AnalyticsAcquisitionReport = {
       enabled: true,
-      timezone: 'Asia/Shanghai',
+      timezone: 'UTC',
       range: { from: '2026-12-14', to: '2026-12-20' },
       filters: {},
       generatedAt: '2026-12-20T12:00:00Z',
@@ -178,7 +178,7 @@ describe('Console redesign components and Telemetry v2 views', () => {
   it('renders reading engagement, Core Web Vitals, and runtime JS errors in AnalyticsQualityPanel', async () => {
     const quality: AnalyticsQualityReport = {
       enabled: true,
-      timezone: 'Asia/Shanghai',
+      timezone: 'UTC',
       range: { from: '2026-12-14', to: '2026-12-20' },
       filters: { project: 'demo-blog' },
       generatedAt: '2026-12-20T12:00:00Z',

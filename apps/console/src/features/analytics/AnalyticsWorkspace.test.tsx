@@ -477,6 +477,9 @@ describe('analytics workspace', () => {
     expect(await screen.findByText('访问统计暂时无法加载')).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.queryByLabelText('访问概览指标')).toBeNull();
+    fireEvent.click(screen.getByRole('combobox', { name: '筛选项目' }));
+    expect(screen.queryByRole('option', { name: 'Lumen' })).toBeNull();
+    expect(screen.queryByRole('region', { name: '本浏览器核对' })).toBeNull();
   });
   it('retains a labeled stale result after a network failure', async () => {
     const fetchMock = mockApi();
@@ -527,4 +530,17 @@ describe('compact date picker', () => {
     fireEvent.click(screen.getByRole('option', { name: '自定义日期…' }));
     expect((screen.getByLabelText('结束日期') as HTMLInputElement).value).toBe(yesterday);
   });
+});
+
+it('refreshes the visible quality report without showing the overview timestamp or fetching the overview', async () => {
+  const fetch = mockApi();
+  show('?project=lumen');
+  await screen.findByLabelText('总体访问趋势');
+  await view('体验与质量');
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('/analytics/quality'))).toBe(true));
+  expect(screen.queryByText(/^更新于 /)).toBeNull();
+  fetch.mockClear();
+  await ready('刷新访问统计');
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('/analytics/quality'))).toBe(true));
+  expect(fetch.mock.calls.some(([url]) => /analytics\/(behavior|dashboard|project-trends|funnel)/.test(url))).toBe(false);
 });

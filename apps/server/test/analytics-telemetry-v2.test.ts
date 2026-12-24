@@ -252,6 +252,17 @@ describe('Tracker v2 browser execution', () => {
     });
   });
 
+  it('sends Web Vitals independently of engagement without using a behavior sequence number', () => {
+    const ctx = runTracker({ config: { collectEngagement: false, collectVitals: true } });
+    ctx.emitWindow('error', { message: 'Example' });
+    ctx.windowObj.mofuAnalytics.track('download');
+    ctx.emitWindow('pagehide', {});
+    const telemetry = ctx.payloads().find(p => p.type === 'telemetry');
+    expect(telemetry).toMatchObject({ vitals: { ttfb: 110 } });
+    expect(telemetry).not.toHaveProperty('engagement');
+    expect(ctx.payloads().filter(p => p.sequence).map(p => p.sequence)).toEqual([1, 2]);
+  });
+
   it('skips HTML injection completely when project analytics config disables tracking', () => {
     const html = '<html><body>ok</body></html>';
     expect(injectAnalyticsTracker(html, [], null, { config: { enabled: false } })).toBe(html);

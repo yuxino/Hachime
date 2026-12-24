@@ -78,6 +78,7 @@ export function ProjectListPage(props: Props) {
   const all = props.allProjects ?? projects;
   const recentTotalPv = all.reduce((sum, item) => sum + (item.recentAnalytics?.pageViews ?? 0), 0);
   const recentTotalErrors = all.reduce((sum, item) => sum + (item.recentAnalytics?.errorCount ?? 0), 0);
+  const missingErrors = all.some(item => item.recentAnalytics && item.recentAnalytics.errorCount == null);
   const hasRecentMetrics = all.some((item) => item.recentAnalytics != null);
 
   if (!counts.all && !props.hasPendingProjects && !props.error) {
@@ -113,7 +114,7 @@ export function ProjectListPage(props: Props) {
       </div>
       {props.analyticsEnabled !== false && hasRecentMetrics && <button type="button" onClick={props.onAllAnalytics} className="flex items-center gap-2 text-xs text-ink-secondary hover:text-ink">
         近 7 天访问 <strong className="tabular-nums">{recentTotalPv.toLocaleString('zh-CN')}</strong>
-        {recentTotalErrors > 0 && <span className="text-danger-text">{recentTotalErrors} 错误</span>}<ArrowUpRight size={14} />
+        {missingErrors ? <span>异常数据不可用</span> : recentTotalErrors > 0 && <span className="text-danger-text" title="近 7 个 UTC 自然日">{recentTotalErrors} 错误</span>}<ArrowUpRight size={14} />
       </button>}
       <div className="flex flex-wrap items-center gap-2">
         <div className="hidden items-center rounded-lg border border-edge/10 bg-canvas/85 p-0.5 sm:inline-flex" role="group" aria-label="切换项目视图">
@@ -210,11 +211,12 @@ export function ProjectListPage(props: Props) {
                   type="button"
                   onClick={() => props.onAnalytics(project.project)}
                   className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-1 py-0.5 text-[11px] text-ink-secondary transition hover:bg-raised hover:text-ink"
+                  title={`近 ${recent.days} 天（北京时间） · ${recent.pageViews} PV · ${recent.uniqueVisitors == null ? 'UV 暂不可用' : recent.uniqueVisitors + ' UV'} · ${recent.errorCount == null ? '异常数据不可用' : recent.errorCount + ' 次异常（UTC）'}`}
                   aria-label={`${name} 近 7 天 ${recent.pageViews} 浏览，查看统计`}
                 >
                   <Sparkline values={recent.daily} width={44} height={14} />
                   <span className="whitespace-nowrap font-mono tabular-nums">{recent.pageViews.toLocaleString('zh-CN')} PV</span>
-                  {recent.errorCount > 0 ? (
+                  {recent.errorCount != null && recent.errorCount > 0 ? (
                     <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-danger-text">
                       <AlertCircle className="h-3 w-3" />{recent.errorCount}
                     </span>

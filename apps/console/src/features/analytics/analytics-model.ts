@@ -7,22 +7,24 @@ export const FILTER_KEYS = ['project', 'path', 'referrer', 'country', 'region', 
 export const DIMENSION_LABELS: Record<AnalyticsDimension, string> = { project: '项目', path: '页面', referrer: '来源', country: '国家 / 地区', region: '省 / 州', city: '城市', operator: '网络组织', device: '设备', browser: '浏览器', os: '操作系统', language: '语言' };
 export const DAY = 86400000;
 export function beijingToday(now = new Date()) { return new Date(now.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10); }
-export function rangeForDays(days: number, now = new Date()) {
-  const to = beijingToday(now);
+type AnalyticsCalendar = 'Asia/Shanghai' | 'UTC';
+export function rangeForDays(days: number, now = new Date(), calendar: AnalyticsCalendar = 'Asia/Shanghai') {
+  const to = calendar === 'UTC' ? now.toISOString().slice(0, 10) : beijingToday(now);
   return { from: new Date(Date.parse(to) - (days - 1) * DAY).toISOString().slice(0, 10), to };
 }
 export function isDate(value: string) { return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value; }
-export function validateRange(from: string, to: string, now = new Date()) {
+export function validateRange(from: string, to: string, now = new Date(), calendar: AnalyticsCalendar = 'Asia/Shanghai') {
   if (!isDate(from) || !isDate(to)) return '请选择完整、有效的起止日期。';
   if (from > to) return '开始日期不能晚于结束日期。';
   if (to > beijingToday(now)) return '结束日期不能晚于今天（北京时间）。';
   if ((Date.parse(to) - Date.parse(from)) / DAY >= 90) return '一次最多查看 90 天，请缩短日期范围。';
-  if (from < rangeForDays(90, now).from) return '仅保留最近 90 天的统计，请调整开始日期。';
+  if (from < rangeForDays(90, now, calendar).from) return '仅保留最近 90 天的统计，请调整开始日期。';
   return null;
 }
 export function parseAnalyticsSearch(search: string, fixedProject?: string, now = new Date()): AnalyticsDashboardFilters {
   const params = new URLSearchParams(search);
-  const fallback = rangeForDays(parseAnalyticsView(search).section === 'visitors' ? 90 : 7, now);
+  const section = parseAnalyticsView(search).section;
+  const fallback = rangeForDays(section === 'visitors' ? 90 : 7, now, section === 'quality' ? 'UTC' : 'Asia/Shanghai');
   const from = params.get('from') || fallback.from;
   const to = params.get('to') || fallback.to;
   const filters: AnalyticsDashboardFilters = { from, to };

@@ -2,16 +2,9 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import type { AnalyticsReleaseComparisonReport, AnalyticsReleaseVariantMetrics } from '../../types';
 import { getAnalyticsReleaseComparison } from '../../utils/api';
-import { rangeForDays } from '../analytics/analytics-model';
+import { formatDuration, utcRangeForDays } from '../analytics/telemetry-model';
+import { TelemetryNotice } from '../analytics/TelemetryNotice';
 import { StatusBadge } from '../../components/ui/StatusBadge';
-
-function formatDuration(ms: number | null) {
-  if (ms == null) return '—';
-  if (ms < 1000) return `${ms}ms`;
-  const sec = Math.round(ms / 1000);
-  if (sec < 60) return `${sec}s`;
-  return `${Math.floor(sec / 60)}m ${sec % 60}s`;
-}
 
 function formatMs(ms: number | null) {
   if (ms == null) return '—';
@@ -41,11 +34,14 @@ function VariantColumn({
           ) : null}
         </div>
         {highlightWarning ? (
-          <StatusBadge tone="danger" dot>异常偏高</StatusBadge>
+          <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+            <span>{metrics.pageViews.toLocaleString('zh-CN')} PV</span>
+            <StatusBadge tone="danger" dot>异常偏高</StatusBadge>
+          </div>
         ) : metrics.pageViews > 0 ? (
           <StatusBadge tone="neutral">{metrics.pageViews.toLocaleString('zh-CN')} PV</StatusBadge>
         ) : (
-          <StatusBadge tone="neutral">暂无样本</StatusBadge>
+          <StatusBadge tone="neutral">{metrics.errorOccurrences ? '暂无浏览量' : '暂无样本'}</StatusBadge>
         )}
       </div>
 
@@ -83,7 +79,7 @@ function VariantColumn({
         <div>
           <dt className="text-ink-tertiary">JS 异常</dt>
           <dd className={`mt-0.5 font-mono text-sm font-medium tabular-nums ${metrics.errorOccurrences > 0 ? 'text-danger-text' : 'text-ink'}`}>
-            {metrics.errorOccurrences}
+            {metrics.pageViews === 0 && metrics.errorOccurrences === 0 ? '—' : metrics.errorOccurrences}
             {metrics.errorRate != null && metrics.errorOccurrences > 0 ? (
               <span className="ml-1 text-[11px] font-normal">({metrics.errorRate}%)</span>
             ) : null}
@@ -105,7 +101,7 @@ export function RolloutComparisonCard({
   candidateVersion?: number | null;
   initialData?: AnalyticsReleaseComparisonReport;
 }) {
-  const range = rangeForDays(7);
+  const range = initialData?.range ?? utcRangeForDays(7);
   const query = useQuery({
     queryKey: ['analytics-release-comparison', project, range.from, range.to, stableVersion ?? null, candidateVersion ?? null],
     queryFn: ({ signal }) => getAnalyticsReleaseComparison(project, range, { stableVersion, candidateVersion }, signal),
@@ -115,15 +111,18 @@ export function RolloutComparisonCard({
   });
 
   const data = initialData ?? query.data;
-  if (query.isError || (data && !data.enabled)) {
-    return null;
+  const mismatch = data?.enabled && (data.timezone !== 'UTC' || data.project !== project ||
+    data.range.from !== range.from || data.range.to !== range.to ||
+    (stableVersion != null && data.stable.version !== stableVersion) ||
+    (candidateVersion != null && data.candidate.version !== candidateVersion));
+  if (query.isError || (data && !data.enabled) || mismatch) {
+    return <TelemetryNotice title="灰度版本质量对比" error={query.error} mismatch={mismatch}
+      schema={data?.unavailableReason === 'schema'} retry={initialData ? undefined : () => void query.refetch()} />;
   }
-
-  const candidateErrorWarning = Boolean(
-    data &&
-    data.candidate.errorOccurrences > 0 &&
-    (data.candidate.errorRate ?? 0) > (data.stable.errorRate ?? 0),
-  );
+  const stableRate = data && data.stable.pageViews > 0 ? data.stable.errorRate : null;
+  const candidateRate = data && data.candidate.pageViews > 0 ? data.candidate.errorRate : null;
+  const comparable = stableRate != null && candidateRate != null;
+  const candidateErrorWarning = comparable && candidateRate > stableRate;
 
   return (
     <section
@@ -134,7 +133,7 @@ export function RolloutComparisonCard({
         <div>
           <h3 className="text-sm font-semibold text-ink">近 7 天线上质量对比</h3>
           <p className="mt-0.5 text-xs text-ink-tertiary">
-            同一时间窗口内稳定版与候选版的停留、加载性能与前端异常（增量采样口径）
+            UTC {range.from} 至 {range.to}，按灰度分组及指定版本统计。异常率为每 100 PV 的异常次数。
           </p>
         </div>
         {!initialData ? (
@@ -150,6 +149,9 @@ export function RolloutComparisonCard({
         ) : null}
       </header>
 
+      {data && !comparable && <p className="border-b border-edge/10 px-4 py-2 text-xs text-ink-secondary" role="status">
+        至少一组缺少浏览量或异常率，暂时无法比较。
+      </p>}
       {candidateErrorWarning ? (
         <div role="alert" className="flex items-start gap-2 border-b border-danger/20 bg-danger/5 px-4 py-2.5 text-xs text-danger-text">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />

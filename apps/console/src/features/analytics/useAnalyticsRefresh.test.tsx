@@ -11,7 +11,11 @@ it('refreshes active behavior and funnels only in the exact scope, preserving na
   const snapshot = vi.fn(async () => 1);
   const browsers = vi.fn(async () => 1), otherBrowsers = vi.fn(async () => 1), visitor = vi.fn(async () => 1);
   const behavior = vi.fn(async () => 1), funnel = vi.fn(async () => 1), otherBehavior = vi.fn(async () => 1), otherFunnel = vi.fn(async () => 1);
+  const quality = vi.fn(async () => 1), acquisition = vi.fn(async () => 1), otherQuality = vi.fn(async () => 1);
   function Harness() {
+    useQuery({ queryKey: ['analytics-quality', scope], queryFn: quality });
+    useQuery({ queryKey: ['analytics-acquisition', scope], queryFn: acquisition });
+    useQuery({ queryKey: ['analytics-quality', other], queryFn: otherQuality });
     useQuery({ queryKey: ['analytics-browsers', scope, { activity: 'download', offset: 25 }], queryFn: browsers });
     useQuery({ queryKey: ['analytics-browsers', other, { activity: 'all' }], queryFn: otherBrowsers });
     useQuery({ queryKey: ['analytics-visitor', { from: scope.from, to: scope.to, visitorId: 'example' }], queryFn: visitor });
@@ -29,6 +33,9 @@ it('refreshes active behavior and funnels only in the exact scope, preserving na
   await waitFor(() => expect(funnel).toHaveBeenCalledTimes(2));
   expect(behavior).toHaveBeenCalledTimes(2);
   expect(snapshot).toHaveBeenCalledOnce();
+  expect(quality).toHaveBeenCalledTimes(2);
+  expect(acquisition).toHaveBeenCalledTimes(2);
+  expect(otherQuality).toHaveBeenCalledOnce();
   expect(otherBehavior).toHaveBeenCalledOnce();
   expect(otherFunnel).toHaveBeenCalledOnce();
   expect(browsers).toHaveBeenCalledTimes(2);
