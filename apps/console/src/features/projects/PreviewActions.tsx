@@ -176,8 +176,9 @@ function PrivateActions({ project, version, versionLabel = `v${version}`, origin
       {dialog === 'manage' && <>
         {!offline && <>
           <p className="leading-6 text-ink-secondary">{version === null
-            ? '分享链接跟随环境的当前版本。持有者可在 24 小时内访问和转发，请只发给信任的人。'
-            : '分享链接仅适用于此版本。持有者可在 24 小时内访问和转发，请只发给信任的人。'}</p>
+            ? '环境链接跟随版本切换，有效期为 24 小时。请仅分享给可信任的人。'
+            : '此链接固定预览当前选中的版本，有效期为 24 小时。请仅分享给可信任的人。'}</p>
+          <p className="text-xs leading-5 text-ink-secondary">若已启用组织登录或口令，访客仍须验证。</p>
           {ticket ? <>
             <CopyValue label="分享链接" value={ticket.url} secret />
             <p role="status" className="text-xs text-ink-secondary">到期时间 · <time dateTime={ticket.expiresAt}>{new Date(ticket.expiresAt).toLocaleString(locale())}</time></p>

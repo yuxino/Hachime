@@ -758,6 +758,10 @@ export default function ConditionalRolloutPanel({
 
   const candidateBuild = findCandidateBuild(policy, builds);
   const status = getPolicyStatus(policy);
+  const savedPair = stableBuild && candidateBuild && candidateBuild.id === policy.candidateBuildId
+    && stableBuild.version !== candidateBuild.version;
+  const sameLabel = savedPair && releaseLabel(stableBuild) === releaseLabel(candidateBuild);
+  const displayBuild = sameLabel ? releaseSummary : releaseLabel;
   const enabledGroups = policy.rules.groups.filter((group) => group.enabled);
   const candidateGroups = enabledGroups.filter((group) => group.action === 'candidate');
   const canStart = policy.buildMode === 'stage'
@@ -863,24 +867,28 @@ export default function ConditionalRolloutPanel({
               </span>
               <div className="min-w-0">
                 <h2 id={titleId} className="font-heading text-base font-semibold text-ink">灰度发布</h2>
-                <p className="mt-1 text-xs leading-5 text-ink/45">只让符合条件的访问使用候选版本。</p>
+                <p className="mt-1 text-xs leading-5 text-ink-secondary">
+                  {offline ? '站点已下线。这里显示已保存的分流设置。'
+                    : policy.enabled ? '暂停后，新访问回到线上版。全量发布会用候选版替换线上版。'
+                    : '只让符合条件的访问使用候选版本。'}
+                </p>
               </div>
             </div>
-            <span className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold ${status.tone}`}>
-              {status.label}
+            <span className={`max-w-[45%] shrink-0 rounded-full border px-3 py-1.5 text-center text-xs font-semibold ${status.tone}`}>
+              {offline ? '已下线' : status.label}
             </span>
           </div>
 
           <div className="rounded-2xl border border-edge/15 bg-canvas/70 px-4 py-4 sm:px-5">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <span className="inline-flex max-w-full items-center gap-1.5 break-all rounded-md border border-edge/15 bg-panel px-2.5 py-1 font-mono text-xs font-semibold text-ink">
-                <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
-                线上 {stableBuild ? releaseLabel(stableBuild) : '—'}
+                {!offline && stableBuild && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />}
+                线上 {stableBuild ? displayBuild(stableBuild) : '—'}
               </span>
               <ArrowRight className="h-4 w-4 text-ink-tertiary" aria-hidden="true" />
               <span className={`inline-flex max-w-full items-center gap-1.5 break-all rounded-md border px-2.5 py-1 font-mono text-xs font-semibold ${candidateBuild ? 'border-edge/15 bg-panel text-ink' : 'border-dashed border-edge/15 text-ink-tertiary'}`}>
-                {policy.enabled && candidateBuild ? <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" /> : null}
-                候选 {candidateBuild ? releaseLabel(candidateBuild) : '未选择'}
+                {!offline && policy.enabled && candidateBuild ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" /> : null}
+                候选 {candidateBuild ? displayBuild(candidateBuild) : '未选择'}
               </span>
               {!offline && candidateBuild?.versionUrl ? (
                 <PreviewActions
@@ -896,13 +904,13 @@ export default function ConditionalRolloutPanel({
             </div>
 
             <div className="mt-4" aria-label="流量分流示意">
-              <div className="flex flex-wrap items-center justify-between gap-2 break-all text-[11px] text-ink-tertiary">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary [overflow-wrap:anywhere]">
                 <span>
                   {!stableBuild ? '暂无线上版本' : policy.enabled && configured !== null
                     ? `线上目标 ${100 - configured}%`
                     : policy.enabled && candidateBuild
                     ? `默认流量 → 稳定版 ${stableBuild ? releaseLabel(stableBuild) : '线上'}`
-                    : `100% 流量 → 稳定版 ${stableBuild ? releaseLabel(stableBuild) : '线上'}`}
+                    : '线上目标 100%'}
                 </span>
                 <span className="font-mono">
                   {!stableBuild ? '尚未分流' : policy.enabled && configured !== null
@@ -913,11 +921,16 @@ export default function ConditionalRolloutPanel({
                 </span>
               </div>
               {stableBuild && configured !== null && <div className="mt-2 flex h-2 w-full justify-end overflow-hidden rounded-full bg-ink/15">
-                <div className="h-full bg-ink transition-all duration-300" style={{ width: `${policy.enabled ? configured : 0}%` }} />
+                <div className="h-full bg-accent motion-safe:transition-[width] motion-safe:duration-300" style={{ width: `${policy.enabled ? configured : 0}%` }} />
               </div>}
             </div>
 
             <div className="mt-3.5 border-t border-edge/10 pt-3">
+              {quick && quickDirty && (
+                <p role="status" className="mb-2 text-xs font-medium leading-5 text-accent-text">
+                  草稿尚未生效。上方仍显示已保存的分流目标。
+                </p>
+              )}
               {policy.buildMode === 'immediate' ? (
                 <p className="text-sm text-ink/55">{status.detail}</p>
               ) : configured !== null && quick ? null : enabledGroups.length > 0 ? (
@@ -951,7 +964,7 @@ export default function ConditionalRolloutPanel({
               {formError(localError)}
             </div>
           ) : null}
-          {comparisonSlot}
+          {savedPair ? comparisonSlot : null}
           <p className="sr-only" aria-live="polite" aria-atomic="true">{announcement}</p>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -961,9 +974,9 @@ export default function ConditionalRolloutPanel({
                 开启候选发布
               </button>
             ) : policy.enabled && candidateBuild ? (
-              <button ref={primaryActionRef} type="button" onClick={(event) => openConfirmation('promote', event.currentTarget)} disabled={actionsDisabled} className="mofu-btn-primary min-h-11 px-5 py-2.5" aria-label={`全量发布 ${releaseLabel(candidateBuild)}`}>
-                <Rocket className="h-4 w-4" />
-                全量发布 {releaseLabel(candidateBuild)}
+              <button ref={primaryActionRef} type="button" onClick={(event) => openConfirmation('promote', event.currentTarget)} disabled={actionsDisabled} className="mofu-btn-primary min-h-11 min-w-0 px-5 py-2.5" aria-label={`全量发布 ${releaseLabel(candidateBuild)}`}>
+                <Rocket className="h-4 w-4 shrink-0" />
+                <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">全量发布 {releaseLabel(candidateBuild)}</span>
               </button>
             ) : canStart && !quick ? (
               <button ref={primaryActionRef} type="button" onClick={(event) => openConfirmation('resume', event.currentTarget)} disabled={actionsDisabled} className="mofu-btn-primary min-h-11 px-5 py-2.5">
@@ -1045,7 +1058,9 @@ export default function ConditionalRolloutPanel({
           error={formError(localError)}
           returnFocusTo={returnFocusRef.current}
           fallbackFocusRef={primaryActionRef}
-          description={`${releaseSummary(confirmation.candidate)} 会成为新的线上版本，所有访问都会使用它，当前灰度随即结束。`}
+          description={confirmation.stable
+            ? `候选 ${releaseSummary(confirmation.candidate)} 将替换线上 ${releaseSummary(confirmation.stable)}。灰度结束，新访问使用新版本。`
+            : `${releaseSummary(confirmation.candidate)} 会成为新的线上版本，所有访问都会使用它，当前灰度随即结束。`}
           onCancel={() => setConfirmation(null)}
           onConfirm={() => void runConfirmedAction(confirmation)}
         />

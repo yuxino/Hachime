@@ -22,10 +22,40 @@ function mount(onSave = vi.fn().mockResolvedValue(undefined)) {
 describe('RuntimeSettingsEditor', () => {
   it('makes clear that an environment always requires a preview link, even with no passcode', () => {
     render(<RuntimeSettingsEditor settings={settings} busy={false} isEnvironment onSave={vi.fn()} onDirtyChange={vi.fn()} />);
-    expect(screen.getByRole('radio', { name: '凭预览链接访问' })).toHaveProperty('checked', true);
-    expect(screen.getByRole('radio', { name: '预览链接和口令' })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: '无需口令' })).toHaveProperty('checked', true);
+    expect(screen.getByRole('radio', { name: '口令门禁' })).toBeTruthy();
+    expect(screen.getByText('环境授权')).toBeTruthy();
     expect(screen.queryByText('公开访问')).toBeNull();
   });
+  it('shows all independent checks, scopes an offline draft and saves only the runtime policy', async () => {
+    const onSave = vi.fn(async () => {});
+    render(<RuntimeSettingsEditor settings={settings} busy={false} isEnvironment sso="required" onSave={onSave} onDirtyChange={vi.fn()} />);
+    const current = screen.getByLabelText('站点访问要求');
+    expect(current.textContent).toContain('环境授权组织登录');
+    fireEvent.click(screen.getByRole('radio', { name: '口令门禁' }));
+    expect(current.textContent).toContain('环境授权组织登录实例共享口令');
+    expect(current.textContent).toContain('保存后');
+    expect(screen.queryByText('公开访问')).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: '已下线' }));
+    expect(current.textContent).toContain('暂停站点和版本预览');
+    expect(screen.queryByText('实例共享口令')).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: '无需口令' }));
+    expect(current.textContent).toContain('组织登录');
+    expect(screen.queryByText('环境授权')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: '口令门禁' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({
+      routingMode: settings.routingMode, indexFile: settings.indexFile, assetPrefixes: settings.assetPrefixes, accessPolicy: 'passcode',
+    }));
+  });
+
+  it('does not present an unknown server policy as public', () => {
+    render(<RuntimeSettingsEditor settings={settings} busy={false} onSave={vi.fn()} onDirtyChange={vi.fn()} />);
+    expect(screen.getByText(/组织登录要求尚未确认/)).toBeTruthy();
+    expect(screen.queryByText('公开访问')).toBeNull();
+    expect(screen.queryByText('环境授权')).toBeNull();
+  });
+
   it.each(['   ', '../private.html', 'https://elsewhere.test/index.html', 'index.html?mode=1', 'index.html#section', 'folder\\index.html'])(
     'rejects the invalid entry path %s locally and preserves the entered draft', async value => {
       const { onSave, onDirtyChange } = mount();

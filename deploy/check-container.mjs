@@ -1,5 +1,6 @@
 // Run inside a disposable CI container, with no ports exposed. Never print credentials.
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const phase = process.argv[2];
@@ -37,6 +38,12 @@ if (phase === 'setup') {
     await (await import('file:///tmp/measure-spa.mjs')).measure(origin, data);
   }
   assert.deepEqual(await (await request('/readyz')).json(), ready);
+}
+
+// The CI workflows copy the sampler into the disposable container before
+// setup. Docker restart retains it, while standalone console checks omit it.
+if (phase === 'restart' && existsSync('/tmp/measure-spa.mjs')) {
+  await (await import('file:///tmp/measure-spa.mjs')).verifyRecovery(origin, 'restart');
 }
 
 const html = await request('/');

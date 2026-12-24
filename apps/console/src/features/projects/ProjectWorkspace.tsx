@@ -30,6 +30,7 @@ import type { BuildDispatchFeedback } from '../../utils/build-dispatch';
 import { getGitLabRelease, isGitLabBuild } from '../../utils/gitlab';
 import { isProjectOffline } from '../../utils/project-list-state';
 import { getProjectPreview, getProjectLivePage, isPrivatePreview } from '../../utils/project-preview';
+import { activationAction, uploadLabel } from './release-history';
 import { PreviewActions } from './PreviewActions';
 import { isReleaseBuildPublishable } from '../../utils/release-build';
 import type { ReleaseArtifactManifest } from '../../utils/release-artifact-manifest';
@@ -65,6 +66,8 @@ export type ProjectWorkspaceContext = {
 export type ProjectWorkspacePendingAction = 'dispatch' | 'activate' | 'refresh' | null;
 
 export type ProjectReleaseHeaderSummaryProps = {
+  releaseStatus?: 'loading' | 'error' | 'ready';
+  rolloutPolicy?: ProjectReleasePolicy | null;
   overview: ProjectOverview | null;
   runtime: RuntimeConfig | null;
   builds: readonly ReleaseBuild[];
@@ -90,6 +93,7 @@ export type ProjectWorkspaceProps = {
   releaseTasks?: readonly CiTask[];
   workflowUrl?: string | null;
   activityPanel?: ReactNode;
+  environmentIdentity?: ReactNode;
   artifactManifest?: ReleaseArtifactManifest | null;
   artifactManifestLoading?: boolean;
   artifactManifestError?: string | null;
@@ -114,7 +118,19 @@ export type ProjectWorkspaceProps = {
 const SECONDARY_BUTTON_CLASS = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-edge/20 bg-panel px-3 py-2.5 text-sm font-medium text-ink/65 transition hover:border-edge/35 hover:bg-ink/[0.04] hover:text-ink disabled:cursor-not-allowed';
 type BuildDetailTab = 'process' | 'artifact' | 'telemetry';
 
+function getActiveRolloutVersion(
+  overview: ProjectOverview | null, policy: ProjectReleasePolicy | null, builds: readonly ReleaseBuild[], offline: boolean,
+) {
+  if (offline) return null;
+  if (!policy) return overview?.rolloutEnabled ? overview.rolloutCandidateVersion ?? null : null;
+  if (!policy.enabled || policy.candidateBuildId == null) return null;
+  return policy.candidateBuild?.id === policy.candidateBuildId
+    ? policy.candidateBuild.version : builds.find(build => build.id === policy.candidateBuildId)?.version ?? null;
+}
+
 export function ProjectReleaseHeaderSummary({
+  releaseStatus = 'ready',
+  rolloutPolicy = null,
   overview,
   runtime,
   builds,
@@ -126,7 +142,24 @@ export function ProjectReleaseHeaderSummary({
   onOpenSettings,
   className = '',
 }: ProjectReleaseHeaderSummaryProps) {
+  const summaryClass = `hidden min-h-6 min-w-0 flex-1 items-center gap-3 border-l border-edge/15 pl-4 lg:flex 2xl:min-h-8 ${className}`;
+  if (releaseStatus !== 'ready') {
+    return (
+      <section aria-label="项目发布摘要" className={summaryClass} aria-busy={releaseStatus === 'loading'}>
+        {releaseStatus === 'loading' ? (
+          <>
+            <span className="sr-only" role="status">正在读取…</span>
+            <span aria-hidden="true" className="mofu-skeleton h-5 w-20 rounded-md" />
+            <span aria-hidden="true" className="mofu-skeleton h-3 w-32 rounded-full" />
+            <span aria-hidden="true" className="mofu-skeleton-soft h-3 w-44 rounded-full" />
+          </>
+        ) : <span role="status" className="truncate text-xs text-warning-text">项目工作台加载失败</span>}
+      </section>
+    );
+  }
+  const offline = context?.accessPolicy === 'offline' || !!(overview && isProjectOffline(overview));
   const releaseState = deriveProjectReleaseState({
+    activeRolloutVersion: getActiveRolloutVersion(overview, rolloutPolicy, builds, offline),
     overview,
     runtime,
     builds,
@@ -135,7 +168,6 @@ export function ProjectReleaseHeaderSummary({
     hasActiveReleaseTask: activeReleaseTask != null,
   });
   const productionLabel = releaseState.productionVersion == null ? '未上线' : releaseLabel(releaseAt(releaseState.productionVersion, overview, releaseState.productionBuild ?? runtime));
-  const offline = context?.accessPolicy === 'offline' || !!(overview && isProjectOffline(overview));
   const livePage = !offline && overview && releaseState.productionConsistency !== 'conflict'
     ? getProjectLivePage({ ...overview, liveUrl: liveUrl || runtime?.liveUrl || overview.liveUrl }, true) : null;
   const showOffline = offline && releaseState.kind === 'stable';
@@ -144,7 +176,7 @@ export function ProjectReleaseHeaderSummary({
   return (
     <section
       aria-label="项目发布摘要"
-      className={`hidden min-w-0 flex-1 items-center gap-3 border-l border-edge/15 pl-4 lg:flex ${className}`}
+      className={summaryClass}
     >
       <div className="flex shrink-0 items-center gap-2.5">
         <span className="text-xs font-medium text-ink/70">{offline ? '保留版本' : '线上'}</span>
@@ -153,6 +185,7 @@ export function ProjectReleaseHeaderSummary({
         </span>
         {livePage && overview?.isEnvironment ? (
           <PreviewActions project={overview.project} version={null} href={livePage.href}
+            title="打开环境站点"
             className="hidden max-w-32 truncate text-xs font-medium text-ink/70 transition hover:text-ink 2xl:inline">
             {livePage.domain}
           </PreviewActions>
@@ -212,6 +245,7 @@ export function ProjectWorkspace({
   releaseTasks = [],
   workflowUrl,
   activityPanel,
+  environmentIdentity,
   artifactManifest = null,
   artifactManifestLoading = false,
   artifactManifestError = null,
@@ -235,7 +269,9 @@ export function ProjectWorkspace({
   const offline = runtimeOffline || !!(overview && isProjectOffline(overview));
   const [detailChoice, setDetailChoice] = useState<BuildDetailTab | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const activeRolloutVersion = getActiveRolloutVersion(overview, rolloutPolicy, builds, offline);
   const releaseState = deriveProjectReleaseState({
+    activeRolloutVersion,
     overview,
     runtime,
     builds,
@@ -324,6 +360,10 @@ export function ProjectWorkspace({
 
   return (
     <section className={`mx-auto flex w-full max-w-[1600px] flex-col px-4 py-3 md:px-6 md:py-4 xl:h-full xl:min-h-0 xl:overflow-hidden ${className}`}>
+      {overview?.isEnvironment && environmentIdentity}
+      {releaseState.kind === 'out-of-sync' && (
+        <p role="alert" className="mb-3 text-sm text-warning-text">{releaseState.description}</p>
+      )}
       <div
         aria-label="当前发布态势"
         className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-2xl border border-edge/10 bg-canvas/75 px-4 py-3 text-xs shadow-[var(--card-shadow)]"
@@ -342,7 +382,7 @@ export function ProjectWorkspace({
               {buildMode === 'stage' ? '候选发布' : '构建后自动上线'}
             </StatusBadge>
           ) : null}
-          {rolloutPolicy?.enabled && candidateBuild ? (
+          {activeRolloutVersion != null && candidateBuild ? (
             <StatusBadge tone="solid" dot>
               灰度中 · {releaseLabel(candidateBuild)}
             </StatusBadge>
@@ -354,7 +394,7 @@ export function ProjectWorkspace({
         </div>
         <div className="flex flex-wrap items-center gap-2">
         {onPublish && <button className="mofu-btn-primary h-11 px-3 sm:h-9" type="button"
-          disabled={pendingAction != null || releaseState.pendingBuilds.length > 0} onClick={onPublish}>
+          disabled={pendingAction != null || releaseState.pendingBuilds.length > 0 || releaseState.productionConsistency === 'conflict'} onClick={onPublish}>
           <PackageOpen size={15} />发布新版本
         </button>}
         {onOpenRollout ? (
@@ -419,7 +459,7 @@ export function ProjectWorkspace({
             </div>
           </header>
 
-          {showHistory ? <BuildHistoryBrowser key={project} offline={offline} project={project} selectedVersion={selectedBuild?.version ?? null} currentVersion={releaseState.productionVersion} currentLabel={productionLabel} onSelectVersion={onSelectVersion} onClose={() => setShowHistory(false)} formatTimestamp={formatTimestamp} /> : recentBuilds.length === 0 && !unresolvedActiveTask ? (
+          {showHistory ? <BuildHistoryBrowser key={project} offline={offline} project={project} selectedVersion={selectedBuild?.version ?? null} currentVersion={releaseState.productionVersion} currentLabel={productionLabel} activeRolloutVersion={activeRolloutVersion} onSelectVersion={onSelectVersion} onClose={() => setShowHistory(false)} formatTimestamp={formatTimestamp} /> : recentBuilds.length === 0 && !unresolvedActiveTask ? (
             <div className="px-5 py-12 text-center">
               <CircleDashed className="mx-auto h-7 w-7 text-ink/25" />
               <p className="mt-3 text-sm font-medium text-ink/65">暂无构建任务</p>
@@ -508,14 +548,14 @@ export function ProjectWorkspace({
                             </span>
                           ) : candidateBuild && build.id === candidateBuild.id ? (
                             <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${selected ? 'bg-panel/15 text-panel' : 'bg-warning/15 text-warning-text'}`}>
-                              {rolloutPolicy?.enabled ? '灰度中' : '候选'}
+                              {build.version === activeRolloutVersion ? '灰度中' : '候选'}
                             </span>
                           ) : null}
                         </span>
                         <span className={`mt-1 block truncate text-xs ${selected ? 'text-panel/80' : 'text-ink-secondary'}`}>
                           {ciTask
-                            ? `${getCiTaskStateLabel(normalizeCiTaskState(ciTask))} · Run #${ciTask.workflowRunId}`
-                            : (isProduction && !gitLab && directSourceLabel(build)) || buildStatusLabel(build, isProduction, offline)}
+                            ? <>{build.status === 'uploaded' && <>{uploadLabel(build, activeRolloutVersion)} · </>}{getCiTaskStateLabel(normalizeCiTaskState(ciTask))} · Run #{ciTask.workflowRunId}</>
+                            : (isProduction && !gitLab && directSourceLabel(build)) || buildStatusLabel(build, isProduction, offline, activeRolloutVersion)}
                         </span>
                         <span className={`mt-0.5 block truncate text-[11px] ${selected ? 'text-panel/70' : 'text-ink-tertiary'}`}>
                           {formatTimestamp(build.createdAt)}{hint ? ` · ${hint}` : ''}
@@ -550,14 +590,14 @@ export function ProjectWorkspace({
                 ciTask={selectedBuildCiTask}
                 productionVersion={releaseState.productionVersion}
                 isRolloutCandidate={Boolean(candidateBuild && selectedBuild.id === candidateBuild.id)}
-                rolloutEnabled={Boolean(rolloutPolicy?.enabled)}
+                activeRolloutVersion={activeRolloutVersion}
                 pending={pendingAction === 'activate'}
                 detailTab={detailTab}
                 artifactCount={artifactCount}
                 direct={direct}
                 analyticsEnabled={analyticsEnabled}
                 onDetailTabChange={setDetailChoice}
-                onActivate={onActivateVersion}
+                onActivate={releaseState.productionConsistency === 'conflict' ? undefined : onActivateVersion}
                 onStageForRollout={onOpenRollout ? (build) => onOpenRollout(build.id) : undefined}
                 formatTimestamp={formatTimestamp}
               />
@@ -787,7 +827,7 @@ function BuildDetailHeader({
   build,
   productionVersion,
   isRolloutCandidate = false,
-  rolloutEnabled = false,
+  activeRolloutVersion,
   pending,
   ciTask,
   detailTab,
@@ -804,7 +844,7 @@ function BuildDetailHeader({
   build: ReleaseBuild;
   productionVersion: number | null;
   isRolloutCandidate?: boolean;
-  rolloutEnabled?: boolean;
+  activeRolloutVersion: number | null;
   pending: boolean;
   ciTask?: CiTask | null;
   detailTab: BuildDetailTab;
@@ -818,7 +858,7 @@ function BuildDetailHeader({
 }) {
   const isProduction = isSameReleaseVersion(build.version, productionVersion);
   const canActivate = isReleaseBuildPublishable(build, isProduction);
-  const isRollback = productionVersion != null && build.version < productionVersion;
+  const action = activationAction(build, productionVersion, isRolloutCandidate);
   const previewUrl = getProjectPreview({
     currentStatus: build.status, currentVersion: build.version, currentVersionUrl: build.versionUrl ?? null,
   }) ? build.versionUrl : null;
@@ -827,9 +867,7 @@ function BuildDetailHeader({
   const commit = gitLab?.commit?.slice(0, 7) || getShortCommit(build);
   const actionLabel = isProduction
     ? offline ? '当前保留版本' : '当前线上版本'
-    : isRollback
-      ? `回滚到 ${releaseLabel(build)}`
-      : `切换到 ${releaseLabel(build)}`;
+    : action.label;
 
   return (
     <section aria-label={`${releaseLabel(build)} 构建详情`} className="shrink-0 overflow-hidden border-b border-edge/20 bg-panel">
@@ -840,7 +878,7 @@ function BuildDetailHeader({
             <span className="hidden h-3 w-px bg-edge/20 sm:block" aria-hidden="true" />
             <h2 className="max-w-full break-all text-xl font-semibold tabular-nums text-ink">{releaseLabel(build)}</h2>
             {releaseHint(build) && <span className="font-mono text-xs text-ink-secondary">{releaseHint(build)}</span>}
-            <BuildStatusBadge build={build} isProduction={isProduction} offline={offline} />
+            <BuildStatusBadge build={build} isProduction={isProduction} offline={offline} activeRolloutVersion={activeRolloutVersion} />
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-ink/70">
             <span>{formatTimestamp(build.createdAt)}</span>
@@ -863,7 +901,7 @@ function BuildDetailHeader({
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:[&>*]:min-h-11">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:[&>*]:min-h-11 lg:justify-end">
           {previewUrl ? (
             <PreviewActions
               project={project}
@@ -872,9 +910,10 @@ function BuildDetailHeader({
               manage
               offline={offline}
               href={previewUrl}
-              className="mofu-btn-ghost h-9 px-3 text-xs"
+              title={isPrivatePreview(previewUrl) ? '仅预览此版本，单次授权打开' : '仅预览此版本'}
+              className="mofu-btn-primary h-9 px-3 text-xs max-sm:flex-1"
             >
-              {isPrivatePreview(previewUrl) ? '私密预览' : '预览版本'}
+              预览此版本
               <ArrowUpRight className="h-4 w-4" />
             </PreviewActions>
           ) : null}
@@ -882,19 +921,20 @@ function BuildDetailHeader({
             <button
               type="button"
               onClick={() => onStageForRollout(build)}
-              className="mofu-btn-ghost h-9 px-3 text-xs"
+              disabled={pending}
+              className="mofu-btn-ghost h-9 border border-edge/20 px-3 text-xs"
             >
               <FlaskConical className="h-3.5 w-3.5" />
-              {isRolloutCandidate ? (rolloutEnabled ? '管理当前灰度' : '继续配置灰度') : '设为灰度候选'}
+              {isRolloutCandidate ? (build.version === activeRolloutVersion ? '管理当前灰度' : '继续配置灰度') : '设为灰度候选'}
             </button>
           ) : null}
           <button
             type="button"
             onClick={() => onActivate?.(build)}
             disabled={!canActivate || !onActivate || pending}
-            className="mofu-btn-primary h-9 px-3 text-xs"
+            className="mofu-btn-ghost min-h-9 max-w-full !whitespace-normal break-all border border-edge/20 px-3 text-xs max-sm:w-full"
           >
-            {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : isRollback ? <RotateCcw className="h-4 w-4" /> : null}
+            {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : action.kind === 'rollback' ? <RotateCcw className="h-4 w-4" /> : null}
             {actionLabel}
           </button>
         </div>
@@ -946,7 +986,9 @@ function isSameReleaseVersion(
     normalizedLeft === normalizedRight;
 }
 
-function BuildStatusBadge({ build, isProduction, offline }: { build: ReleaseBuild; isProduction: boolean; offline: boolean }) {
+function BuildStatusBadge({ build, isProduction, offline, activeRolloutVersion }: {
+  build: ReleaseBuild; isProduction: boolean; offline: boolean; activeRolloutVersion: number | null;
+}) {
   const tone = build.status === 'failed'
     ? 'border-danger/25 bg-danger/10 text-danger-text'
     : build.status === 'pending'
@@ -954,7 +996,7 @@ function BuildStatusBadge({ build, isProduction, offline }: { build: ReleaseBuil
       : 'border-edge/20 bg-ink/[0.04] text-ink/80';
   return (
     <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold ${tone}`}>
-      {buildStatusLabel(build, isProduction, offline)}
+      {buildStatusLabel(build, isProduction, offline, activeRolloutVersion)}
     </span>
   );
 }
@@ -990,9 +1032,9 @@ function directSourceLabel(build: ReleaseBuild) {
   return source === 'console' ? '控制台上传' : source === 'cli' ? 'CLI 发布' : null;
 }
 
-function buildStatusLabel(build: ReleaseBuild, isProduction: boolean, offline: boolean) {
+function buildStatusLabel(build: ReleaseBuild, isProduction: boolean, offline: boolean, activeRolloutVersion: number | null) {
   if (isProduction) return offline ? '已下线' : '线上';
-  if (build.status === 'uploaded') return '可切换';
+  if (build.status === 'uploaded') return uploadLabel(build, activeRolloutVersion);
   if (build.status === 'pending') return '构建中';
   if (build.status === 'deleting') return '待清理';
   if (build.status === 'failed') return '失败';
@@ -1012,7 +1054,8 @@ function getProjectContextSummary(context?: ProjectWorkspaceContext, isEnvironme
   if (context.isLoading) return '项目配置加载中';
   const parts: string[] = [];
   if (context.routingMode) parts.push(`${context.routingMode} 路由`);
-  if (context.accessPolicy) parts.push(context.accessPolicy === 'offline' ? '已下线' : context.accessPolicy === 'passcode' ? '口令访问' : isEnvironment ? '私密环境' : '公开访问');
+  if (isEnvironment) parts.push('私密环境');
+  if (context.accessPolicy) parts.push(context.accessPolicy === 'offline' ? '已下线' : context.accessPolicy === 'passcode' ? '口令访问' : '无需口令');
   if (context.domainCount != null) parts.push(`${context.enabledDomainCount ?? context.domainCount}/${context.domainCount} 域名`);
   if (context.scriptCount != null) parts.push(`${context.enabledScriptCount ?? context.scriptCount}/${context.scriptCount} 脚本`);
   if (context.hasError) parts.push('部分配置不可用');

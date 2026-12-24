@@ -40,6 +40,7 @@ describe('project list site links', () => {
     localStorage.clear();
     show(overview({
       project: 'sora-stg', isEnvironment: true, displayName: 'Sora',
+      recentAnalytics: { days: 7, pageViews: 19, uniqueVisitors: 4, errorCount: 0, daily: [19, 0, 0, 0, 0, 0, 0] },
       liveUrl: 'https://sora-stg.example.org/',
       latestAvailableUrl: 'https://pv-1234567890abcdef12345678.example.org/',
     }));
@@ -49,6 +50,7 @@ describe('project list site links', () => {
       expect(screen.getByRole('button', { name: /预览环境.*Sora/ })).toBeTruthy();
       expect(screen.getByRole('button', { name: /Sora · v8/ })).toBeTruthy();
       expect(screen.queryByText('公开访问')).toBeNull();
+      expect(screen.queryByRole('button', { name: /查看 Sora 的统计|19 浏览/ })).toBeNull();
     }
     localStorage.clear();
   });
@@ -151,3 +153,31 @@ it('marks unavailable analytics separately from measured zeroes in the project l
   expect(screen.queryByText('异常数据不可用')).toBeNull();
   expect(screen.getByTitle(/4 UV.*0 次异常/)).toBeTruthy();
 });
+
+it('takes a first-time visitor directly to the folder upload workflow', () => {
+  const onCreate = vi.fn();
+  render(<ProjectListPage projects={[]} counts={{ all: 0, healthy: 0, attention: 0 }} query="" filter="all" sort="recent" page={1} totalPages={1} matchedCount={0} error={null} pendingProjects={null} hasPendingProjects={false} pinned={[]} onQueryChange={vi.fn()} onFilterChange={vi.fn()} onSortChange={vi.fn()} onPageChange={vi.fn()} onTogglePin={vi.fn()} onOpen={vi.fn()} onAnalytics={vi.fn()} onAllAnalytics={vi.fn()} onRetry={vi.fn()} onCreate={onCreate} repositoryUrl={() => null} renderAvatar={() => null} />);
+  expect(screen.getByRole('heading', { name: '发布第一个站点' })).toBeTruthy();
+  expect(document.body.textContent).toMatch(/index\.html/);
+  expect(document.body.textContent).toContain('发布密钥');
+  fireEvent.click(screen.getByRole('button', { name: '上传构建目录' }));
+  expect(onCreate).toHaveBeenCalledOnce();
+});
+
+it('does not infer public access or private environments from names', () => {
+  show(overview({ project: 'demo-stg', displayName: null, accessPolicy: 'public', isEnvironment: false }));
+  expect(screen.getByText('无需口令')).toBeTruthy();
+  expect(screen.queryByText('公开访问')).toBeNull();
+  expect(screen.queryByText('私密环境')).toBeNull();
+});
+
+it.each([[true, 9, 'Dawn 尚未全量'], [false, 9, 'Dawn 待发布'], [true, 6, 'Dawn 待发布']] as const)(
+  'reports the newest upload separately from the active canary (%s, %s)', (rolloutEnabled, rolloutCandidateVersion, note) => {
+    show(overview({
+      project: 'sora', rolloutEnabled, rolloutCandidateVersion,
+      rolloutCandidateLabel: rolloutCandidateVersion === 9 ? 'Dawn' : 'Mist',
+      lastBuildStatus: 'uploaded', lastBuildVersion: 9, lastBuildLabel: 'Dawn', lastBuildActivatedAt: null,
+    }));
+    expect(screen.getByText(note)).toBeTruthy();
+  },
+);

@@ -1,3 +1,4 @@
+import { uploadLabel } from './release-history';
 import { useState } from 'react';
 import { formError } from '../../i18n/locale';
 import { isGitLabBuild } from '../../utils/gitlab';
@@ -11,13 +12,14 @@ type Props = {
   selectedVersion: number | null;
   currentVersion: number | null;
   currentLabel?: string;
+  activeRolloutVersion?: number | null;
   offline?: boolean;
   onSelectVersion?: (version: number | null, previewId?: string) => void;
   onClose: () => void;
   formatTimestamp: (value: string | null | undefined) => string;
 };
 
-export function BuildHistoryBrowser({ project, selectedVersion, currentVersion, currentLabel, offline = false, onSelectVersion, onClose, formatTimestamp }: Props) {
+export function BuildHistoryBrowser({ project, selectedVersion, currentVersion, currentLabel, activeRolloutVersion, offline = false, onSelectVersion, onClose, formatTimestamp }: Props) {
   const [draft, setDraft] = useState('');
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<ReleaseBuildHistoryStatus>('all');
@@ -54,7 +56,7 @@ export function BuildHistoryBrowser({ project, selectedVersion, currentVersion, 
           {items.map((build) => {
             const selected = selectedVersion === build.version;
             const current = currentVersion === build.version;
-            const label = build.status === 'deleting' ? '待清理' : current ? (offline ? '保留版本' : '当前线上') : build.status === 'failed' ? '失败' : build.status === 'pending' ? '构建中' : '已完成';
+            const label = build.status === 'deleting' ? '待清理' : current ? (offline ? '保留版本' : '当前线上') : build.status === 'failed' ? '失败' : build.status === 'pending' ? '构建中' : uploadLabel(build, activeRolloutVersion);
             const commit = ['commit', 'sha', 'gitCommit'].map((key) => build.buildInfo?.[key]).find((value) => typeof value === 'string');
             const hint = releaseHint(build) ?? (!build.previewId && typeof commit === 'string' ? commit.slice(0, 7) : null);
             return <li key={build.version}><button type="button" onClick={() => isPreviewId(build.previewId)

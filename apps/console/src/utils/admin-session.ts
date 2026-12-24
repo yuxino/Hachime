@@ -93,7 +93,10 @@ export function invalidateAdminSession(expectedToken?: string | null, storage?: 
   }
 
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new Event(ADMIN_SESSION_INVALIDATED_EVENT));
+    // A 401 from an installation with auth disabled needs a fresh mode
+    // check. An explicit lock or a rejected key can go straight to unlock.
+    const reason = expectedToken === undefined ? 'lock' : expectedToken === null ? 'anonymous' : 'expired';
+    window.dispatchEvent(new CustomEvent(ADMIN_SESSION_INVALIDATED_EVENT, { detail: reason }));
   }
 
   return true;
