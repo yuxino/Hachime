@@ -93,3 +93,15 @@ describe('project list site links', () => {
     expect(screen.queryByRole('navigation', { name: '项目分页' })).toBeNull();
   });
 });
+
+it('keeps live links and candidate previews available in grid view and remembers the preference', () => {
+  localStorage.clear();
+  show(overview());
+  fireEvent.click(screen.getByRole('button', { name: '网格视图' }));
+  expect(screen.getByRole('link', { name: /打开线上域名/ })).toHaveProperty('href', 'https://hachime.example.com:8443/');
+  expect(screen.getByRole('link', { name: /打开 Hachime · v8/ })).toHaveProperty('href', 'https://mofu-v8.example.com/');
+  cleanup();
+  show(overview());
+  expect(screen.getByRole('button', { name: '网格视图' }).getAttribute('aria-pressed')).toBe('true');
+  localStorage.clear();
+});

@@ -25,6 +25,8 @@ import type {
   RuntimeConfig,
 } from '../../types';
 import type { BuildDispatchFeedback } from '../../utils/build-dispatch';
+import { isProjectOffline } from '../../utils/project-list-state';
+import { getProjectPreview, getProjectLivePage } from '../../utils/project-preview';
 import { isReleaseBuildPublishable } from '../../utils/release-build';
 import type { ReleaseArtifactManifest } from '../../utils/release-artifact-manifest';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -90,6 +92,8 @@ export type ProjectWorkspaceProps = {
   pendingAction?: ProjectWorkspacePendingAction;
   rolloutPolicy?: ProjectReleasePolicy | null;
   onOpenRollout?: (candidateBuildId?: number) => void;
+  analyticsEnabled?: boolean;
+  onPublish?: () => void;
   onDispatchBuild?: () => void;
   onRefresh?: () => void;
   onSelectVersion?: (version: number | null) => void;
@@ -124,7 +128,10 @@ export function ProjectReleaseHeaderSummary({
     buildMode,
     hasActiveReleaseTask: activeReleaseTask != null,
   });
-  const resolvedLiveUrl = liveUrl || runtime?.liveUrl || overview?.liveUrl || null;
+  const offline = context?.accessPolicy === 'offline' || !!(overview && isProjectOffline(overview));
+  const livePage = !offline && overview && releaseState.productionConsistency !== 'conflict'
+    ? getProjectLivePage({ ...overview, liveUrl: liveUrl || runtime?.liveUrl || overview.liveUrl }) : null;
+  const showOffline = offline && releaseState.kind === 'stable';
   const contextSummary = getProjectContextSummary(context);
 
   return (
@@ -133,29 +140,29 @@ export function ProjectReleaseHeaderSummary({
       className={`hidden min-w-0 flex-1 items-center gap-3 border-l border-edge/15 pl-4 lg:flex ${className}`}
     >
       <div className="flex shrink-0 items-center gap-2.5">
-        <span className="text-xs font-medium text-ink/70">线上</span>
+        <span className="text-xs font-medium text-ink/70">{offline ? '保留版本' : '线上'}</span>
         <span className="font-mono text-base font-semibold tabular-nums text-ink">
           {releaseState.productionVersion == null ? '未上线' : `v${releaseState.productionVersion}`}
         </span>
-        {resolvedLiveUrl ? (
+        {livePage ? (
           <a
-            href={resolvedLiveUrl}
+            href={livePage.href}
             target="_blank"
             rel="noopener"
             // Identify the console origin without sending an admin route or query.
             referrerPolicy="strict-origin"
             className="hidden max-w-32 truncate text-xs font-medium text-ink/70 transition hover:text-ink 2xl:inline"
           >
-            {getDisplayHost(resolvedLiveUrl)}
+            {livePage.domain}
           </a>
         ) : null}
       </div>
 
-      <div className="flex min-w-0 items-start gap-2" role="status" aria-live="polite" title={releaseState.description}>
-        <ReleaseStateIcon kind={releaseState.kind} />
+      <div className="flex min-w-0 items-start gap-2" role="status" aria-live="polite" title={showOffline ? '站点已暂停访问，版本记录仍保留。' : releaseState.description}>
+        {showOffline ? <Ban size={14} className="mt-0.5 shrink-0 text-ink-secondary" /> : <ReleaseStateIcon kind={releaseState.kind} />}
         <span className="min-w-0">
-          <span className="block truncate text-xs font-medium text-ink">{releaseState.title}</span>
-          <span className="hidden truncate text-xs leading-4 text-ink/70 xl:block">{releaseState.description}</span>
+          <span className="block truncate text-xs font-medium text-ink">{showOffline ? '已下线' : releaseState.title}</span>
+          <span className="hidden truncate text-xs leading-4 text-ink/70 2xl:block">{showOffline ? '可在项目设置里恢复访问。' : releaseState.description}</span>
         </span>
       </div>
 
@@ -199,6 +206,8 @@ export function ProjectWorkspace({
   pendingAction = null,
   rolloutPolicy = null,
   onOpenRollout,
+  analyticsEnabled = true,
+  onPublish,
   onDispatchBuild,
   onRefresh,
   onSelectVersion,
@@ -209,7 +218,8 @@ export function ProjectWorkspace({
   formatTimestamp = defaultFormatTimestamp,
   className = '',
 }: ProjectWorkspaceProps) {
-  const [detailTab, setDetailTab] = useState<BuildDetailTab>('process');
+  const offline = !!(overview && isProjectOffline(overview));
+  const [detailChoice, setDetailChoice] = useState<BuildDetailTab | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const releaseState = deriveProjectReleaseState({
     overview,
@@ -222,6 +232,8 @@ export function ProjectWorkspace({
   const selectedBuild = selectedVersion == null
     ? releaseState.orderedBuilds[0] || releaseState.productionBuild || null
     : releaseState.orderedBuilds.find((build) => build.version === selectedVersion) ?? null;
+  const direct = selectedBuild?.deploySource === 'cli' || selectedBuild?.deploySource === 'console'
+    || selectedBuild?.buildInfo?.deploySource === 'cli' || selectedBuild?.buildInfo?.deploySource === 'console';
   const unresolvedActiveTask = activeReleaseTask && !releaseState.orderedBuilds.some((build) => (
     activeReleaseTask.version != null && build.version === activeReleaseTask.version
   ))
@@ -237,6 +249,8 @@ export function ProjectWorkspace({
   const selectedBuildCiTask = selectedBuild == null
     ? null
     : getReleaseCiTaskForVersion(releaseTasks, project, selectedBuild.version);
+  const detailTab = detailChoice === 'telemetry' && analyticsEnabled ? 'telemetry'
+    : detailChoice === 'artifact' || (direct && (!selectedBuildCiTask || detailChoice !== 'process')) ? 'artifact' : 'process';
   const resolvedWorkflowUrl = dispatchFeedback?.workflowUrl || workflowUrl ||
     getBuildText(releaseState.latestDelivery?.buildInfo, ['workflowRunUrl', 'runUrl', 'pipelineUrl']);
   const recentBuilds = releaseState.orderedBuilds;
@@ -282,16 +296,17 @@ export function ProjectWorkspace({
     <section className={`mx-auto flex w-full max-w-[1600px] flex-col px-4 py-3 md:px-6 md:py-4 xl:h-full xl:min-h-0 xl:overflow-hidden ${className}`}>
       <div
         aria-label="当前发布态势"
-        className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-edge/10 bg-canvas/75 px-4 py-3 text-xs shadow-[var(--card-shadow)]"
+        className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-2xl border border-edge/10 bg-canvas/75 px-4 py-3 text-xs shadow-[var(--card-shadow)]"
       >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <span className="inline-flex items-center gap-2 text-ink-secondary">
-            <span className={`h-2 w-2 rounded-full ${releaseState.productionVersion == null ? 'bg-ink/25' : 'bg-success'}`} aria-hidden="true" />
-            线上
+            <span className={`h-2 w-2 rounded-full ${offline || releaseState.productionVersion == null ? 'bg-ink/25' : 'bg-success'}`} aria-hidden="true" />
+            {offline ? '已下线，保留' : '线上'}
             <strong className="rounded-md border border-edge/15 bg-panel px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-ink">
               {releaseState.productionVersion == null ? '未上线' : `v${releaseState.productionVersion}`}
             </strong>
           </span>
+          {offline && <span className="text-ink-secondary">切换版本不会恢复访问。</span>}
           {buildMode ? (
             <StatusBadge tone={buildMode === 'stage' ? 'neutral' : 'warning'}>
               {buildMode === 'stage' ? '候选发布' : '构建后自动上线'}
@@ -307,17 +322,23 @@ export function ProjectWorkspace({
             </StatusBadge>
           ) : null}
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+        {onPublish && <button className="mofu-btn-primary h-11 px-3 sm:h-9" type="button"
+          disabled={pendingAction != null || releaseState.pendingBuilds.length > 0} onClick={onPublish}>
+          <PackageOpen size={15} />发布新版本
+        </button>}
         {onOpenRollout ? (
           <button
             type="button"
             onClick={() => onOpenRollout()}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-edge/15 bg-panel px-3 text-xs font-medium text-ink shadow-[var(--card-shadow)] transition hover:border-edge/25 hover:bg-raised/60"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-edge/15 bg-panel px-3 sm:min-h-9 text-xs font-medium text-ink shadow-[var(--card-shadow)] transition hover:border-edge/25 hover:bg-raised/60"
           >
             <FlaskConical className="h-3.5 w-3.5 text-ink-tertiary" />
             {rolloutPolicy?.enabled ? '管理灰度' : '条件灰度'}
             <ArrowRight className="h-3.5 w-3.5 text-ink-tertiary" />
           </button>
         ) : null}
+        </div>
       </div>
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[308px_minmax(0,1fr)] xl:min-h-0 xl:flex-1 xl:items-stretch">
         <aside
@@ -330,7 +351,7 @@ export function ProjectWorkspace({
               {!showHistory ? <span className="rounded-md bg-ink/[0.06] px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-ink-tertiary" title="当前已读取的构建任务">{taskCount}</span> : null}
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              {releaseState.nextAction.kind !== 'none' ? (
+              {releaseState.nextAction.kind !== 'none' && (releaseState.nextAction.kind !== 'dispatch' || onDispatchBuild) ? (
                 releaseState.nextAction.kind === 'open-workflow' && resolvedWorkflowUrl && !onOpenWorkflow ? (
                   <a
                     href={resolvedWorkflowUrl}
@@ -368,7 +389,7 @@ export function ProjectWorkspace({
             </div>
           </header>
 
-          {showHistory ? <BuildHistoryBrowser key={project} project={project} selectedVersion={selectedBuild?.version ?? null} currentVersion={releaseState.productionVersion} onSelectVersion={onSelectVersion} onClose={() => setShowHistory(false)} formatTimestamp={formatTimestamp} /> : recentBuilds.length === 0 && !unresolvedActiveTask ? (
+          {showHistory ? <BuildHistoryBrowser key={project} offline={offline} project={project} selectedVersion={selectedBuild?.version ?? null} currentVersion={releaseState.productionVersion} onSelectVersion={onSelectVersion} onClose={() => setShowHistory(false)} formatTimestamp={formatTimestamp} /> : recentBuilds.length === 0 && !unresolvedActiveTask ? (
             <div className="px-5 py-12 text-center">
               <CircleDashed className="mx-auto h-7 w-7 text-ink/25" />
               <p className="mt-3 text-sm font-medium text-ink/65">暂无构建任务</p>
@@ -440,7 +461,7 @@ export function ProjectWorkspace({
                         <span className={`h-2.5 w-2.5 rounded-full ring-2 ${
                           selected
                             ? 'bg-panel ring-ink'
-                            : isProduction
+                            : isProduction && !offline
                               ? 'bg-success ring-canvas'
                               : `${timelineDotClass(build.status, isProduction)} ring-canvas`
                         }`} />
@@ -449,8 +470,8 @@ export function ProjectWorkspace({
                         <span className="flex flex-wrap items-center gap-1.5">
                           <span className="font-mono text-sm font-semibold tabular-nums">v{build.version}</span>
                           {isProduction ? (
-                            <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${selected ? 'bg-panel/15 text-panel' : 'bg-success/15 text-success-text'}`}>
-                              线上
+                            <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${selected ? 'bg-panel/15 text-panel' : offline ? 'bg-ink/10 text-ink-secondary' : 'bg-success/15 text-success-text'}`}>
+                              {offline ? '保留' : '线上'}
                             </span>
                           ) : candidateBuild && build.id === candidateBuild.id ? (
                             <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${selected ? 'bg-panel/15 text-panel' : 'bg-warning/15 text-warning-text'}`}>
@@ -461,7 +482,7 @@ export function ProjectWorkspace({
                         <span className={`mt-1 block truncate text-xs ${selected ? 'text-panel/80' : 'text-ink-secondary'}`}>
                           {ciTask
                             ? `${getCiTaskStateLabel(normalizeCiTaskState(ciTask))} · Run #${ciTask.workflowRunId}`
-                            : buildStatusLabel(build, isProduction)}
+                            : (isProduction && directSourceLabel(build)) || buildStatusLabel(build, isProduction, offline)}
                         </span>
                         <span className={`mt-0.5 block truncate text-[11px] ${selected ? 'text-panel/70' : 'text-ink-tertiary'}`}>
                           {formatTimestamp(build.createdAt)}{getShortCommit(build) ? ` · ${getShortCommit(build)}` : ''}
@@ -490,6 +511,7 @@ export function ProjectWorkspace({
           ) : selectedBuild ? (
             <>
               <BuildDetailHeader
+                offline={offline}
                 build={selectedBuild}
                 ciTask={selectedBuildCiTask}
                 productionVersion={releaseState.productionVersion}
@@ -498,7 +520,9 @@ export function ProjectWorkspace({
                 pending={pendingAction === 'activate'}
                 detailTab={detailTab}
                 artifactCount={artifactCount}
-                onDetailTabChange={setDetailTab}
+                direct={direct}
+                analyticsEnabled={analyticsEnabled}
+                onDetailTabChange={setDetailChoice}
                 onActivate={onActivateVersion}
                 onStageForRollout={onOpenRollout ? (build) => onOpenRollout(build.id) : undefined}
                 formatTimestamp={formatTimestamp}
@@ -724,6 +748,7 @@ function ciTaskToneClass(state: ReturnType<typeof normalizeCiTaskState>) {
 }
 
 function BuildDetailHeader({
+  offline,
   build,
   productionVersion,
   isRolloutCandidate = false,
@@ -731,12 +756,15 @@ function BuildDetailHeader({
   pending,
   ciTask,
   detailTab,
+  analyticsEnabled,
+  direct,
   artifactCount,
   onDetailTabChange,
   onActivate,
   onStageForRollout,
   formatTimestamp,
 }: {
+  offline: boolean;
   build: ReleaseBuild;
   productionVersion: number | null;
   isRolloutCandidate?: boolean;
@@ -744,6 +772,8 @@ function BuildDetailHeader({
   pending: boolean;
   ciTask?: CiTask | null;
   detailTab: BuildDetailTab;
+  analyticsEnabled: boolean;
+  direct: boolean;
   artifactCount: number | null;
   onDetailTabChange: (value: BuildDetailTab) => void;
   onActivate?: (build: ReleaseBuild) => void;
@@ -753,11 +783,13 @@ function BuildDetailHeader({
   const isProduction = isSameReleaseVersion(build.version, productionVersion);
   const canActivate = isReleaseBuildPublishable(build, isProduction);
   const isRollback = productionVersion != null && build.version < productionVersion;
-  const previewUrl = build.versionUrl || build.publicUrl || null;
+  const previewUrl = !offline && getProjectPreview({
+    currentStatus: build.status, currentVersion: build.version, currentVersionUrl: build.versionUrl ?? null,
+  }) ? build.versionUrl : null;
   const branch = getBuildText(build.buildInfo, ['branch', 'gitBranch']);
   const commit = getShortCommit(build);
   const actionLabel = isProduction
-    ? '当前线上版本'
+    ? offline ? '当前保留版本' : '当前线上版本'
     : isRollback
       ? `回滚到 v${build.version}`
       : `切换到 v${build.version}`;
@@ -770,10 +802,11 @@ function BuildDetailHeader({
             <p className="text-xs font-medium text-ink/60">选中版本</p>
             <span className="hidden h-3 w-px bg-edge/20 sm:block" aria-hidden="true" />
             <h2 className="text-xl font-semibold tabular-nums text-ink">v{build.version}</h2>
-            <BuildStatusBadge build={build} isProduction={isProduction} />
+            <BuildStatusBadge build={build} isProduction={isProduction} offline={offline} />
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-ink/70">
             <span>{formatTimestamp(build.createdAt)}</span>
+            {direct && <span>{directSourceLabel(build)}</span>}
             {branch ? <span>{branch}</span> : null}
             {commit ? <span className="font-mono">{commit}</span> : null}
             {ciTask ? (
@@ -782,7 +815,7 @@ function BuildDetailHeader({
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:[&>*]:min-h-11">
           {previewUrl ? (
             <a
               href={previewUrl}
@@ -822,18 +855,18 @@ function BuildDetailHeader({
         </p>
       ) : null}
 
-      <div className="border-t border-edge/15 px-3 py-1.5 md:px-4">
-        <SegmentedControl
+      {(!direct || ciTask || analyticsEnabled) && <div className="border-t border-edge/15 px-3 py-1.5 md:px-4">
+        <SegmentedControl<BuildDetailTab>
           aria-label="构建详情视图"
           value={detailTab}
           onChange={onDetailTabChange}
           items={[
-            { value: 'process', label: '构建过程', icon: <Activity className="h-4 w-4" /> },
+            ...(!direct || ciTask ? [{ value: 'process' as const, label: '构建过程', icon: <Activity className="h-4 w-4" /> }] : []),
             { value: 'artifact', label: '构建产物', icon: <PackageOpen className="h-4 w-4" />, count: artifactCount ?? undefined },
-            { value: 'telemetry', label: '版本表现', icon: <BarChart3 className="h-4 w-4" /> },
+            ...(analyticsEnabled ? [{ value: 'telemetry' as const, label: '版本表现', icon: <BarChart3 className="h-4 w-4" /> }] : []),
           ]}
         />
-      </div>
+      </div>}
     </section>
   );
 }
@@ -862,7 +895,7 @@ function isSameReleaseVersion(
     normalizedLeft === normalizedRight;
 }
 
-function BuildStatusBadge({ build, isProduction }: { build: ReleaseBuild; isProduction: boolean }) {
+function BuildStatusBadge({ build, isProduction, offline }: { build: ReleaseBuild; isProduction: boolean; offline: boolean }) {
   const tone = build.status === 'failed'
     ? 'border-danger/25 bg-danger/10 text-danger-text'
     : build.status === 'pending'
@@ -870,7 +903,7 @@ function BuildStatusBadge({ build, isProduction }: { build: ReleaseBuild; isProd
       : 'border-edge/20 bg-ink/[0.04] text-ink/80';
   return (
     <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold ${tone}`}>
-      {buildStatusLabel(build, isProduction)}
+      {buildStatusLabel(build, isProduction, offline)}
     </span>
   );
 }
@@ -900,8 +933,13 @@ function timelineDotClass(status: ReleaseBuild['status'], isProduction: boolean)
   return isProduction ? 'bg-ink' : 'bg-edge/40';
 }
 
-function buildStatusLabel(build: ReleaseBuild, isProduction: boolean) {
-  if (isProduction) return '线上';
+function directSourceLabel(build: ReleaseBuild) {
+  const source = build.deploySource || build.buildInfo?.deploySource;
+  return source === 'console' ? '控制台上传' : source === 'cli' ? 'CLI 发布' : null;
+}
+
+function buildStatusLabel(build: ReleaseBuild, isProduction: boolean, offline: boolean) {
+  if (isProduction) return offline ? '已下线' : '线上';
   if (build.status === 'uploaded') return '可切换';
   if (build.status === 'pending') return '构建中';
   if (build.status === 'failed') return '失败';
@@ -949,14 +987,6 @@ function getBuildText(
     if (typeof value === 'string' && value.trim()) return value.trim();
   }
   return null;
-}
-
-function getDisplayHost(value: string) {
-  try {
-    return new URL(value).host;
-  } catch {
-    return value;
-  }
 }
 
 function defaultFormatTimestamp(value: string | null | undefined) {

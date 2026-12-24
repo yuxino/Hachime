@@ -1,86 +1,87 @@
 <div align="center">
-  <img src="docs/images/logo.png" width="112" alt="Hachime">
+  <img src="docs/images/logo.png" width="96" alt="">
   <h1>Hachime</h1>
-  <p>自托管的前端静态站点发布网关。</p>
+  <p><strong>在自己的服务器上发布静态站点，预览每一版，随时切回上一版。</strong></p>
+  <p><a href="https://hachime.yuxino.cn">官网</a> · <a href="#快速开始">快速开始</a> · <a href="docs/usage.zh-CN.md">使用指南</a> · <a href="docs/deployment.zh-CN.md">部署与升级</a> · <a href="README.en.md">English</a></p>
   <p>
-    <a href="https://github.com/yuxino/Hachime/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/yuxino/Hachime/ci.yml?style=flat&amp;logo=githubactions&amp;logoColor=white&amp;branch=main&amp;event=push&amp;label=CI" alt="main 分支 CI 状态"></a>
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/yuxino/Hachime?style=flat&amp;logo=opensourceinitiative&amp;logoColor=white" alt="MIT 许可证"></a>
-    <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-%3E%3D22.12-555?style=flat&amp;logo=nodedotjs&amp;logoColor=white" alt="Node.js 22.12+"></a>
-    <a href="https://www.npmjs.com/package/hachime"><img src="https://img.shields.io/npm/v/hachime?style=flat&amp;logo=npm&amp;logoColor=white&amp;label=cli" alt="npm 上的 hachime CLI"></a>
+    <a href="https://github.com/yuxino/Hachime/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/yuxino/Hachime/ci.yml?branch=main&amp;label=CI" alt="main 分支 CI 状态"></a>
+    <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A522.12-417e38" alt="Node.js 22.12+"></a>
+    <a href="https://www.npmjs.com/package/hachime"><img src="https://img.shields.io/npm/v/hachime?label=CLI" alt="npm 已发布的 CLI 版本"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-555" alt="MIT 许可证"></a>
   </p>
-  <p><a href="https://hachime.yuxino.cn"><strong>官网</strong></a> · <a href="docs/usage.zh-CN.md">使用指南</a> · <a href="docs/deployment.zh-CN.md">部署说明</a> · <a href="https://github.com/yuxino/Hachime/issues">问题反馈</a></p>
-  <p><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 </div>
 
-Hachime 把构建好的静态站点变成可以随时切换和回滚的线上站点。它用一个 Node.js 进程提供发布网关、Web 控制台和首次启动引导页：上传 `dist/` 后，可以在控制台绑定域名、切换版本、设置访问口令、启用共享脚本并查看访问统计。
+把博客、文档站或单页应用构建成 `dist/`，在浏览器里选中这个目录就能发布。每次上传都有独立的版本地址。你可以把 v2 发给同事预览，让访客继续看 v1，确认后再切换。需要回滚时，旧文件还在，无需重新构建。
 
-首次发布只需要三条命令，不需要准备存储密钥：
+![Hachime 项目工作台，查看各站点的线上版本与发布状态](docs/images/projects.png)
 
-```bash
-npm install -g hachime
-hachime login --api http://localhost:2003/api/v1 --release-token <release-token>
-hachime deploy dist --project demo-site
-```
-
-![Hachime 项目工作台](docs/images/projects.png)
-
-## 主要功能
-
-- **不可变版本**：每次发布生成独立版本和预览地址，支持一键切换、条件灰度与回滚，不必重新上传文件。
-- **域名与访问控制**：按根域名分配项目子域名，也可以绑定自定义域名；每个项目可设为公开、口令访问或下线。
-- **共享脚本库**：在控制台集中管理脚本和参数，按项目启停并选择注入位置，无需重新构建站点。
-- **访问统计**：开启 MySQL 8 后，自动在已托管的 HTML 中注入同源采集脚本，在工作台查看来源、页面、设备与访问路径。
-- **部署工作流友好**：`hachime` 命令行支持本地构建和 npm 分发；云端构建产物通过短期上传地址提交，对象存储凭据只留在服务端。
+控制台和网关由同一个 Node.js 进程提供。默认用 SQLite 和本地磁盘，首次发布无需域名、云存储或 GitHub 账号。Hachime 提供静态文件，站点自己的 API 或服务端渲染需要另行运行。
 
 ## 快速开始
 
-需要 Node.js 22.12 或更高版本。SQLite 使用 `better-sqlite3`，在 Linux 上从源码安装前需要 `python3`、`make` 和 `g++`。
+### 1. 启动网关
+
+使用 Node.js 22.12 或更高版本。已下载源码包时，直接在解压后的工程根目录从 `npm ci` 开始。也可以用 [Docker Compose](docs/deployment.zh-CN.md#使用-docker-compose)。
 
 ```bash
 git clone https://github.com/yuxino/Hachime.git
 cd Hachime
-npm install
+npm ci
 npm run build
 npm start
 ```
 
-打开 `http://localhost:2003`，填入终端打印的一次性 **Setup Token**。首次引导默认使用 SQLite 和本地磁盘，实例数据存放在仓库下的 `data/`。引导结束时会只显示一次管理员密钥、发布密钥和登录命令，请立即妥善保存。
+打开 [localhost:2003](http://localhost:2003)，填入终端的一次性 **Setup Token**。本机体验保留默认存储，根域名留空。初始化后保存两枚只展示一次的密钥。
 
-Docker 方式同样可以从零启动：
+| 密钥 | 什么时候用 |
+| --- | --- |
+| 管理员密钥 | 解锁控制台，查看历史，切换版本，管理域名和访问策略 |
+| 发布密钥 | 在浏览器、CLI 或 CI 中上传构建产物 |
 
-```bash
-git clone https://github.com/yuxino/Hachime.git hachime
-cd hachime/deploy
-docker compose up -d
-docker logs hachime
+### 2. 试发一个页面
+
+还没有构建产物？新建 `demo-site/` 文件夹，保存下面的内容为 `index.html`。
+
+```html
+<!doctype html>
+<meta charset="utf-8">
+<title>Hachime Demo</title>
+<h1>你好，v1</h1>
 ```
 
-打开 `http://localhost:2003` 完成初始化。容器数据保存在 `hachime-data` 卷中。MySQL、HTTPS、备份与升级见[部署说明](docs/deployment.zh-CN.md)。
+在工作台点击 **发布站点**，项目标识填 `demo-site`，选择包含 `index.html` 的文件夹，输入发布密钥并点击 **上传并发布**。首次发布默认公开，请只选准备对外提供的文件。
 
-## 发布第一个站点
+### 3. 看看版本切换
 
-`hachime` CLI 需要 Node.js 20 或更高版本。上面的 `login` 已保存服务端地址和发布密钥；如需在控制台之外管理项目，也可以同时提供管理员密钥。
+把页面里的 v1 改为 v2，从项目页点击 **发布新版本**，再次上传。默认自动上线。对比两个地址就能看到区别。
+
+| 本机地址 | 第二次发布后 |
+| --- | --- |
+| [demo-site.localhost:2003](http://demo-site.localhost:2003) | 跟随线上版本，显示 v2 |
+| [demo-site-v1.localhost:2003](http://demo-site-v1.localhost:2003) | 固定预览 v1 |
+
+在版本时间线上选回 v1，切换后刷新第一个地址。若希望后续版本先预览再上线，可在项目的灰度设置中选择 **开启候选发布**。这项设置不能撤销，试用时可保持默认值。访问本机子域名遇到问题可查[域名与 HTTPS](docs/usage.zh-CN.md#域名与-https)。
+
+## 从终端发布
+
+构建工程时会一起生成 CLI。在仓库根目录另开终端，登录时按提示输入密钥。下面的示例假设 `demo-site/` 就在当前目录。
 
 ```bash
-npm install -g hachime
-hachime login --api http://localhost:2003/api/v1 \
-  --release-token <release-token> \
-  --admin-token <admin-token>
-cd your-site
-hachime deploy dist --project demo-site
+node packages/cli/dist/cli.js login --api http://localhost:2003/api/v1
+node packages/cli/dist/cli.js deploy ./demo-site --project demo-site
+node packages/cli/dist/cli.js versions demo-site
 ```
 
-部署目录必须包含入口 HTML（默认 `index.html`）。普通部署完成后新版本会自动上线；使用 `hachime versions` 查看历史，用 `hachime rollback demo-site <version>` 回到指定版本。也可以不全局安装，直接运行 `npx hachime`。从本仓库构建 CLI 后，把 `hachime` 换成 `node packages/cli/dist/cli.js`。
+习惯全局命令可以安装 [npm 已发布版](https://www.npmjs.com/package/hachime)。它和当前源码独立发布。命令、版本兼容性与 CI 见 [CLI 文档](packages/cli/README.md)。
 
-## 文档
+## 接下来
 
-- **第一次使用**：从上传产物到域名、口令、脚本、统计和 CI，见[使用指南](docs/usage.zh-CN.md)。
-- **部署与运维**：运行环境、数据持久化、MySQL、对象存储、HTTPS、配置、备份和升级，见[部署说明](docs/deployment.zh-CN.md)。
-- **命令行与 CI**：命令参数、环境变量和 GitHub Actions 示例，见 [CLI 文档](packages/cli/README.md)。
-- **实现与安全边界**：请求链路与数据模型见[架构说明](docs/architecture.zh-CN.md)，凭据、口令门禁和安全报告见[安全说明](SECURITY.zh-CN.md)。
+| 我想做什么 | 去哪里看 |
+| --- | --- |
+| 绑定域名、设置口令、分批上线或回滚 | [日常发布与访问控制](docs/usage.zh-CN.md) |
+| 跨站点管理脚本，按项目覆盖参数与注入位置 | [共享脚本](docs/usage.zh-CN.md#共享脚本) |
+| 查看来源、设备和访客路径 | [访问统计](docs/usage.zh-CN.md#访问统计) 需 MySQL 8，默认关闭 |
+| 配置 HTTPS、对象存储、备份和升级 | [部署说明](docs/deployment.zh-CN.md) · [安全边界](SECURITY.zh-CN.md) |
+| 修改控制台、服务端或 CLI | [架构说明](docs/architecture.zh-CN.md) · [提交问题](https://github.com/yuxino/Hachime/issues) |
 
-欢迎通过 [Issues](https://github.com/yuxino/Hachime/issues) 报告问题和改进文档。
-
----
-
-<p align="center"><a href="LICENSE">MIT</a> © 2026 yuxino</p>
+从源码修改后，在根目录运行 `npm run build` 和 `npm run test:smoke`。后者会在独立临时实例中检查初始化、两次发布、回滚、深链接和下线。完整组件测试用 `npm test`。

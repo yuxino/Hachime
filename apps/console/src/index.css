@@ -100,8 +100,7 @@
 
   html {
     @apply antialiased;
-    /* Keep touch scrolling while disabling pinch and double-tap page zoom. */
-    touch-action: pan-x pan-y;
+    touch-action: manipulation;
     scrollbar-width: thin;
     scrollbar-color: rgb(var(--ink) / 0.22) transparent;
   }
@@ -350,15 +349,13 @@
   .mofu-mobile-nav button[aria-current='page'] svg { stroke-width: 2.4; }
   .mofu-mobile-nav button:hover { @apply bg-ink/[0.035] text-ink; }
   .mofu-icon-button { @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-tertiary transition duration-150 hover:bg-ink/[0.06] hover:text-ink active:scale-[0.96] focus-visible:text-ink; }
-  .mofu-project-summary { @apply mb-4 mt-1 grid grid-cols-3 gap-2; }
-  .mofu-project-summary > button { @apply flex min-h-[68px] flex-col items-start justify-between rounded-xl border border-edge/10 bg-canvas/70 px-3.5 py-2.5 text-left transition hover:border-edge/25 hover:bg-raised/70; }
-  .mofu-project-summary > button > span { @apply text-[11px] font-medium text-ink-tertiary; }
-  .mofu-project-summary strong { @apply text-[24px] font-semibold leading-none tabular-nums tracking-[-0.04em] text-ink; }
-  .mofu-project-summary > .mofu-summary-link { @apply col-span-3 min-h-12 flex-row items-center justify-between text-ink-secondary; }
   .mofu-project-list { @apply overflow-hidden rounded-xl border border-edge/10 bg-panel shadow-[var(--card-shadow)]; }
-  .mofu-project-row { @apply relative grid grid-cols-2 gap-3 border-b border-edge/10 px-4 py-3 transition duration-150 last:border-b-0 hover:bg-canvas/75; }
-  .mofu-project-row > button:first-child { @apply col-span-2 pr-20; }
-  .mofu-project-actions { @apply absolute right-2 top-3; }
+  .mofu-project-row { @apply grid min-w-0 gap-2.5 px-4 py-3 transition duration-150 hover:bg-canvas/75 focus-within:bg-canvas/75; }
+  .mofu-project-list .mofu-project-row { @apply border-b border-edge/10 last:border-b-0; }
+  .hachime-project-columns { @apply hidden border-b border-edge/10 bg-canvas/80 px-4 py-2.5 text-xs font-medium text-ink-secondary; }
+  .hachime-project-grid { @apply grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3; }
+  .hachime-project-grid .mofu-project-row { @apply rounded-xl border border-edge/10 bg-panel shadow-[var(--card-shadow)] transition hover:border-edge/25; }
+  .hachime-project-grid .mofu-project-actions { @apply self-end border-t border-edge/10 pt-2; }
   .mofu-project-actions .mofu-icon-button { @apply min-h-9 min-w-9 md:min-h-8 md:min-w-8; }
   .mofu-settings-navigation { @apply border-l border-edge/15 bg-transparent p-0; }
 
@@ -388,11 +385,13 @@
 }
 
 @media (min-width: 768px) {
-  .mofu-project-summary { grid-template-columns: repeat(3,minmax(0,1fr)) minmax(0,1.4fr); }
-  .mofu-project-summary > .mofu-summary-link { grid-column: auto; min-height: 68px; flex-direction: column; align-items: flex-start; justify-content: space-between; }
-  .mofu-project-row { grid-template-columns: minmax(0,1.7fr) minmax(0,1fr) minmax(0,1fr) 196px; align-items: center; gap: 14px; padding-top: 10px; padding-bottom: 10px; }
-  .mofu-project-row > button:first-child { grid-column: auto; padding-right: 0; }
-  .mofu-project-actions { position: static; }
+  .mofu-project-list .mofu-project-row,
+  .hachime-project-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.2fr) minmax(0, 1fr) 168px;
+    align-items: center;
+    gap: 14px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -411,8 +410,16 @@
 @media (max-width: 767px) { .mofu-icon-button { min-width: 44px; min-height: 44px; } }
 
 @media (max-width: 767px) {
-  .mofu-project-row > button:first-child { padding-right: 0; }
-  .mofu-project-actions { position: static; grid-column: 1 / -1; border-top: 1px solid rgb(var(--edge) / .08); padding-top: 8px; }
+  .mofu-project-row { gap: 8px; padding: 14px 14px 6px; }
+  .mofu-project-actions { border-top: 1px solid rgb(var(--edge) / .08); padding-top: 3px; }
+  .mofu-project-production, .mofu-project-delivery {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+  }
+  .mofu-project-row .mofu-project-actions .mofu-icon-button { min-height: 44px; min-width: 44px; }
 }
 
 @layer components {
@@ -676,4 +683,10 @@
 @media (max-width: 599px) {
   .analytics-project-summary-table .analytics-project-change-column { @apply hidden; }
   .analytics-project-summary-table th:first-child { width: 42%; }
+}
+
+.hachime-folder {
+  background-image: radial-gradient(rgb(var(--edge) / .23) 1px, transparent 1px);
+  background-size: 12px 12px;
+  mask-image: radial-gradient(ellipse, black 43%, transparent 76%);
 }

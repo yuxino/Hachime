@@ -122,7 +122,7 @@ export function resolveSqlitePath(dataDir: string): string {
 }
 
 export function getInstanceConfigPath(source: NodeJS.ProcessEnv = process.env): string {
-  const configured = source.MOFU_INSTANCE_CONFIG_PATH?.trim();
+  const configured = source.MOFU_INSTANCE_CONFIG_PATH?.trim() || source.HACHIME_INSTANCE_CONFIG_PATH?.trim();
   if (configured) {
     return resolve(configured);
   }
@@ -137,11 +137,12 @@ export function readPersistedInstanceConfig(
     const raw = fs.readFileSync(configPath, 'utf8');
     const parsed = JSON.parse(raw) as PersistedInstanceConfig;
     if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) {
-      return null;
+      throw new Error('实例配置版本不受支持');
     }
     return parsed;
-  } catch {
-    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw new Error('无法读取实例配置，请检查权限、格式和版本，或从备份恢复。');
   }
 }
 
@@ -152,14 +153,15 @@ export function writePersistedInstanceConfig(
   const configPath = getInstanceConfigPath(source);
   const dir = resolve(configPath, '..');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
+  // Publish a complete file without ever replacing another instance's configuration.
+  const staging = configPath + '.' + randomBytes(8).toString('hex') + '.tmp';
   try {
-    fs.chmodSync(configPath, 0o600);
-  } catch {
-    // ignore on platforms without POSIX chmod
+    fs.writeFileSync(staging, JSON.stringify(config, null, 2) + '\n', {
+      flag: 'wx', mode: 0o600, flush: true,
+    });
+    fs.linkSync(staging, configPath);
+  } finally {
+    fs.rmSync(staging, { force: true });
   }
   return configPath;
 }
@@ -229,7 +231,7 @@ export function buildEnvOverlayFromPersistedConfig(
 let runtimeSetupToken: string | null = null;
 
 export function getOrCreateRuntimeSetupToken(source: NodeJS.ProcessEnv = process.env): string {
-  const configured = source.MOFU_SETUP_TOKEN?.trim();
+  const configured = source.MOFU_SETUP_TOKEN?.trim() || source.HACHIME_SETUP_TOKEN?.trim();
   if (configured) {
     return configured;
   }

@@ -31,7 +31,7 @@ function deriveRootDomainFromHost(host: string) {
 
   const rootDomain = normalizeHost(getReleaseRootDomain());
   // Custom domains use host-only cookies; never infer a public-suffix boundary.
-  return rootDomain && (hostname === rootDomain || hostname.endsWith(`.${rootDomain}`))
+  return rootDomain && rootDomain !== 'localhost' && (hostname === rootDomain || hostname.endsWith(`.${rootDomain}`))
     ? rootDomain
     : '';
 }
@@ -104,7 +104,7 @@ function buildRedirectTarget(target?: string | null, host?: string | null) {
 }
 
 function shouldUseSecureProtocol(hostname: string) {
-  return hostname !== 'localhost' && hostname !== '127.0.0.1';
+  return !isLocalHostname(hostname) && !hostname.endsWith('.localhost');
 }
 
 function resolveCookieDomain(host?: string | null) {
@@ -160,7 +160,7 @@ function parseCookies(cookieHeader?: string) {
   }, Object.create(null) as Record<string, string>);
 }
 
-function shouldProtectProject(project?: string | null, runtimeSettings?: ProjectRuntimeSettings | null) {
+function shouldProtectProject(project?: string | null, runtimeSettings?: Pick<ProjectRuntimeSettings, 'accessPolicy'> | null) {
   const normalizedProject = project?.trim().toLowerCase();
   if (!normalizedProject) {
     return false;

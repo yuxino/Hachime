@@ -112,7 +112,7 @@ export function WorkspaceNavigation({ active, selectedProject, projects, pinnedP
     function onKey(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k'
         && !(event.target instanceof Element && event.target.closest('.monaco-editor'))) {
-        if (document.querySelector('[aria-modal="true"]') && !dialogRef.current) return;
+        if (document.querySelector('[aria-modal="true"], dialog[open]') && !dialogRef.current) return;
         event.preventDefault();
         if (dialogRef.current) { setIsOpen(false); openerRef.current?.focus(); return; }
         openerRef.current = document.activeElement as HTMLElement | null;
@@ -198,7 +198,7 @@ export function WorkspaceNavigation({ active, selectedProject, projects, pinnedP
         ) : null}
         <ThemeToggle variant="segmented" className="w-full" />
         <div className="flex items-center justify-between gap-2 px-1">
-          <p className="min-w-0 truncate font-mono text-[11px] text-ink-tertiary">{domain}</p>
+          <p className="min-w-0 truncate font-mono text-[11px] text-ink-secondary">{domain || (typeof window !== 'undefined' ? window.location.host : '')}</p>
           {onLock ? <button type="button" onClick={onLock} aria-label="锁定工作区" title="锁定工作区" className="mofu-icon-button h-7 w-7"><LockKeyhole className="h-3.5 w-3.5" /></button> : null}
         </div>
       </footer>
@@ -209,6 +209,7 @@ export function WorkspaceNavigation({ active, selectedProject, projects, pinnedP
     </nav> : null}
     {isOpen ? <div className="fixed inset-0 z-[80] flex items-start justify-center bg-black/35 px-4 pt-[14vh] backdrop-blur-[2px]" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="快速跳转" className="w-full max-w-xl overflow-hidden rounded-2xl border border-edge/15 bg-panel shadow-[var(--modal-shadow)]" onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
         if (event.key === 'Escape') { event.preventDefault(); close(); }
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setSelected((value) => Math.max(0, Math.min(items.length - 1, value + (event.key === 'ArrowDown' ? 1 : -1)))); }
         if (event.key === 'Enter' && event.target === inputRef.current && items[selected]) { event.preventDefault(); choose(items[selected].path, items[selected].label); }
@@ -219,12 +220,16 @@ export function WorkspaceNavigation({ active, selectedProject, projects, pinnedP
           else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
         }
       }}>
-        <div className="flex items-center gap-3 border-b border-edge/10 px-4"><Search className="h-4 w-4 text-ink-tertiary" /><input ref={inputRef} value={search} onChange={(event) => { setSearch(event.target.value); setSelected(0); }} placeholder="搜索项目或页面…" aria-label="搜索项目或页面" role="combobox" aria-expanded="true" aria-controls="workspace-results" aria-activedescendant={items[selected] ? `workspace-result-${selected}` : undefined} className="h-14 min-w-0 flex-1 bg-transparent text-[15px] text-ink outline-none placeholder:text-ink-tertiary" /><button type="button" onClick={close} aria-label="关闭快速跳转" className="mofu-icon-button"><X className="h-4 w-4" /></button></div>
+        <div className="flex items-center gap-3 border-b border-edge/10 px-4"><Search className="h-4 w-4 text-ink-tertiary" /><input ref={inputRef} value={search} onChange={(event) => { setSearch(event.target.value); setSelected(0); }} placeholder="搜索项目或页面…" aria-label="搜索项目或页面" role="combobox" aria-expanded="true" aria-controls="workspace-results" aria-activedescendant={items[selected] ? `workspace-result-${selected}` : undefined} className="h-14 min-w-0 flex-1 bg-transparent text-base sm:text-[15px] text-ink outline-none placeholder:text-ink-tertiary" /><button type="button" onClick={close} aria-label="关闭快速跳转" className="mofu-icon-button"><X className="h-4 w-4" /></button></div>
         <div id="workspace-results" role="listbox" aria-label="跳转结果" className="max-h-[45vh] overflow-y-auto p-2">
           {items.map((item, index) => <button key={item.key} id={`workspace-result-${index}`} role="option" aria-selected={selected === index} type="button" onMouseEnter={() => setSelected(index)} onClick={() => choose(item.path, item.label)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${selected === index ? 'bg-raised text-ink' : 'text-ink-secondary'}`}><span className="min-w-0 flex-1"><span className="block text-sm font-medium text-ink">{item.label}</span><span className="mt-0.5 block truncate text-xs text-ink-tertiary">{item.detail}</span></span><ArrowUpRight className={`h-4 w-4 transition ${selected === index ? 'text-ink' : 'text-ink-tertiary/60'}`} /></button>)}
           {!items.length ? <p className="px-3 py-10 text-center text-sm text-ink-secondary">没有匹配的项目或页面。</p> : null}
         </div>
-        <p className="border-t border-edge/10 bg-canvas/60 px-4 py-2.5 text-[11px] text-ink-tertiary">↑ ↓ 选择 <span className="mx-2">·</span> Enter 打开 <span className="mx-2">·</span> Esc 关闭</p>
+        <footer className="flex items-center justify-between gap-2 border-t border-edge/10 bg-canvas/60 px-4 py-2.5 text-xs text-ink-secondary">
+          <span className="hidden sm:block">↑ ↓ 选择 <span className="mx-2">·</span> Enter 打开 <span className="mx-2">·</span> Esc 关闭</span>
+          <span className="min-w-0 truncate font-mono sm:hidden">{domain || window.location.host}</span>
+          {onLock && <button type="button" aria-label="锁定当前会话" onClick={() => { close(); onLock(); }} className="mofu-btn-ghost min-h-11 shrink-0 px-3 xl:hidden"><LockKeyhole size={14} />锁定</button>}
+        </footer>
       </div>
     </div> : null}
   </>;

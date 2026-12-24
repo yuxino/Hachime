@@ -28,9 +28,9 @@ import {
 } from '../src/index.js';
 
 const originalEnv = { ...process.env };
-const EXPECTED_HARDENED_ACTION_SHA = '9f677f76701d7dcbc425c1e85b52d35cf7249403';
+const EXPECTED_HARDENED_ACTION_SHA = '94b362969b09461e4a8e598f4c8cc102705c719b';
 const EXPECTED_HARDENED_ACTION_REFERENCE =
-  `uses: OWNER/Hachime/packages/cli@main`;
+  `uses: yuxino/Hachime/packages/cli@${EXPECTED_HARDENED_ACTION_SHA}`;
 
 afterEach(() => {
   process.env = { ...originalEnv };
@@ -683,6 +683,7 @@ describe('templates', () => {
     const template = renderWorkflowTemplate('out');
     expect(HARDENED_ACTION_SHA).toBe(EXPECTED_HARDENED_ACTION_SHA);
     expect(template.split(EXPECTED_HARDENED_ACTION_REFERENCE)).toHaveLength(4);
+    expect(template).toContain('HACHIME_API_BASE_URL: ${{ vars.HACHIME_API_BASE_URL }}');
     expect(template).toContain('permissions:');
     expect(template).toContain('contents: read');
     expect(template).toContain('concurrency:');
@@ -1062,6 +1063,10 @@ describe('mofu CLI presigned upload & management commands', () => {
 
     try {
       await runReleaseWorkflow(['deploy', './dist', '--project', 'ai-artifact', '--pass', 'on']);
+      const endpoints = fetchMock.mock.calls.map(([url]) => String(url));
+      expect(endpoints.findIndex(url => url.endsWith('/runtime-settings'))).toBeLessThan(
+        endpoints.findIndex(url => url.endsWith('/finalize')),
+      );
       expect(putCalls).toHaveLength(3); // index.html + assets/app.js + meta.json
       expect(reserveBodies[0]?.buildInfo?.deploySource).toBe('cli');
       expect(
@@ -1110,8 +1115,12 @@ describe('mofu CLI presigned upload & management commands', () => {
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
-      if (url.endsWith('/releases/projects/ai-demo/builds/19/activate')) {
-        return new Response(JSON.stringify({ code: 0, data: { id: 19, version: 1 } }), {
+      if (url.endsWith('/releases/projects/ai-demo/rollout-policy')) {
+        return Response.json({ code: 0, data: { stableBuild: { id: 20, version: 2, status: 'active', isCurrent: true } } });
+      }
+      if (url.endsWith('/releases/projects/ai-demo/builds/rollback-previous')) {
+        expect(JSON.parse(String(init?.body))).toEqual({ expectedCurrentBuildId: 20 });
+        return new Response(JSON.stringify({ code: 0, data: { id: 19, version: 1, status: 'active', isCurrent: true } }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -1132,7 +1141,7 @@ describe('mofu CLI presigned upload & management commands', () => {
       await runReleaseWorkflow(['rollback', 'ai-demo']);
       await runReleaseWorkflow(['rm', 'ai-demo', '--force']);
 
-      expect(called).toContain('POST https://mofu-api.example.com/api/v1/releases/projects/ai-demo/builds/19/activate');
+      expect(called).toContain('POST https://mofu-api.example.com/api/v1/releases/projects/ai-demo/builds/rollback-previous');
       expect(called).toContain('DELETE https://mofu-api.example.com/api/v1/releases/projects/ai-demo');
     } finally {
       await fs.rm(tempDir, { recursive: true, force: true });

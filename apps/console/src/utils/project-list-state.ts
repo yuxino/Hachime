@@ -25,7 +25,8 @@ export function isProjectOffline(project: ProjectOverview) {
 export function projectNeedsAttention(project: ProjectOverview) {
   if (isProjectOffline(project)) return false;
   return project.currentVersion == null || project.currentStatus === 'failed' ||
-    project.currentStatus === 'pending' || ['failed', 'pending', 'uploaded'].includes(project.lastBuildStatus || '');
+    project.currentStatus === 'pending' || ['failed', 'pending'].includes(project.lastBuildStatus || '') ||
+    (project.lastBuildStatus === 'uploaded' && !project.lastBuildActivatedAt);
 }
 
 export function sortProjects(projects: readonly ProjectOverview[], sort: ProjectSort) {

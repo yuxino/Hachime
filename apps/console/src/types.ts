@@ -20,7 +20,7 @@ export interface ReleaseBuild {
   createdAt: string;
   activatedAt: string | null;
   isCurrent: boolean;
-  deploySource?: 'github' | 'cli';
+  deploySource?: 'github' | 'cli' | 'console';
   buildInfo?: Record<string, unknown> | null;
 }
 
@@ -149,8 +149,9 @@ export interface ProjectOverview {
   currentStatus: ReleaseBuild['status'] | null;
   lastBuildVersion: number | null;
   lastBuildStatus: ReleaseBuild['status'] | null;
+  lastBuildActivatedAt?: string | null;
   lastBuildAt: string | null;
-  deploySource?: 'github' | 'cli';
+  deploySource?: 'github' | 'cli' | 'console';
   latestAvailableVersion?: number | null;
   latestAvailableUrl?: string | null;
   buildMode?: 'immediate' | 'stage';

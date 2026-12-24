@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectOverview, ReleaseBuild, RuntimeConfig } from '../../types';
 import type { BuildDispatchFeedback } from '../../utils/build-dispatch';
+import { projectNeedsAttention } from '../../utils/project-list-state';
 import { deriveProjectReleaseState } from './release-state';
 
 const NOW = '2026-08-23T10:00:00.000Z';
@@ -68,6 +69,18 @@ function feedback(overrides: Partial<BuildDispatchFeedback> = {}): BuildDispatch
 }
 
 describe('deriveProjectReleaseState', () => {
+  it('keeps an old activated build out of the pending queue after rollback', () => {
+    const current = overview({
+      currentVersion: 1, currentStatus: 'active', lastBuildVersion: 2,
+      lastBuildStatus: 'uploaded', lastBuildActivatedAt: NOW,
+    });
+    expect(projectNeedsAttention(current)).toBe(false);
+    expect(projectNeedsAttention({ ...current, lastBuildActivatedAt: null })).toBe(true);
+    expect(deriveProjectReleaseState({
+      overview: current, runtime: runtime(1), builds: [build(2, 'uploaded', { activatedAt: NOW }), build(1, 'active')],
+    }).kind).toBe('stable');
+  });
+
   it('returns an empty first-release task when no production or builds exist', () => {
     const state = deriveProjectReleaseState({
       overview: overview(),

@@ -1,7 +1,7 @@
 import { getGithubOwner, isGithubIntegrationEnabled } from '../config/github';
 import { Router } from 'express';
-import { reinitializeDataSource } from '../config/database';
-import { getEnvironment, reloadEnvironment } from '../config/env';
+import { initializeSetupDatabase } from '../config/database';
+import { activateSetupEnvironment, getEnvironment, prepareSetupEnvironment } from '../config/env';
 import {
   generateSecureToken,
   STORAGE_PROVIDER_PRESETS,
@@ -29,6 +29,7 @@ function trimOptional(value: unknown): string | undefined {
 
 export function createSetupRouter(): Router {
   const router = Router();
+  let initializing = false;
 
   router.get('/status', (_req, res) => {
     const env = getEnvironment();
@@ -41,6 +42,8 @@ export function createSetupRouter(): Router {
           databaseType: env.database.type,
           storageDriver: env.storage.driver,
           releaseRootDomain: env.releaseRootDomain,
+          analyticsEnabled: env.analyticsEnabled,
+          authGateEnabled: env.authGate.enabled,
           githubOwner: getGithubOwner(),
           githubIntegrationEnabled: isGithubIntegrationEnabled(),
           providers: STORAGE_PROVIDER_PRESETS,
@@ -58,6 +61,11 @@ export function createSetupRouter(): Router {
       return;
     }
 
+    if (initializing) {
+      res.status(409).json(errorResponse('另一个请求正在初始化实例，请稍后刷新。', 409));
+      return;
+    }
+
     const providedSetupToken =
       (typeof req.headers['x-setup-token'] === 'string' ? req.headers['x-setup-token'] : undefined) ||
       trimOptional(req.body?.setupToken);
@@ -67,6 +75,7 @@ export function createSetupRouter(): Router {
       return;
     }
 
+    initializing = true;
     try {
       const body = (req.body || {}) as Record<string, unknown>;
       const adminToken = trimOptional(body.adminToken) || generateSecureToken(24);
@@ -81,6 +90,11 @@ export function createSetupRouter(): Router {
       }
       if (adminToken === releaseToken) {
         res.status(400).json(errorResponse('管理员令牌与发布令牌不能相同', 400));
+        return;
+      }
+
+      if (!/^[\x21-\x7e]+$/.test(adminToken) || !/^[\x21-\x7e]+$/.test(releaseToken)) {
+        res.status(400).json(errorResponse('密钥只能包含可打印的 ASCII 字符，不能含空格。', 400));
         return;
       }
 
@@ -99,10 +113,16 @@ export function createSetupRouter(): Router {
       const adminOrigin = trimOptional(body.adminOrigin) || inferredOrigin;
       const releaseRootDomain = trimOptional(body.releaseRootDomain)?.toLowerCase() || null;
 
+      if (releaseRootDomain && (releaseRootDomain.length > 253 ||
+        releaseRootDomain.split('.').some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))) {
+        res.status(400).json(errorResponse('请填写根域名，例如 example.com，不要包含协议、端口或通配符。', 400));
+        return;
+      }
       if (driver !== 'local') {
         const missing = ['region', 'bucket', 'accessKeyId', 'accessKeySecret', 'publicBaseUrl'].filter(
           (k) => !trimOptional(rawStorage[k]),
         );
+        if (driver === 'cloudflare-r2' && !trimOptional(rawStorage.endpoint)) missing.push('endpoint');
         if (missing.length > 0) {
           res.status(400).json(errorResponse(`对象存储缺少必填项: ${missing.join(', ')}`, 400));
           return;
@@ -118,6 +138,11 @@ export function createSetupRouter(): Router {
         return;
       }
 
+      const port = Number(rawDb.port ?? 3306);
+      if (dbType === 'mysql' && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+        res.status(400).json(errorResponse('MySQL 端口必须是 1 到 65535 之间的整数。', 400));
+        return;
+      }
       const authGatePassword = trimOptional(body.authGatePassword);
       const persisted: PersistedInstanceConfig = {
         version: 1,
@@ -131,7 +156,7 @@ export function createSetupRouter(): Router {
             ? {
                 type: 'mysql',
                 host: trimOptional(rawDb.host) || '127.0.0.1',
-                port: Number(rawDb.port || 3306),
+                port,
                 username: trimOptional(rawDb.username) || '',
                 password: trimOptional(rawDb.password) || '',
                 name: trimOptional(rawDb.name) || 'hachime',
@@ -165,9 +190,11 @@ export function createSetupRouter(): Router {
             },
       };
 
-      writePersistedInstanceConfig(persisted);
-      const nextEnv = reloadEnvironment();
-      await reinitializeDataSource();
+      const nextEnv = prepareSetupEnvironment(persisted);
+      await initializeSetupDatabase(nextEnv, () => {
+        writePersistedInstanceConfig(persisted);
+        activateSetupEnvironment(nextEnv);
+      });
 
       res.json(
         successResponse(
@@ -185,9 +212,13 @@ export function createSetupRouter(): Router {
         ),
       );
     } catch (error) {
-      res
-        .status(400)
-        .json(errorResponse(error instanceof Error ? error.message : '初始化失败', 400));
+      const message = error instanceof Error ? error.message : '';
+      const hint = /^(缺少必需环境变量|数据库迁移未完成|MOFU_|RELEASE_PUBLIC_BASE_URL|DB_|OSS_|AUTH_GATE_)/.test(message)
+        ? message
+        : '无法完成初始化，请检查数据库连接、表结构和数据目录写入权限。';
+      res.status(400).json(errorResponse(hint, 400));
+    } finally {
+      initializing = false;
     }
   });
 

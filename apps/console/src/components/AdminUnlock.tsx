@@ -43,6 +43,7 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
     const attemptedToken = getAdminToken();
     const verificationId = verificationIdRef.current + 1;
     verificationIdRef.current = verificationId;
+    setShowToken(false);
     setState('checking');
     setError(null);
     const deadline = window.setTimeout(() => {
@@ -147,8 +148,13 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
     event.preventDefault();
     setError(null);
 
-    if (!saveAdminToken(token)) {
+    if (!token.trim()) {
       setError('请输入管理员密钥。');
+      return;
+    }
+
+    if (!saveAdminToken(token)) {
+      setError('无法保存管理员密钥，请允许本站使用会话存储后重试。');
       return;
     }
 
@@ -189,19 +195,19 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
           <div className="flex h-[88px] w-[88px] items-center justify-center rounded-[26px] border border-edge/10 bg-panel p-2 shadow-[var(--sheet-shadow)]">
             <img src={mofuAvatar} alt="" width={74} height={74} className="h-[74px] w-[74px] object-contain" />
           </div>
-          <p className="mt-4 font-mono text-[11px] font-medium uppercase tracking-[0.2em] text-ink-tertiary">
-            hachime workspace
+          <p className="mt-4 max-w-full truncate font-mono text-xs tracking-wide text-ink-tertiary">
+            {window.location.host}
           </p>
-          <p className="mt-1.5 text-[26px] font-semibold tracking-[-0.035em] text-ink">解锁 Hachime 控制台</p>
+          <h1 className="mt-1.5 text-[26px] font-semibold tracking-[-0.035em] text-ink">解锁 Hachime 控制台</h1>
           <p className="mt-2 max-w-[320px] text-[13px] leading-5 text-ink-secondary">
-            密钥只保存在当前标签页的会话中，关闭标签页后会自动清除。
+            使用初始化时保存的管理员密钥。发布密钥仅用于上传站点。
           </p>
         </div>
 
         <section className="overflow-hidden rounded-2xl border border-edge/10 bg-panel shadow-[var(--sheet-shadow)]">
           {state === 'unavailable' ? (
             <div className="space-y-4 p-6">
-              <div className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3">
+              <div role="alert" className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3">
                 <p className="text-sm font-medium text-warning-text">暂时无法验证</p>
                 <p className="mt-1 break-words text-sm leading-6 text-warning-text">{error}</p>
               </div>
@@ -235,12 +241,13 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
                     type={showToken ? 'text' : 'password'}
                     name="admin-token"
                     value={token}
-                    onChange={(event) => setToken(event.target.value)}
+                    onChange={(event) => { setToken(event.target.value); setError(null); }}
                     autoComplete="off"
                     autoFocus
                     spellCheck={false}
-                    className="mofu-input min-h-11 py-3 pl-10 pr-12 font-mono text-[13px]"
+                    className="mofu-input min-h-11 py-3 !pl-10 !pr-12 font-mono !text-base sm:!text-sm"
                     placeholder="输入管理员密钥"
+                    aria-invalid={!!error}
                     aria-describedby={error ? 'admin-token-error' : undefined}
                   />
                   <button
@@ -266,6 +273,7 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
                 <span>解锁控制台</span>
                 <ArrowRight className="h-4 w-4 opacity-75" aria-hidden="true" />
               </button>
+              <p className="text-center text-xs leading-5 text-ink-secondary">登录状态随当前标签页关闭而清除。</p>
             </form>
           )}
         </section>

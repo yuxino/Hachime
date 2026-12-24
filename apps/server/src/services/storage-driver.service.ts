@@ -59,13 +59,15 @@ function resolveS3Endpoint(driver: StorageDriverKind, region: string, endpoint: 
   return undefined;
 }
 
-function createS3Client() {
+function createS3Client(forPresign = false) {
   const storage = getEnvironment().storage;
   const endpoint = resolveS3Endpoint(storage.driver, storage.region, storage.endpoint);
   return new S3Client({
     region: storage.region || 'auto',
     endpoint,
     forcePathStyle: storage.driver === 's3',
+    // The uploader supplies the body later. The SDK would otherwise sign CRC32 of zero bytes.
+    requestChecksumCalculation: forPresign ? 'WHEN_REQUIRED' : undefined,
     credentials: {
       accessKeyId: storage.accessKeyId,
       secretAccessKey: storage.accessKeySecret,
@@ -227,7 +229,7 @@ class StorageDriverService {
         });
       }
     } else {
-      const s3 = createS3Client();
+      const s3 = createS3Client(true);
       for (const item of parsedFiles) {
         const command = new PutObjectCommand({
           Bucket: env.storage.bucket,

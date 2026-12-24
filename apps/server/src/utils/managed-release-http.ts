@@ -1,5 +1,7 @@
 import axios, { AxiosRequestConfig, AxiosResponse } from 'axios';
-import { readFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import express from 'express';
 import { getEnvironment } from '../config/env';
 import { resolveLocalObjectPath } from '../services/storage-driver.service';
 
@@ -20,16 +22,22 @@ async function readLocalRelease<T>(url: string, config: AxiosRequestConfig): Pro
   if (!parsed.pathname.startsWith(LOCAL_RELEASE_PREFIX)) return null;
   const relative = decodeURIComponent(parsed.pathname.slice(LOCAL_RELEASE_PREFIX.length));
   const target = resolveLocalObjectPath(env.storage.localRootDir, relative);
-  let content: Buffer;
+  let data: unknown;
   try {
-    content = await readFile(target);
+    if (!(await stat(target)).isFile()) throw new Error('Not a regular file');
+    data = config.responseType === 'stream'
+      ? createReadStream(target)
+      : await readFile(target, config.responseType === 'arraybuffer' ? null : 'utf8');
   } catch {
-    const error = new Error('Local release object not found') as Error & { response?: { status: number } };
-    error.response = { status: 404 };
-    throw error;
+    // Static path candidates and SPA fallbacks use the same 404 contract as HTTP.
+    throw new axios.AxiosError('Local release object not found', 'ERR_BAD_REQUEST',
+      undefined, undefined, { status: 404 } as AxiosResponse);
   }
-  const data = config.responseType === 'text' || config.responseType === undefined ? content.toString('utf8') : content;
-  return { data: data as T, status: 200, statusText: 'OK', headers: {}, config: {} } as AxiosResponse<T>;
+  return {
+    data: data as T, status: 200, statusText: 'OK',
+    headers: { 'content-type': express.static.mime.lookup(target) },
+    config: {},
+  } as AxiosResponse<T>;
 }
 
 export function buildManagedReleaseRequestConfig(

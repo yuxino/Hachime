@@ -221,7 +221,7 @@ export function deriveProjectReleaseState({
   }
 
   if (
-    latestDelivery?.status === 'uploaded' &&
+    latestDelivery?.status === 'uploaded' && !latestDelivery.activatedAt &&
     latestDelivery.version !== production.version
   ) {
     return createState({

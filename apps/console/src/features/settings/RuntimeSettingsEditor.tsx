@@ -12,10 +12,11 @@ const modes = [
   { value: 'static', name: '静态文件', example: '/guide.html → guide.html', detail: '按文件路径访问，适合文档或多页站点。' },
 ] as const;
 
-export function RuntimeSettingsEditor({ settings, busy, disableOffline = false, onSave, onDirtyChange }: {
+export function RuntimeSettingsEditor({ settings, busy, disableOffline = false, disablePasscode = false, onSave, onDirtyChange }: {
   settings: ProjectRuntimeSettings;
   busy: boolean;
   disableOffline?: boolean;
+  disablePasscode?: boolean;
   onSave: (draft: RuntimeDraft) => Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
 }) {
@@ -37,9 +38,9 @@ export function RuntimeSettingsEditor({ settings, busy, disableOffline = false, 
     <header><h2 className="text-xl font-semibold">访问与运行</h2><p className="mt-2 text-sm leading-6 text-ink/70">决定页面如何打开，以及是否需要访问口令。保存后对项目立即生效。</p></header>
     <fieldset><legend className="mb-3 text-sm font-semibold">页面路由</legend><div className="divide-y divide-edge/15 border-y border-edge/15">{modes.map(mode => <label key={mode.value} className="flex cursor-pointer items-start gap-3 py-4"><input type="radio" name="routing-mode" checked={draft.routingMode === mode.value} onChange={() => { setSaved(false); setDraft(current => ({ ...current, routingMode: mode.value })); }} className="mt-1 h-4 w-4 accent-current" disabled={busy} /><span className="flex-1"><span className="text-sm font-medium">{mode.name} <span className="ml-2 font-mono text-xs text-ink/70">{mode.value}</span></span><span className="mt-1 block text-sm text-ink/70">{mode.detail}</span><code className="mt-2 block text-xs text-ink/70">{mode.example}</code></span></label>)}</div></fieldset>
     <fieldset><legend className="mb-3 text-sm font-semibold">访问方式</legend><div className="flex flex-wrap gap-3">{([{ value: 'public', label: '公开访问' }, { value: 'passcode', label: '口令门禁' }, { value: 'offline', label: '已下线' }] as const).map(option => {
-      const optionDisabled = busy || (disableOffline && option.value === 'offline');
+      const optionDisabled = busy || (disablePasscode && option.value === 'passcode') || (disableOffline && option.value === 'offline');
       return <label key={option.value} className={`flex min-h-11 items-center gap-2 rounded-lg border border-edge/20 px-4 text-sm ${optionDisabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer'}`}><input type="radio" name="access-policy" className="accent-current" checked={draft.accessPolicy === option.value} disabled={optionDisabled} onChange={() => { setSaved(false); setDraft(current => ({ ...current, accessPolicy: option.value })); }} />{option.label}</label>;
-    })}</div><p className="mt-2 text-xs leading-5 text-ink/70">{draft.accessPolicy === 'offline' ? '已下线会暂停站点对外访问并返回下线提示，可随时切回公开访问。' : '口令门禁使用已有的访问验证配置，此处不会修改口令。'}</p></fieldset>
+    })}</div><p className="mt-2 text-xs leading-5 text-ink/70">{draft.accessPolicy === 'offline' ? '已下线会暂停站点对外访问并返回下线提示，可随时切回公开访问。' : disablePasscode ? '当前项目无法启用口令。请检查实例口令配置，保留项目 auth 和 404 不支持门禁。' : '口令门禁使用已有的访问验证配置，此处不会修改口令。'}</p></fieldset>
     <details className="border-t border-edge/15 pt-4"><summary className="cursor-pointer py-2 text-sm font-medium">高级设置 · 入口与静态资源</summary><div className="mt-3 space-y-4"><label className="block text-sm font-medium">入口文件<input name="runtime-index-file" value={draft.indexFile} disabled={busy} onChange={event => { setSaved(false); setDraft(current => ({ ...current, indexFile: event.target.value })); }} className="mofu-field mt-2" /></label><label className="block text-sm font-medium">静态资源前缀<textarea name="runtime-asset-prefixes" value={prefixes} disabled={busy} onChange={event => { setSaved(false); setPrefixes(event.target.value); }} rows={4} className="mofu-field mt-2 font-mono text-xs" /><span className="mt-2 block text-xs font-normal leading-5 text-ink/70">每行一个路径。这些路径请求资源文件，不回退到应用入口。</span></label></div></details>
     {error ? <p role="alert" className="text-sm leading-6 text-danger-text">{error}</p> : null}
     <footer className="mofu-save-bar"><p role="status" className="flex-1 text-xs text-ink/70">{dirty ? '有未保存的修改' : saved ? '运行设置已保存' : '已与当前设置同步'}</p><button type="button" className="mofu-btn-ghost" onClick={reset} disabled={!dirty || busy}>还原</button><button type="submit" className="mofu-btn-primary" disabled={!dirty || busy}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}保存设置</button></footer>

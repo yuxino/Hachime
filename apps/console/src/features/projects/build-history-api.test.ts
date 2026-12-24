@@ -14,7 +14,9 @@ describe('build history API contract', () => {
     const controller = new AbortController();
     await getReleaseBuildPage('mofu', { cursor: '76', status: 'ready', query: 'abcd', limit: 25 }, controller.signal);
     expect(fetch.mock.calls[0][0]).toBe('/api/v1/releases/projects/mofu/builds?pagination=cursor&limit=25&beforeVersion=76&status=ready&query=abcd');
-    expect(fetch.mock.calls[0][1].signal).toBe(controller.signal);
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(false);
+    controller.abort();
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
   });
   it('reports legacy array responses instead of pretending all history was loaded', async () => {
     mockPage([]);

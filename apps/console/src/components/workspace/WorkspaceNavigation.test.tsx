@@ -81,3 +81,27 @@ describe('workspace navigation', () => {
     expect(shortcut.textContent).toContain('已下线');
   });
 });
+
+it('can lock the workspace from quick jump on narrow screens', () => {
+  const lock = vi.fn();
+  render(<WorkspaceNavigation active="projects" projects={[]} domain="" mobileVisible onNavigate={vi.fn()} onLock={lock} />);
+  fireEvent.click(screen.getByRole('button', { name: '搜索工作区' }));
+  fireEvent.click(screen.getByRole('button', { name: '锁定当前会话' }));
+  expect(lock).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('does not steal keyboard input from a native publish dialog or the input method editor', () => {
+  const navigate = setup();
+  const modal = document.createElement('dialog');
+  modal.open = true;
+  document.body.append(modal);
+  fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+  expect(screen.queryByRole('combobox')).toBeNull();
+  modal.remove();
+  fireEvent.click(screen.getByRole('button', { name: '搜索工作区' }));
+  const input = screen.getByRole('combobox');
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+  expect(navigate).not.toHaveBeenCalled();
+  expect(screen.getByRole('combobox')).toBe(input);
+});

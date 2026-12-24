@@ -67,18 +67,20 @@ export function BuildArtifactPanel({
       aria-label={`v${build.version} 构建产物`}
       className={`flex min-h-0 flex-col overflow-hidden bg-panel ${className}`}
     >
-      <header className="flex flex-col gap-4 border-b border-edge/15 px-4 py-4 sm:flex-row sm:items-start sm:justify-between md:px-5">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold text-ink">构建产物</h2>
-          <p className="mt-1 text-sm leading-6 text-ink/60">当前选中版本的静态资源；支持浏览完整清单。</p>
-        </div>
+      <header className="flex items-center justify-between gap-2 border-b border-edge/15 px-4 py-2 md:px-5">
+        <h2 className="flex min-w-0 items-center gap-3 text-sm font-semibold text-ink">
+          构建产物
+          {manifest && <span className="text-xs font-normal text-ink/65">
+            {normalizedQuery || kind !== 'all' ? `${matchingFiles.length} 项匹配 / ` : ''}{manifest.files.length} 项资源
+          </span>}
+        </h2>
         {onRefresh ? (
           <button
             type="button"
             onClick={onRefresh}
             disabled={isLoading}
             aria-label="刷新构建产物"
-            className="mofu-btn-ghost h-10 shrink-0 px-3"
+            className="mofu-btn-ghost h-8 shrink-0 px-2 text-xs"
           >
             <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
             刷新
@@ -104,7 +106,7 @@ export function BuildArtifactPanel({
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4">
         {build.ossPrefix ? (
-          <div className="mb-3 flex min-w-0 items-center gap-2 rounded-lg border border-edge/15 bg-canvas px-3 py-2.5 text-xs text-ink/45">
+          <div className="mb-3 flex min-w-0 items-center gap-2 text-xs text-ink/65">
             <HardDrive className="h-4 w-4 shrink-0" />
             <span className="shrink-0">发布位置</span>
             <span className="min-w-0 truncate font-mono text-ink/60" title={build.ossPrefix}>{build.ossPrefix}</span>
@@ -125,8 +127,8 @@ export function BuildArtifactPanel({
               </p>
             ) : null}
 
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <label className="relative block min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="relative block min-w-0 flex-auto basis-full sm:basis-[160px]">
                 <span className="sr-only">筛选版本资源</span>
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink/30" />
                 <input
@@ -137,12 +139,6 @@ export function BuildArtifactPanel({
                   className="h-10 w-full rounded-lg border border-edge/15 bg-canvas pl-9 pr-3 text-sm text-ink outline-none placeholder:text-ink/30 focus:border-edge/35"
                 />
               </label>
-              <p className="shrink-0 text-xs text-ink/40">
-                {normalizedQuery || kind !== 'all' ? `${matchingFiles.length} 项匹配 / ` : ''}{manifest.files.length} 项资源
-              </p>
-            </div>
-
-            <div className="mt-3 flex flex-wrap items-center gap-2">
               <select aria-label="筛选资源类型" value={kind} onChange={(event) => { setKind(event.target.value as ReleaseArtifactFileKind | 'all'); setPage(1); }} className="h-10 rounded-md border border-edge/25 bg-canvas px-2 text-sm text-ink">
                 <option value="all">全部类型</option>
                 {(['html', 'javascript', 'stylesheet', 'image', 'font', 'data', 'worker', 'other'] as const).map((value) => <option key={value} value={value}>{artifactKindLabel(value)}</option>)}
@@ -212,9 +208,9 @@ function ArtifactSummary({
   className?: string;
 }) {
   return (
-    <div className={`min-w-0 border-edge/10 px-4 py-3.5 xl:px-5 ${className}`}>
-      <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink/30">{label}</dt>
-      <dd className={`mt-1.5 truncate text-sm font-medium text-ink/70 ${mono ? 'font-mono' : ''}`} title={value}>{value}</dd>
+    <div className={`min-w-0 border-edge/10 px-4 py-2 xl:px-5 ${className}`}>
+      <dt className="text-xs text-ink/60">{label}</dt>
+      <dd className={`mt-1 truncate text-sm font-medium text-ink/70 ${mono ? 'font-mono' : ''}`} title={value}>{value}</dd>
     </div>
   );
 }

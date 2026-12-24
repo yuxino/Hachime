@@ -9,7 +9,7 @@ const patchedDomPurifyPath = fileURLToPath(import.meta.resolve('dompurify')).rep
 export default defineConfig({
   // Neutral example owner for component tests that assert generated GitHub links.
   define: process.env.VITEST ? { 'import.meta.env.VITE_GITHUB_ORG': JSON.stringify('acme-labs') } : undefined,
-  base: buildPublicBaseUrl ? `${buildPublicBaseUrl.replace(/\/$/, '')}/` : './',
+  base: buildPublicBaseUrl ? `${buildPublicBaseUrl.replace(/\/$/, '')}/` : '/',
   plugins: [
     react(),
     {

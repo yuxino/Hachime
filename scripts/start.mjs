@@ -18,10 +18,10 @@ const env = {
   ...process.env,
   NODE_ENV: process.env.NODE_ENV?.trim() || 'production',
   PORT: process.env.PORT?.trim() || '2003',
-  MOFU_SETUP_ENABLED: process.env.MOFU_SETUP_ENABLED?.trim() || 'true',
-  MOFU_DATA_DIR: process.env.MOFU_DATA_DIR?.trim() || resolve(root, 'data'),
+  MOFU_SETUP_ENABLED: process.env.MOFU_SETUP_ENABLED?.trim() || process.env.HACHIME_SETUP_ENABLED?.trim() || 'true',
+  MOFU_DATA_DIR: process.env.MOFU_DATA_DIR?.trim() || process.env.HACHIME_DATA_DIR?.trim() || resolve(root, 'data'),
   MOFU_CONSOLE_DIST_DIR:
-    process.env.MOFU_CONSOLE_DIST_DIR?.trim() || resolve(root, 'apps/console/dist'),
+    process.env.MOFU_CONSOLE_DIST_DIR?.trim() || process.env.HACHIME_CONSOLE_DIST_DIR?.trim() || resolve(root, 'apps/console/dist'),
 };
 
 const child = spawn(process.execPath, [serverEntry], {

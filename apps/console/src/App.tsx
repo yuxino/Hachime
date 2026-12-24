@@ -141,7 +141,9 @@ import type {
   RolloutPolicyRevisionInput,
   UpdateProjectReleasePolicyInput,
 } from './types';
+import { PublishDialog } from './features/projects/PublishDialog';
 import { ProjectListPage } from './features/projects/ProjectListPage';
+import { getProjectLivePage } from './utils/project-preview';
 import { isProjectOffline, projectNeedsAttention, readProjectListState, sortProjects, type ProjectSort, type ProjectStatusFilter } from './utils/project-list-state';
 import { getProjectListReturnPath, getProjectNavigationState } from './utils/project-navigation';
 import { useProjectShortcuts } from './components/workspace/useProjectShortcuts';
@@ -691,13 +693,18 @@ function App({ adminAuthRequired = true }: AppProps) {
   }, [bootstrapDispatchRecoveries]);
 
   const [, setInstanceSettingsRevision] = useState(0);
+  const [publishTarget, setPublishTarget] = useState<'new' | ProjectOverview | null>(null);
+  const [capabilities, setCapabilities] = useState<{
+    githubIntegrationEnabled?: boolean; analyticsEnabled?: boolean; authGateEnabled?: boolean; storageDriver?: string; databaseType?: string;
+  }>({});
   const [githubOwner, setGithubOwner] = useState<string>(GITHUB_ORG);
   useEffect(() => {
     let active = true;
     fetch((import.meta.env.VITE_API_BASE_URL || '/api/v1') + '/setup/status', { cache: 'no-store' })
-      .then(async (res) => (res.ok ? ((await res.json().catch(() => null)) as { code?: number; data?: { releaseRootDomain?: string | null; githubOwner?: string | null } } | null) : null))
+      .then(async (res) => (res.ok ? ((await res.json().catch(() => null)) as { code?: number; data?: { releaseRootDomain?: string | null; githubOwner?: string | null; githubIntegrationEnabled?: boolean; analyticsEnabled?: boolean; authGateEnabled?: boolean; storageDriver?: string; databaseType?: string } } | null) : null))
       .then((json) => {
         if (!active || !json || json.code !== 0 || !json.data) return;
+        setCapabilities(json.data);
         const domain = typeof json.data.releaseRootDomain === 'string' ? json.data.releaseRootDomain.trim().toLowerCase() : '';
         if (domain && domain !== RELEASE_ROOT_DOMAIN) {
           RELEASE_ROOT_DOMAIN = domain;
@@ -841,6 +848,8 @@ function App({ adminAuthRequired = true }: AppProps) {
   const projectOverviews = projectOverviewsQuery.data ?? EMPTY_PROJECT_OVERVIEWS;
   const selectedProjectOverview =
     projectOverviews.find((item) => item.project === selectedProject) || null;
+  const useDirectPublish = capabilities.githubIntegrationEnabled === false ||
+    selectedProjectOverview?.deploySource === 'cli' || selectedProjectOverview?.deploySource === 'console';
   const ciTasks = ciTasksQuery.data ?? EMPTY_CI_TASKS;
   const selectedVersionCiTasks = selectedVersionCiTasksQuery.data ?? EMPTY_CI_TASKS;
   const cachedScopedCiTasks = selectCiTasksForTarget(ciTasks, ciActivityTarget);
@@ -949,6 +958,12 @@ function App({ adminAuthRequired = true }: AppProps) {
     ...(isVersionDetail && fallbackSelectedBuild == null ? [selectedBuildDetailQuery] : []),
   ]);
   const projectDetailPartialQueries = [
+    {
+      label: '项目概览',
+      isError: projectOverviewsQuery.isError,
+      error: projectOverviewsQuery.error,
+      refetch: () => projectOverviewsQuery.refetch(),
+    },
     {
       label: '项目设置',
       isError: runtimeSettingsQuery.isError,
@@ -1417,7 +1432,6 @@ function App({ adminAuthRequired = true }: AppProps) {
         queryClient.invalidateQueries({ queryKey: ['script-usage-summaries'] }),
         queryClient.invalidateQueries({ queryKey: ['script-project-statuses'] }),
         queryClient.invalidateQueries({ queryKey: ['project-scripts'] }),
-        queryClient.invalidateQueries({ queryKey: ['project-scripts', project] }),
         queryClient.invalidateQueries({ queryKey: ['project-build-detail', project] }),
         queryClient.invalidateQueries({ queryKey: ['ci-tasks'] }),
       ]);
@@ -1468,7 +1482,7 @@ function App({ adminAuthRequired = true }: AppProps) {
 
     const timeoutId = window.setTimeout(() => {
       setError((current) => (current === error ? null : current));
-    }, 5200);
+    }, 12_000);
 
     return () => window.clearTimeout(timeoutId);
   }, [error]);
@@ -2032,7 +2046,7 @@ function App({ adminAuthRequired = true }: AppProps) {
         void refreshProjectData(selectedProject);
         return;
       }
-      if (err instanceof ApiError && isDispatchCorrelationErrorData(err.data)) {
+      if (err instanceof ApiError && (err.outcomeUnknown || isDispatchCorrelationErrorData(err.data))) {
         setBuildDispatchFeedback({
           project: selectedProject,
           workflowUrl: buildRepositoryActionsUrl(selectedProject) || 'https://github.com',
@@ -2557,8 +2571,11 @@ function App({ adminAuthRequired = true }: AppProps) {
   const enabledScriptCount = projectScripts.filter((item) => item.enabled).length;
   const liveDomain =
     runtime?.liveDomain || selectedProjectOverview?.liveDomain || buildProjectDomain(selectedProject);
-  const liveUrl =
-    runtime?.liveUrl || selectedProjectOverview?.liveUrl || buildDomainUrl(liveDomain);
+  const liveUrl = selectedProjectOverview && !isProjectOffline(selectedProjectOverview) && runtimeSettings?.accessPolicy !== 'offline'
+    ? getProjectLivePage({
+      ...selectedProjectOverview,
+      liveUrl: runtime?.liveUrl || selectedProjectOverview.liveUrl || buildDomainUrl(liveDomain),
+    })?.href ?? null : null;
   const currentVersion =
     currentBuild?.version ?? selectedProjectOverview?.currentVersion ?? null;
   const activationIsCandidatePromotion = activationConfirmBuild != null &&
@@ -2624,7 +2641,7 @@ function App({ adminAuthRequired = true }: AppProps) {
   const visibleBootstrapProjectTasks = bootstrapProjectTasks.filter((task) => {
     const state = normalizeCiTaskState(task);
     const needsAttention = state === 'failure' || state === 'cancelled' || state === 'stale';
-    if (projectStatusFilter === 'healthy') return false;
+    if (projectStatusFilter === 'healthy' || projectStatusFilter === 'offline') return false;
     if (projectStatusFilter === 'attention' && !needsAttention) return false;
     if (!normalizedProjectQuery) return true;
     return [task.project, task.displayName || '']
@@ -2633,7 +2650,7 @@ function App({ adminAuthRequired = true }: AppProps) {
       .includes(normalizedProjectQuery);
   });
   const visibleBootstrapDispatchRecoveries = unresolvedBootstrapDispatchRecoveries.filter((recovery) => {
-    if (projectStatusFilter === 'healthy') return false;
+    if (projectStatusFilter === 'healthy' || projectStatusFilter === 'offline') return false;
     if (!normalizedProjectQuery) return true;
     return [recovery.project, recovery.displayName]
       .join(' ')
@@ -2684,7 +2701,7 @@ function App({ adminAuthRequired = true }: AppProps) {
       return true;
     }
 
-    return [project.project, project.displayName || '', project.description || '']
+    return [project.project, project.displayName || '', project.description || '', project.liveDomain || '', project.liveUrl || '']
       .join(' ')
       .toLowerCase()
       .includes(normalizedProjectQuery);
@@ -3132,10 +3149,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                   {isProjectsHome ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        setBootstrapProjectDraft(createEmptyBootstrapProjectDraft());
-                        setIsBootstrapDialogOpen(true);
-                      }}
+                      onClick={() => setPublishTarget('new')}
                       aria-label="新建项目"
                       title="新建项目"
                       className="mofu-btn-primary h-10 px-3.5 sm:px-4"
@@ -3197,7 +3211,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                 />
               ) : null}
 
-              {isProjectsHome ? (
+              {isProjectsHome && (totalProjectCount > 0 || projectQuery) ? (
                 <div className="mt-3 flex items-center gap-3 xl:mt-4">
                   <label className="relative block w-full max-w-xl">
                     <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink/35" />
@@ -3213,8 +3227,9 @@ function App({ adminAuthRequired = true }: AppProps) {
                           setScriptQuery(event.target.value);
                         }
                       }}
+                      aria-label="搜索项目名称、标识、域名或说明"
                       placeholder={headerSearchPlaceholder}
-                      className="w-full rounded-xl border border-edge/15 bg-panel/75 py-2.5 pl-10 pr-10 text-sm text-ink outline-none transition placeholder:text-ink/30 hover:border-edge/25 focus:border-accent/55 focus:bg-panel focus:ring-2 focus:ring-accent/15"
+                      className="w-full rounded-xl border border-edge/15 bg-panel/75 py-2.5 pl-10 pr-10 text-base sm:text-sm text-ink outline-none transition placeholder:text-ink-tertiary hover:border-edge/25 focus:border-accent/55 focus:bg-panel focus:ring-2 focus:ring-accent/15"
                     />
                     {headerSearchValue ? (
                       <button
@@ -3244,7 +3259,17 @@ function App({ adminAuthRequired = true }: AppProps) {
             </header>
 
             <div className="safe-area-bottom min-h-0 flex-1 overflow-visible pb-20 xl:overflow-hidden xl:pb-0">
-              {routeError ? <div className="px-4 py-12 md:px-6"><EmptyPanel icon={<CircleAlert className="h-8 w-8 text-ink/30" />} title={routeError} description="请检查地址，或返回列表选择一个可用的项目或脚本。" action={<button type="button" className="mofu-btn-ghost" onClick={() => navigate(isScriptsView ? '/scripts' : '/projects')}>返回{isScriptsView ? '脚本' : '项目'}列表</button>} /></div> : isAnalyticsView ? (
+              {routeError ? <div className="px-4 py-12 md:px-6"><EmptyPanel icon={<CircleAlert className="h-8 w-8 text-ink/30" />} title={routeError} description="请检查地址，或返回列表选择一个可用的项目或脚本。" action={<button type="button" className="mofu-btn-ghost" onClick={() => navigate(isScriptsView ? '/scripts' : '/projects')}>返回{isScriptsView ? '脚本' : '项目'}列表</button>} /></div> : (isAnalyticsView || isProjectAnalytics) && capabilities.analyticsEnabled === false ? (
+                <div className="px-6 py-16">
+                  <EmptyPanel icon={<PanelsTopLeft className="h-8 w-8 text-ink-tertiary" />}
+                    title="尚未启用访问统计"
+                    description={capabilities.databaseType === 'sqlite'
+                      ? '当前实例使用 SQLite。访问统计需要 MySQL 8 和统计表，站点发布与回滚可正常使用。'
+                      : '请先安装统计表，再设置 ANALYTICS_ENABLED=true 并重启服务。'}
+                    action={<a href="https://github.com/yuxino/Hachime/blob/main/docs/deployment.zh-CN.md" target="_blank" rel="noreferrer" className="mofu-btn-ghost h-10 px-4">查看配置指南 <ArrowUpRight size={15} /></a>}
+                  />
+                </div>
+              ) : isAnalyticsView ? (
                 <section className="overflow-visible xl:h-full xl:overflow-y-auto xl:overscroll-y-contain"><Suspense fallback={<p role="status" className="p-8 text-sm text-ink/45">正在打开统计工作台…</p>}><AnalyticsWorkspace onLock={adminAuthRequired ? () => invalidateAdminSession() : undefined} /></Suspense></section>
               ) : loading ? (
                 activeTab === 'projects' ? (
@@ -3261,9 +3286,12 @@ function App({ adminAuthRequired = true }: AppProps) {
                   <ProjectListPage projects={paginatedProjectOverviews} counts={{ all: totalProjectCount, healthy: healthyProjectCount, attention: attentionProjectCount, offline: offlineProjectCount }}
                     query={projectQuery} filter={projectStatusFilter} sort={projectSort} page={Math.min(projectPage, totalProjectPages)} totalPages={totalProjectPages} matchedCount={filteredProjectOverviews.length}
                     error={projectsHomeLoadError} pinned={projectShortcuts.pinned} onTogglePin={projectShortcuts.togglePin}
+                    onClearFilters={() => updateProjectList({ q: '', page: '1', status: 'all' })}
                     onQueryChange={setProjectQuery} onFilterChange={setProjectStatusFilter} onSortChange={setProjectSort} onPageChange={setProjectPage}
                     onAllAnalytics={() => navigate('/analytics')} onOpen={handleSelectProject} onOpenRollout={(project) => navigateWorkspace(`/projects/${project}/rollout`)} onAnalytics={(project) => navigate(`/analytics?project=${encodeURIComponent(project)}`)}
-                    onRetry={() => void projectOverviewsQuery.refetch()} onCreate={() => setIsBootstrapDialogOpen(true)} repositoryUrl={buildProjectRepositoryUrl}
+                    analyticsEnabled={capabilities.analyticsEnabled}
+                    allProjects={projectOverviews}
+                    onRetry={() => void projectOverviewsQuery.refetch()} onCreate={() => setPublishTarget('new')} repositoryUrl={buildProjectRepositoryUrl}
                     renderAvatar={(project) => <ProjectAvatar project={project.project} displayName={project.displayName} iconUrl={project.iconUrl} size="sm" />}
                     hasPendingProjects={visibleBootstrapDispatchRecoveries.length > 0 || visibleBootstrapProjectTasks.length > 0}
                     pendingProjects={<>
@@ -3427,7 +3455,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                               )}
                             />
                           ) : settingsSection === 'runtime' ? (
-                            runtimeSettings ? <RuntimeSettingsEditor key={selectedProject} settings={runtimeSettings} busy={runtimeActionKey === 'save-runtime'} disableOffline={selectedProject.toLowerCase() === 'mofu'} onDirtyChange={setRuntimeDraftDirty} onSave={handleRuntimeSettingsSave} /> : null
+                            runtimeSettings ? <RuntimeSettingsEditor key={selectedProject} settings={runtimeSettings} busy={runtimeActionKey === 'save-runtime'} disablePasscode={capabilities.authGateEnabled === false || ['auth', '404'].includes(selectedProject.toLowerCase())} disableOffline={selectedProject.toLowerCase() === 'mofu'} onDirtyChange={setRuntimeDraftDirty} onSave={handleRuntimeSettingsSave} /> : null
                           ) : settingsSection === 'release' ? (
                             <>
                               <div className="rounded-xl border border-edge/15 bg-panel px-5 py-4">
@@ -3504,6 +3532,20 @@ function App({ adminAuthRequired = true }: AppProps) {
                   onScroll={projectDetailMainScroll.onScroll}
                   className="flex min-h-0 flex-col overflow-visible xl:h-full xl:overflow-hidden"
                 >
+                  {!projectDetailLoadError && projectDetailPartialErrors.length > 0 && (
+                    <div role="alert" className="mx-4 mt-3 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/25 bg-warning/10 px-4 py-2.5 md:mx-6">
+                      <div className="min-w-0 flex-1 break-words">
+                        <p className="text-sm font-medium text-warning-text">{projectDetailPartialErrors.map(item => item.label).join('、')}加载失败</p>
+                        <p className="mt-0.5 text-xs leading-5 text-ink-secondary">
+                          {projectDetailPartialErrors[0].error instanceof Error ? projectDetailPartialErrors[0].error.message : '已加载的版本仍可查看。'}
+                        </p>
+                      </div>
+                      <button type="button" className="mofu-btn-ghost min-h-10 px-3" disabled={refreshing}
+                        onClick={() => { for (const item of projectDetailPartialErrors) void item.refetch(); }}>
+                        <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />重试失败项
+                      </button>
+                    </div>
+                  )}
                   {projectDetailLoadError ? (
                     <div className="px-4 py-5 md:px-6">
                       <EmptyPanel
@@ -3580,7 +3622,9 @@ function App({ adminAuthRequired = true }: AppProps) {
                               ? 'refresh'
                               : null
                       }
-                      onDispatchBuild={() => {
+                      analyticsEnabled={capabilities.analyticsEnabled}
+                      onPublish={selectedProjectOverview ? () => setPublishTarget(selectedProjectOverview) : undefined}
+                      onDispatchBuild={useDirectPublish ? undefined : () => {
                         setIsBuildDispatchRetryConfirm(false);
                         setIsBuildDispatchConfirmOpen(true);
                       }}
@@ -4199,6 +4243,27 @@ function App({ adminAuthRequired = true }: AppProps) {
           </div>
         </div>
       ) : null}
+      {publishTarget && <PublishDialog
+        project={publishTarget === 'new' ? undefined : publishTarget}
+        projects={projectOverviews}
+        local={capabilities.storageDriver === 'local'}
+        onClose={() => setPublishTarget(null)}
+        onRefresh={project => { void refreshProjectData(project); }}
+        onOpen={(project, version) => {
+          setPublishTarget(null);
+          navigateWorkspace('/projects/' + project + (version ? '/versions/' + version : ''));
+        }}
+        onBootstrap={publishTarget === 'new' && capabilities.githubIntegrationEnabled ? () => {
+          setPublishTarget(null);
+          setBootstrapProjectDraft(createEmptyBootstrapProjectDraft());
+          setIsBootstrapDialogOpen(true);
+        } : undefined}
+        onDispatch={publishTarget !== 'new' && capabilities.githubIntegrationEnabled ? () => {
+          setPublishTarget(null);
+          setIsBuildDispatchRetryConfirm(false);
+          setIsBuildDispatchConfirmOpen(true);
+        } : undefined}
+      />}
       {isBootstrapDialogOpen ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 px-4 py-8"
@@ -4536,7 +4601,7 @@ function App({ adminAuthRequired = true }: AppProps) {
       ) : null}
       {error ? (
         <div className="pointer-events-none fixed inset-x-0 top-4 z-[80] flex justify-center px-4">
-          <div className="pointer-events-auto flex w-full max-w-xl items-start gap-3 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger-text shadow-[var(--toast-shadow)]">
+          <div role="alert" className="pointer-events-auto flex w-full max-w-xl items-start gap-3 rounded-xl border border-danger/30 bg-panel px-4 py-3 text-sm text-danger-text shadow-[var(--toast-shadow)]">
             <div className="min-w-0 flex-1">
               <p className="font-medium">操作失败</p>
               <p className="mt-1 break-words">{error}</p>
@@ -5031,7 +5096,7 @@ function buildDefaultProjectRepositoryUrl(project: string | null | undefined) {
 }
 
 function buildProjectRepositoryUrl(project: string | null | undefined, buildInfo?: Record<string, unknown> | null) {
-  if (buildInfo?.deploySource === 'cli') {
+  if (buildInfo?.deploySource === 'cli' || buildInfo?.deploySource === 'console') {
     return null;
   }
   const repositoryUrl =

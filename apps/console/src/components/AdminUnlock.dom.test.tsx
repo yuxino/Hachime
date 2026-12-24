@@ -258,3 +258,29 @@ describe('AdminUnlock in StrictMode', () => {
   });
 
 });
+
+it('masks the next credential after failed verification and clears the obsolete warning on edit', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => apiResponse(401, { code: 401, data: null })));
+  renderGate(<div>private content</div>);
+  const input = await screen.findByPlaceholderText('输入管理员密钥');
+  fireEvent.change(input, { target: { value: 'bad-admin-token' } });
+  fireEvent.click(screen.getByRole('button', { name: '显示密钥' }));
+  fireEvent.click(screen.getByText('解锁控制台'));
+  expect((await screen.findByRole('alert')).textContent).toContain('管理员密钥无效');
+  const retry = screen.getByPlaceholderText('输入管理员密钥');
+  expect(retry).toHaveProperty('type', 'password');
+  fireEvent.change(retry, { target: { value: 'new' } });
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('distinguishes unavailable session storage from a missing credential', async () => {
+  const fetcher = vi.fn(async () => apiResponse(401, { code: 401, data: null }));
+  vi.stubGlobal('fetch', fetcher);
+  renderGate(<div>private content</div>);
+  const input = await screen.findByPlaceholderText('输入管理员密钥');
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+  fireEvent.change(input, { target: { value: 'valid-admin-token' } });
+  fireEvent.click(screen.getByText('解锁控制台'));
+  expect(screen.getByRole('alert').textContent).toContain('会话存储');
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});

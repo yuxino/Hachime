@@ -2,7 +2,7 @@
 
 **English** · [简体中文](architecture.zh-CN.md)
 
-Hachime is a single Node.js process that combines a static-site gateway with a control plane. The same process also serves the built web console. The [CLI](../packages/cli/README.md) and its composite GitHub Action talk to the control plane; they do not read a database or write to object storage directly.
+Hachime is a single Node.js process that combines a static-site gateway with a control plane. The same process also serves the built web console. The console, [CLI](../packages/cli/README.md) and composite GitHub Action coordinate releases through the API. For remote storage, the uploader can send files straight to the bucket with short-lived URLs. The server owns database writes.
 
 ## Components
 
@@ -20,10 +20,13 @@ flowchart LR
     cli[CLI or CI] --> proxy
     proxy --> server[Hachime process]
     server --> db[(SQLite or MySQL 8)]
-    server --> store[(Local disk or object storage)]
+    server --> local[(Local disk)]
+    server --> bucket[(Remote bucket)]
+    operator -. signed PUT .-> bucket
+    cli -. signed PUT .-> bucket
 ```
 
-The reverse proxy is an operator-supplied component, not part of the Node.js process. It terminates TLS and preserves the hostname used by the gateway.
+The operator supplies a reverse proxy to terminate TLS and preserve the request hostname. A local installation can use HTTP directly.
 
 ## Request path
 
@@ -33,19 +36,28 @@ The reverse proxy is an operator-supplied component, not part of the Node.js pro
 4. **Read and transform HTML.** The server retrieves the selected HTML, applies the project's enabled scripts at their configured positions and, when enabled, injects the analytics collector. Assets are fetched or served without HTML rewriting.
 5. **Return the response.** The server applies release-aware cache headers. Stable HTML is not cached indefinitely, while versioned assets can be cached as immutable.
 
-The control-plane API is separate from the hosted-site request path. Its endpoints authenticate with a Bearer Admin Token or Release Token and apply CORS using the configured management origin. See [`apps/server/docs/api-authentication.md`](../apps/server/docs/api-authentication.md) for endpoint-level details.
+Management and publishing endpoints use separate Bearer tokens. Setup, authorized local uploads and hosted sites use their own access checks. Management endpoints check browser origins against the configured management origin. See [`apps/server/docs/api-authentication.md`](../apps/server/docs/api-authentication.md) for endpoint-level details.
+
+## From upload to rollback
+
+1. **Reserve.** A release token authorizes `POST /api/v1/releases/builds/reserve`. The gateway reserves a version number and records the activation policy for that build.
+2. **Upload.** The client requests upload URLs in batches and sends the files and `meta.json`. A successful transfer alone does not activate a version.
+3. **Finalize.** The client confirms the reserved build. If the response is lost, retry confirmation for the same build. Staged uploads remain available for preview. Immediate builds go live.
+4. **Roll back.** For `hachime rollback demo-site`, the CLI sends the observed live build ID to `POST /api/v1/releases/projects/demo-site/builds/rollback-previous`. Under the project lock, the server rechecks that ID and selects a non-current build by its last activation time. It rejects stale requests, missing history and ambiguous timestamps. Only an explicit version can activate a never-live candidate through the rollback command.
+
+The console distinguishes an unused candidate from a former live build using `activatedAt`. Both can have status `uploaded`. A full switch ends the current conditional rollout. Activating a version changes metadata and preserves files.
 
 ## Release and domain model
 
 - A project is addressed by a lowercase slug. A build record reserves a monotonically increasing version and an object-storage prefix.
-- Uploads finish through a finalize call. A regular build (`immediate`) becomes active when finalized. A staged build remains uploaded as a candidate until activation or promotion. Activating a version changes which record is current; it does not rewrite artifact files.
+- Uploads finish through a finalize call. A regular build (`immediate`) becomes active when finalized. A staged build remains uploaded as a candidate until activation or promotion. Activating a version changes which record is current and leaves artifact files intact.
 - With a release root domain `example.com`, a project is reachable at `demo-site.example.com` and a version at `demo-site-v3.example.com`.
 - A custom-domain binding maps an external hostname to a project. The reverse proxy must route that hostname and preserve its `Host` header.
 - Project settings control runtime routing (`history`, `hash` or `static`), entry file, asset prefixes and access policy. They are applied on the next gateway request without rebuilding artifacts.
 
 ## Data and storage
 
-Persistent application state lives under `MOFU_DATA_DIR`:
+The following paths are relative to `MOFU_DATA_DIR` by default.
 
 | Item | Purpose |
 | --- | --- |
@@ -54,7 +66,7 @@ Persistent application state lives under `MOFU_DATA_DIR`:
 | `releases/` | Local artifact storage. Remote drivers use a bucket or container instead. |
 | Task and category files | Local records for CI task tracking and script categories. |
 
-The storage abstraction supports `local`, `aliyun-oss`, `tencent-cos`, `cloudflare-r2` and `s3`. The server issues short-lived upload instructions to the CLI and keeps storage credentials server-side. Local uploads pass through the server; remote providers can upload directly from the build machine. The instance configuration, database and local files must stay together for a consistent backup.
+The storage abstraction supports `local`, `aliyun-oss`, `tencent-cos`, `cloudflare-r2` and `s3`. By default, the server issues short-lived upload instructions to the CLI and keeps storage credentials server-side. Local uploads pass through the server. Remote providers can upload directly from the build machine. The instance configuration, database and local files must stay together for a consistent backup.
 
 ## Extension points
 

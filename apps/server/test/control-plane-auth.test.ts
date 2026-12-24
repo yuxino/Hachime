@@ -151,8 +151,9 @@ describe('loadEnvironment', () => {
   });
 
   it('uses an absolute local CI task store path and accepts an explicit absolute override', () => {
-    expect(loadEnvironment(buildEnvironment()).ciTaskStorePath).toBe(
-      join(getDataDir(), 'ci-tasks.json'),
+    const env = buildEnvironment();
+    expect(loadEnvironment(env).ciTaskStorePath).toBe(
+      join(getDataDir(env), 'ci-tasks.json'),
     );
     expect(loadEnvironment(buildEnvironment({
       CI_TASK_STORE_PATH: '/srv/mofu-data/custom-ci-tasks.json',
@@ -163,8 +164,8 @@ describe('loadEnvironment', () => {
     expect(() => loadEnvironment(buildEnvironment({
       CI_TASK_STORE_PATH: '/',
     }))).toThrow('CI_TASK_STORE_PATH');
-    expect(loadEnvironment(buildEnvironment()).scriptCategoryStorePath).toBe(
-      join(getDataDir(), 'script-categories.json'),
+    expect(loadEnvironment(env).scriptCategoryStorePath).toBe(
+      join(getDataDir(env), 'script-categories.json'),
     );
     expect(loadEnvironment(buildEnvironment({
       SCRIPT_CATEGORY_STORE_PATH: '/srv/mofu-data/script-categories.json',

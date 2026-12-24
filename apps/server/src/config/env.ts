@@ -6,6 +6,7 @@ import {
   resolveSqlitePath,
   type DatabaseDriverKind,
   type StorageDriverKind,
+  type PersistedInstanceConfig,
 } from './instance-config';
 
 const MIN_ADMIN_TOKEN_LENGTH = 10;
@@ -371,6 +372,15 @@ function buildSetupPlaceholderEnvironment(source: NodeJS.ProcessEnv): AppEnviron
 }
 
 let cachedEnvironment: AppEnvironment | null = null;
+
+export function prepareSetupEnvironment(config: PersistedInstanceConfig): AppEnvironment {
+  const source = applyMofuEnvAliases(applyHachimeEnvAliases(process.env));
+  return loadEnvironment(buildEnvOverlayFromPersistedConfig(config, source));
+}
+
+export function activateSetupEnvironment(environment: AppEnvironment): void {
+  cachedEnvironment = environment;
+}
 
 export function reloadEnvironment(rawSource: NodeJS.ProcessEnv = process.env): AppEnvironment {
   const source = applyMofuEnvAliases(applyHachimeEnvAliases(rawSource));

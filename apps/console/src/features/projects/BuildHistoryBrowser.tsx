@@ -7,12 +7,13 @@ type Props = {
   project: string;
   selectedVersion: number | null;
   currentVersion: number | null;
+  offline?: boolean;
   onSelectVersion?: (version: number | null) => void;
   onClose: () => void;
   formatTimestamp: (value: string | null | undefined) => string;
 };
 
-export function BuildHistoryBrowser({ project, selectedVersion, currentVersion, onSelectVersion, onClose, formatTimestamp }: Props) {
+export function BuildHistoryBrowser({ project, selectedVersion, currentVersion, offline = false, onSelectVersion, onClose, formatTimestamp }: Props) {
   const [draft, setDraft] = useState('');
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<ReleaseBuildHistoryStatus>('all');
@@ -36,7 +37,7 @@ export function BuildHistoryBrowser({ project, selectedVersion, currentVersion, 
         <select aria-label="筛选历史构建状态" value={status} onChange={(event) => setStatus(event.target.value as ReleaseBuildHistoryStatus)} className="h-10 w-full rounded-md border border-edge/25 bg-canvas px-2 text-sm text-ink">
           <option value="all">全部状态</option><option value="ready">已完成</option><option value="pending">构建中</option><option value="failed">失败</option>
         </select>
-        {currentVersion != null ? <button type="button" onClick={() => onSelectVersion?.(currentVersion)} className="text-xs text-ink/65 underline underline-offset-4">定位当前线上 v{currentVersion}</button> : null}
+        {currentVersion != null ? <button type="button" onClick={() => onSelectVersion?.(currentVersion)} className="text-xs text-ink/65 underline underline-offset-4">定位{offline ? '保留版本' : '当前线上'} v{currentVersion}</button> : null}
       </div>
       <div className="max-h-[60vh] min-h-0 flex-1 overflow-y-auto overscroll-contain lg:max-h-[calc(100vh-280px)] xl:max-h-none">
         {history.error ? <div role="alert" className="border-b border-edge/15 px-3 py-3 text-xs leading-5 text-danger-text">
@@ -49,7 +50,7 @@ export function BuildHistoryBrowser({ project, selectedVersion, currentVersion, 
           {items.map((build) => {
             const selected = selectedVersion === build.version;
             const current = currentVersion === build.version;
-            const label = current ? '当前线上' : build.status === 'failed' ? '失败' : build.status === 'pending' ? '构建中' : '已完成';
+            const label = current ? (offline ? '保留版本' : '当前线上') : build.status === 'failed' ? '失败' : build.status === 'pending' ? '构建中' : '已完成';
             const commit = ['commit', 'sha', 'gitCommit'].map((key) => build.buildInfo?.[key]).find((value) => typeof value === 'string');
             return <li key={build.version}><button type="button" onClick={() => onSelectVersion?.(build.version)} aria-pressed={selected} className={`flex min-h-16 w-full items-center justify-between gap-2 px-4 py-3 text-left ${selected ? 'bg-ink text-canvas' : 'text-ink hover:bg-ink/[0.04]'}`}>
               <span className="min-w-0"><span className="text-sm font-semibold">v{build.version} <span className={`ml-1 text-xs font-normal ${!selected && build.status === 'failed' ? 'text-danger-text' : 'opacity-70'}`}>{label}</span></span><span className="mt-1 block truncate text-xs opacity-65">{formatTimestamp(build.createdAt)}{typeof commit === 'string' ? ` · ${commit.slice(0, 7)}` : ''}</span></span>

@@ -24,7 +24,10 @@ it('keeps page counts distinct from all matching browsers and encodes filters wi
   const params = new URL(url, 'https://test.example').searchParams;
   expect(params.get('search')).toBe('/essays/a b'); expect(params.get('activity')).toBe('download');
   expect(params.get('offset')).toBe('25'); expect(params.has('project')).toBe(false);
-  expect(options.signal).toBe(controller.signal); expect(options.cache).toBe('no-store');
+  expect(options.signal?.aborted).toBe(false);
+  controller.abort();
+  expect(options.signal?.aborted).toBe(true);
+  expect(options.cache).toBe('no-store');
 });
 
 it.each([

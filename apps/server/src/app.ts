@@ -6,6 +6,7 @@ import { AppDataSource, ensureDataSourceInitialized } from './config/database';
 import { getEnvironment } from './config/env';
 import { getOrCreateRuntimeSetupToken } from './config/instance-config';
 import { getReleaseRootDomain } from './config/release';
+import { extractHostname } from './utils/project';
 import { ReleaseStateConflictError } from './config/release-state';
 import { DispatchCorrelationError } from './utils/github-workflow';
 import { createControlPlaneAuth } from './middleware/control-plane-auth';
@@ -26,13 +27,13 @@ export const app = express();
 // X-Forwarded-For chain from right to left, so client-supplied entries before the real peer
 // cannot create a fresh rate-limit identity.
 app.set('trust proxy', 'loopback');
-const initialEnvironment = getEnvironment();
+
 
 app.use(
   createCorsMiddleware({
-    adminOrigin: initialEnvironment.adminOrigin,
-    rootDomain: getReleaseRootDomain(),
-    development: initialEnvironment.nodeEnv !== 'production',
+    get adminOrigin() { return getEnvironment().adminOrigin; },
+    get rootDomain() { return getReleaseRootDomain(); },
+    get development() { return getEnvironment().nodeEnv !== 'production'; },
     isBoundHost: async (hostname) => {
       if (getEnvironment().setupRequired) return false;
       return Boolean(await domainBindingService.resolveProjectByHost(hostname));
@@ -41,9 +42,7 @@ app.use(
 );
 
 const readinessHandler = createReadinessHandler(async () => {
-  if (getEnvironment().setupRequired) {
-    return;
-  }
+  if (getEnvironment().setupRequired) return 'setup_required';
   await ensureDataSourceInitialized();
   await AppDataSource.query('SELECT 1');
 });
@@ -71,6 +70,10 @@ app.get('/__local-releases/*', (req, res) => {
       'Cache-Control',
       isEntry ? 'no-store' : 'public, max-age=31536000, immutable',
     );
+    // A raw artifact may share an origin with the console. Only the gateway
+    // should run a site's scripts in a document.
+    res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.sendFile(targetPath);
   } catch {
     res.sendStatus(400);
@@ -88,6 +91,10 @@ app.use(
   }),
 );
 
+// A signed file is always bytes, even when its media type is application/json.
+app.put('/api/v1/releases/builds/:id/local-upload', express.raw({
+  type: () => true, limit: '50mb',
+}));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -104,24 +111,22 @@ app.use('/api/v1', routes);
 function isConsoleHostRequest(req: Request): boolean {
   const env = getEnvironment();
   if (env.setupRequired) return true;
-  const host = (req.get('host') || '').toLowerCase();
-  const hostname = host.split(':')[0];
+  const hostname = extractHostname(req.get('host'));
   try {
     const adminHostname = new URL(env.adminOrigin).hostname.toLowerCase();
     if (hostname === adminHostname) return true;
   } catch {
     // ignore malformed origin
   }
-  const rootDomain = env.releaseRootDomain;
-  if (!rootDomain) return true;
-  if (hostname === rootDomain || hostname === 'localhost' || hostname === '127.0.0.1' || /^\d+\.\d+\.\d+\.\d+$/.test(hostname)) {
+  const rootDomain = getReleaseRootDomain();
+  if (hostname === rootDomain || hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || /^\d+\.\d+\.\d+\.\d+$/.test(hostname)) {
     return true;
   }
   return false;
 }
 
 function resolveConsoleDistDir(): string | null {
-  const configured = process.env.MOFU_CONSOLE_DIST_DIR?.trim();
+  const configured = process.env.MOFU_CONSOLE_DIST_DIR?.trim() || process.env.HACHIME_CONSOLE_DIST_DIR?.trim();
   const candidates = configured
     ? [path.resolve(configured)]
     : [
@@ -172,6 +177,13 @@ app.use('/', routes);
 
 // 全局错误处理中间件
 app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+  const bodyError = (err as Error & { type?: string }).type;
+  if (bodyError === 'entity.too.large' || bodyError === 'entity.parse.failed') {
+    const large = bodyError === 'entity.too.large';
+    const status = large ? 413 : 400;
+    res.status(status).json(errorResponse(large ? '提交内容过大，请缩减内容后重试。' : '请求格式有误，请检查 JSON 格式。', status));
+    return;
+  }
   if (err instanceof ReleaseStateConflictError) {
     res.status(err.statusCode).json(errorResponse(err.message, err.statusCode));
     return;

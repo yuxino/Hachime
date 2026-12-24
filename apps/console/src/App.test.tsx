@@ -157,6 +157,9 @@ describe('App admin session controls', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.activeElement).toBe(placeholderButton);
+    fireEvent.click(within(screen.getByRole('group', { name: '筛选项目状态' })).getByRole('button', { name: /已下线/ }));
+    expect(screen.queryByRole('heading', { name: 'Whale' })).toBeNull();
+    expect(await screen.findByRole('button', { name: '清除筛选' })).toBeTruthy();
   });
 
   it('keeps an accepted bootstrap run visible and blocks duplicate creation when tracking was not saved', async () => {
@@ -173,6 +176,9 @@ describe('App admin session controls', () => {
     }) as typeof window.setInterval);
     const fetchMock = vi.fn().mockImplementation((input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith('/setup/status')) {
+        return Promise.resolve(Response.json({ code: 0, data: { githubIntegrationEnabled: true, githubOwner: 'acme-labs' } }));
+      }
       if (url.endsWith('/bootstrap/projects') && init?.method === 'POST') {
         return Promise.resolve(new Response(JSON.stringify({
           code: 500,
@@ -206,8 +212,9 @@ describe('App admin session controls', () => {
       </QueryClientProvider>,
     );
 
-    await screen.findByText('还没有项目');
+    await screen.findByText('发布第一个站点');
     fireEvent.click(screen.getByRole('button', { name: '新建项目' }));
+    fireEvent.click(await screen.findByRole('button', { name: '从 GitHub 模板创建' }));
     fireEvent.change(screen.getByRole('textbox', { name: '项目名' }), {
       target: { value: 'whale' },
     });
@@ -260,6 +267,7 @@ describe('App admin session controls', () => {
     visibilitySpy.mockReturnValue('visible');
 
     fireEvent.click(screen.getByRole('button', { name: '新建项目' }));
+    fireEvent.click(await screen.findByRole('button', { name: '从 GitHub 模板创建' }));
     fireEvent.change(screen.getByRole('textbox', { name: '项目名' }), {
       target: { value: 'whale' },
     });
@@ -1140,6 +1148,41 @@ describe('App history and draft navigation', () => {
     render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
     return router;
   }
+
+  it('retries only the failed resource without losing the project workspace', async () => {
+    const routes = mockProjectRoutes([project('Preview')]);
+    let attempts = 0;
+    vi.stubGlobal('fetch', vi.fn((input: string | URL | Request) => {
+      if (String(input).endsWith('/runtime-settings') && attempts++ === 0) {
+        return Promise.resolve(Response.json({ code: 503, message: '设置服务暂时不可用' }, { status: 503 }));
+      }
+      return routes(input);
+    }));
+    mount(['/projects/preview']);
+    const retry = await screen.findByRole('button', { name: '重试失败项' });
+    expect(screen.getByText(/项目设置加载失败/)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '版本时间线' })).toBeTruthy();
+    const before = routes.mock.calls.filter(([path]) => String(path).endsWith('/builds?limit=10')).length;
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole('button', { name: '重试失败项' })).toBeNull());
+    expect(attempts).toBe(2);
+    expect(routes.mock.calls.filter(([path]) => String(path).endsWith('/builds?limit=10'))).toHaveLength(before);
+  });
+
+  it('finds a project by hostname and clears all filters in one navigation', async () => {
+    mockProjectRoutes([project('Preview', { liveUrl: 'https://docs.example.com/' }), project('Other')]);
+    const search = '?q=docs.example&status=attention&sort=name';
+    const router = mount(['/projects' + search]);
+    expect(await screen.findByRole('button', { name: '打开项目 Preview' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '打开项目 Other' })).toBeNull();
+    fireEvent.click(within(screen.getByRole('group', { name: '筛选项目状态' })).getByRole('button', { name: /已下线/ }));
+    const clear = await screen.findByRole('button', { name: '清除筛选' });
+    const filtered = router.state.location.search;
+    fireEvent.click(clear);
+    await waitFor(() => expect(router.state.location.search).toBe('?sort=name'));
+    fireEvent.click(screen.getByText('模拟系统返回'));
+    await waitFor(() => expect(router.state.location.search).toBe(filtered));
+  });
 
   it.each(['模拟系统返回', '返回项目列表'])('restores the shared project query, status, sort and page with %s', async (returnAction) => {
     const projects = Array.from({ length: 12 }, (_, index) => project(`Preview ${String(index + 1).padStart(2, '0')}`));

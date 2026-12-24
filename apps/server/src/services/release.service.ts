@@ -1,4 +1,4 @@
-import { In, Repository } from 'typeorm';
+import { In, IsNull, Not, Repository } from 'typeorm';
 import { AppDataSource, ensureDataSourceInitialized } from '../config/database';
 import {
   assertManagedReleasePrefix,
@@ -12,6 +12,7 @@ import {
 } from '../config/release';
 import { getEnvironment } from '../config/env';
 import {
+  ReleaseStateConflictError,
   classifyActivateTransition,
   classifyFailTransition,
   classifyFinalizeTransition,
@@ -96,7 +97,7 @@ function shouldRefreshStoredIconUrl(release: BuildRelease): boolean {
   }
 }
 
-function buildDomainPayload(project: string, version: number) {
+export function buildDomainPayload(project: string, version: number) {
   const liveDomain = buildProjectDomain(project);
   const versionDomain = buildVersionDomain(project, version);
 
@@ -116,7 +117,7 @@ function normalizePresentationStatus(release: Pick<BuildRelease, 'status' | 'isC
   return release.status;
 }
 
-export type ProjectDeploySource = 'github' | 'cli';
+export type ProjectDeploySource = 'github' | 'cli' | 'console';
 
 export function resolveDeploySource(
   buildInfo: Record<string, unknown> | null | undefined,
@@ -124,6 +125,7 @@ export function resolveDeploySource(
   if (!buildInfo || typeof buildInfo !== 'object') {
     return 'github';
   }
+  if (buildInfo.deploySource === 'console') return 'console';
   if (buildInfo.deploySource === 'cli') {
     return 'cli';
   }
@@ -182,6 +184,7 @@ type ProjectOverview = {
   iconUrl: string | null;
   lastBuildVersion: number | null;
   lastBuildStatus: BuildReleaseStatus | null;
+  lastBuildActivatedAt: Date | null;
   lastBuildAt: Date | null;
   deploySource: ProjectDeploySource;
 };
@@ -370,7 +373,17 @@ export class ReleaseService {
     }
   }
 
-  async activateBuild(project: string, id: number): Promise<BuildRelease> {
+  activateBuild(project: string, id: number): Promise<BuildRelease> {
+    return this.switchBuild(project, { id });
+  }
+
+  rollbackPrevious(project: string, expectedCurrentBuildId: number): Promise<BuildRelease> {
+    return this.switchBuild(project, { expectedCurrentBuildId });
+  }
+
+  private async switchBuild(
+    project: string, target: { id: number } | { expectedCurrentBuildId: number },
+  ): Promise<BuildRelease> {
     const normalizedProject = normalizeProject(project);
     await ensureDataSourceInitialized();
 
@@ -386,16 +399,36 @@ export class ReleaseService {
         queryRunner.manager,
       );
       const repository = queryRunner.manager.getRepository(BuildRelease);
-      const release = await repository.findOne({
-        where: {
-          id,
-          project: normalizedProject,
-        },
-        ...getPessimisticWriteLockOption(queryRunner.manager),
-      });
-
-      if (!release) {
-        throw new Error(`未找到项目 ${normalizedProject} 的构建记录: ${id}`);
+      const lock = getPessimisticWriteLockOption(queryRunner.manager);
+      let release: BuildRelease;
+      if ('expectedCurrentBuildId' in target) {
+        // "uploaded" also includes never-live staged builds. Resolve the target
+        // inside the project lock so a concurrent deployment cannot be undone.
+        const current = await repository.findOne({
+          where: { project: normalizedProject, isCurrent: true, status: 'active' }, ...lock,
+        });
+        if (!current || current.id !== target.expectedCurrentBuildId) {
+          throw new ReleaseStateConflictError('线上版本已变化，请刷新版本列表后再回滚。');
+        }
+        const history = await repository.find({
+          where: {
+            project: normalizedProject, isCurrent: false, status: In(['uploaded', 'active']),
+            activatedAt: Not(IsNull()),
+          },
+          order: { activatedAt: 'DESC', id: 'DESC' }, take: 2, ...lock,
+        });
+        if (!history.length) throw new ReleaseStateConflictError('没有可回滚的历史上线版本。');
+        // Legacy MySQL schemas store activation timestamps at second precision.
+        if (history[1] && history[0].activatedAt!.getTime() === history[1].activatedAt!.getTime()) {
+          throw new ReleaseStateConflictError('多个版本的上线时间相同，请明确指定回滚版本。');
+        }
+        release = history[0];
+      } else {
+        const selected = await repository.findOne({
+          where: { project: normalizedProject, id: target.id }, ...lock,
+        });
+        if (!selected) throw new ReleaseStateConflictError('未找到该项目的目标版本，请刷新版本列表。');
+        release = selected;
       }
 
       if (classifyActivateTransition(release) === 'idempotent') {
@@ -611,6 +644,7 @@ export class ReleaseService {
             : null,
           lastBuildVersion: lastRelease?.version ?? null,
           lastBuildStatus: lastRelease?.status ?? null,
+          lastBuildActivatedAt: lastRelease?.activatedAt ?? null,
           lastBuildAt: lastRelease?.createdAt ?? null,
           deploySource: resolveDeploySource(
             currentReleaseWithMeta?.buildInfo ?? lastRelease?.buildInfo,

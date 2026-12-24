@@ -7,6 +7,20 @@ export function readEnvValue(env: NodeJS.ProcessEnv, name: string): string {
   return env[`HACHIME_${name}`]?.trim() || env[`MOFU_${name}`]?.trim() || '';
 }
 
+export function normalizeApiBaseUrl(input: string): string {
+  let url: URL;
+  try {
+    url = new URL(input.trim());
+  } catch {
+    throw new Error('请输入 Hachime 的完整 API 地址，例如 http://localhost:2003/api/v1');
+  }
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new Error('API 地址仅支持 HTTP(S)，不能包含凭证、参数或片段');
+  }
+  if (url.pathname === '/') url.pathname = '/api/v1';
+  return url.href.replace(/\/+$/, '');
+}
+
 export function getCliConfigPath(env: NodeJS.ProcessEnv = process.env): string {
   const customPath = readEnvValue(env, 'CONFIG_PATH');
   if (customPath) {

@@ -1,0 +1,117 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest';
+import { confirmRelease, deployFolder, prepareFolder, UnconfirmedRelease } from './browser-deploy';
+
+function input(path: string, text = 'test') {
+  return Object.defineProperty(new File([text], path.split('/').pop()!), 'webkitRelativePath', { value: 'dist/' + path });
+}
+const folder = () => prepareFolder([input('index.html'), input('assets/main.js'), input('config.json')]);
+const ok = (data: unknown) => Response.json({ code: 0, data });
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('keeps site paths, excludes private files and checks the entry before reserving', () => {
+  const files = ['index.html', '.env', 'nested/.git/config', 'node_modules/bin', '.well-known/security.txt', 'assets/好.js'];
+  const result = prepareFolder(files.map(name => input(name)));
+  expect(result).toMatchObject({ name: 'dist', skipped: 3, bytes: 12 });
+  expect(result.files.map(f => f.path)).toEqual(['index.html', '.well-known/security.txt', 'assets/好.js']);
+  expect(() => prepareFolder([input('src/main.ts')])).toThrow('缺少入口');
+  expect(() => prepareFolder([input('index.html'), input('index.html')])).toThrow('重复');
+  expect(() => prepareFolder([input('meta.json')])).toThrow('meta.json');
+  expect(prepareFolder([input('404.html')], '404.html').files).toHaveLength(1);
+  const huge = Object.defineProperty(input('index.html'), 'size', { value: 51 * 1024 * 1024 });
+  expect(() => prepareFolder([huge], 'index.html', true)).toThrow('50 MB');
+});
+
+function service(mode?: 'failure' | 'lost') {
+  const events: string[] = [];
+  const requests = vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method === 'PUT') {
+      events.push(url);
+      return new Response('', { status: mode === 'failure' && url.endsWith('.js') ? 500 : 200 });
+    }
+    const action = url.split('/').pop()!;
+    events.push(action);
+    if (action === 'reserve') return ok({ id: 17, version: 3, project: 'demo', status: 'pending' });
+    if (action === 'upload-urls') {
+      const { files } = JSON.parse(String(init.body));
+      return ok({ buildId: 17, urls: files.map(({ path, contentType }: { path: string; contentType: string }) =>
+        ({ path, url: 'https://storage.test/' + path, headers: { 'Content-Type': contentType } })) });
+    }
+    if (action === 'finalize' && mode === 'lost') {
+      mode = undefined;
+      throw new TypeError('network');
+    }
+    return ok({ id: 17, version: 3, status: 'active' });
+  });
+  vi.stubGlobal('fetch', requests);
+  return { events, requests };
+}
+
+it('only sends the release credential to the API, signs batches and uploads a manifest', async () => {
+  const { requests, events } = service();
+  const progress = vi.fn();
+  const files = [input('index.html'), ...Array.from({ length: 100 }, (_, i) => input('assets/' + i + '.mjs'))];
+  await expect(deployFolder('demo', prepareFolder(files), 'release-key', progress)).resolves.toMatchObject({ version: 3 });
+  expect(events.filter(e => e === 'upload-urls')).toHaveLength(2);
+  expect(events.at(-1)).toBe('finalize');
+  expect(events).toContain('https://storage.test/meta.json');
+  expect(progress).toHaveBeenLastCalledWith(102, 102);
+  for (const [url, init] of requests.mock.calls) {
+    expect(init.credentials).toBe('omit');
+    expect(init.redirect).toBe('error');
+    const headers = new Headers(init.headers);
+    expect(headers.get('Authorization')).toBe(init.method === 'PUT' ? null : 'Bearer release-key');
+    if (url.endsWith('.mjs')) expect(headers.get('Content-Type')).toBe('application/javascript');
+  }
+});
+
+it('reports an incomplete upload without making it current', async () => {
+  const { events } = service('failure');
+  await expect(deployFolder('demo', folder(), 'key', vi.fn())).rejects.toThrow('assets/main.js');
+  expect(events.at(-1)).toBe('fail');
+  expect(events).not.toContain('finalize');
+});
+
+it('confirms the same version after losing the finalize response', async () => {
+  const { events } = service('lost');
+  await expect(deployFolder('demo', folder(), 'key', vi.fn())).rejects.toBeInstanceOf(UnconfirmedRelease);
+  await expect(confirmRelease(17, 3, 'key', 3)).resolves.toMatchObject({ id: 17, version: 3 });
+  expect(events.slice(-2)).toEqual(['finalize', 'finalize']);
+  expect(events.filter(e => e === 'reserve')).toHaveLength(1);
+  expect(events).not.toContain('fail');
+});
+
+it('uses the same request key after losing a reservation response', async () => {
+  const { requests, events } = service();
+  requests.mockRejectedValueOnce(new TypeError('network'));
+  await expect(deployFolder('demo', folder(), 'key', vi.fn())).resolves.toMatchObject({ id: 17 });
+  const reserves = requests.mock.calls.filter(([url]) => url.endsWith('/reserve'));
+  expect(reserves).toHaveLength(2);
+  expect(JSON.parse(String(reserves[0][1].body)).requestKey).toBe(JSON.parse(String(reserves[1][1].body)).requestKey);
+  expect(events.filter(e => e === 'finalize')).toHaveLength(1);
+});
+
+it('fails before any upload if the server reserved a different project', async () => {
+  const { requests, events } = service();
+  requests.mockResolvedValueOnce(ok({ id: 11, project: 'different', version: 1, status: 'pending' }));
+  await expect(deployFolder('demo', folder(), 'key', vi.fn())).rejects.toThrow('预留');
+  expect(events).toEqual([]);
+});
+
+it('preserves the version ID and shows an actionable message on auth failure during re-confirmation', async () => {
+  const { requests } = service();
+  requests.mockResolvedValueOnce(Response.json({ code: 401 }, { status: 401 }));
+  await expect(confirmRelease(17, 3, 'bad', 3)).rejects.toMatchObject({
+    version: 3, buildId: 17, message: expect.stringContaining('发布密钥'),
+  });
+});
+
+it('does not send a partial batch when the storage service returns duplicate paths', async () => {
+  const { requests, events } = service();
+  const signed = { path: 'index.html', url: 'https://storage.test/index.html', headers: {} };
+  requests.mockResolvedValueOnce(ok({ id: 17, version: 3, project: 'demo', status: 'pending' }))
+    .mockResolvedValueOnce(ok({ buildId: 17, urls: [signed, signed] }));
+  await expect(deployFolder('demo', folder(), 'key', vi.fn())).rejects.toThrow('上传地址');
+  expect(events).toEqual(['fail']);
+});

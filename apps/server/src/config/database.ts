@@ -83,7 +83,7 @@ export function isSqliteDataSource(dataSource: DataSource = AppDataSource): bool
   return type === 'better-sqlite3' || type === 'sqlite';
 }
 
-async function validateRequiredSchema(dataSource: DataSource): Promise<void> {
+async function validateRequiredSchema(dataSource: DataSource, environment = getEnvironment()): Promise<void> {
   if (isSqliteDataSource(dataSource)) {
     for (const metadata of dataSource.entityMetadatas) {
       for (const column of metadata.columns) {
@@ -98,7 +98,6 @@ async function validateRequiredSchema(dataSource: DataSource): Promise<void> {
     return;
   }
 
-  const environment = getEnvironment();
   if (environment.analyticsEnabled) {
     await assertAnalyticsSchema(dataSource);
     await assertAnalyticsDashboardSchema(dataSource);
@@ -136,14 +135,23 @@ async function validateRequiredSchema(dataSource: DataSource): Promise<void> {
   }
 }
 
-export async function reinitializeDataSource(): Promise<DataSource> {
-  if (AppDataSource.isInitialized) {
-    await AppDataSource.destroy().catch(() => undefined);
+// Keep the running instance in setup mode until both the database and config are ready.
+export async function initializeSetupDatabase(environment: AppEnvironment, commit: () => void) {
+  const candidate = createDataSource(environment);
+  try {
+    await candidate.initialize();
+    await validateRequiredSchema(candidate, environment);
+    commit();
+  } catch (error) {
+    if (candidate.isInitialized) await candidate.destroy().catch(() => undefined);
+    throw error;
   }
-  reservationSchemaValidated = false;
+
+  const previous = AppDataSource;
+  AppDataSource = candidate;
   initializationPromise = null;
-  AppDataSource = createDataSource(getEnvironment());
-  return ensureDataSourceInitialized();
+  reservationSchemaValidated = true;
+  if (previous.isInitialized) await previous.destroy().catch(() => undefined);
 }
 
 export function ensureDataSourceInitialized(): Promise<DataSource> {

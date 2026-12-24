@@ -1,112 +1,94 @@
-# hachime
+# Hachime CLI
 
-[Hachime](https://github.com/yuxino/Hachime) 的命令行工具，用于把前端静态站点发布到自托管的 Hachime 网关。上传构建产物不需要存储密钥。
+[官网](https://hachime.yuxino.cn) · [项目源码](https://github.com/yuxino/Hachime) · [使用指南](https://github.com/yuxino/Hachime/blob/main/docs/usage.zh-CN.md) · [English guide](https://github.com/yuxino/Hachime/blob/main/docs/usage.md)
 
-需要 Node.js 20 或更高版本。安装：
+用 `hachime` 把静态文件部署到自己的 Hachime 实例。默认由网关签发临时上传地址，发布机无需配置对象存储密钥。网关和浏览器控制台需要[单独部署](https://github.com/yuxino/Hachime/blob/main/docs/deployment.zh-CN.md)。
+
+## 选择版本
+
+- **npm 已发布版**需要 Node.js 20 或更高版本。运行 `npm install -g hachime`，用 `hachime --help` 查看该版本支持的参数。
+- **与当前工程配套的 CLI** 随根目录的 `npm ci` 和 `npm run build` 生成。使用 Node.js 22.12 或更高版本构建。直接运行 `node packages/cli/dist/cli.js --help` 即可，后续示例中的 `hachime` 可替换为 `node /绝对路径/Hachime/packages/cli/dist/cli.js`。
+
+下文描述当前源码。自动回滚和发布中断恢复需要匹配的实现，npm 版和网关可以独立升级。
+
+## 登录与首次发布
+
+先启动网关并完成初始化。打开本地交互终端，运行 `hachime login`，按提示填写 API 地址及密钥。当前源码也可以直接指定地址，输入密钥时终端不回显。
 
 ```bash
-npm install -g hachime
-# 或临时运行
-npx hachime --help
+hachime login --api http://localhost:2003/api/v1
 ```
 
-## 快速开始
+上传产物需要**发布密钥**。查看历史、回滚或设置访问策略需要**管理员密钥**。登录会把配置写入 `~/.hachime/config.json`，支持 POSIX 权限的系统会将文件设为 `0600`。密钥以明文保存在本机，避免同步或提交该文件。切换实例地址后需重新提供对应密钥。
 
-先在服务端完成首次初始化，取得 Release Token。若还需要用命令行管理项目，再保存 Admin Token。
+进入站点项目目录，构建并上传。首次发布默认公开。
 
 ```bash
-hachime login --api http://localhost:2003/api/v1 --release-token <release-token>
-cd your-site
 npm run build
 hachime deploy dist --project demo-site
-```
-
-API 地址要包含 `/api/v1`。`hachime login` 不带参数时进入交互模式，把配置保存到 `~/.hachime/config.json`（在支持 POSIX 权限的系统上仅属主可访问）。配置只应保存在自己的机器或可信 CI 环境中。
-
-## 命令
-
-| 命令 | 用途 |
-| --- | --- |
-| `hachime deploy [dir]` | 构建后上传目录；默认依次使用 `dist/` 或当前目录中包含 `index.html` 的目录。 |
-| `hachime ls` | 列出项目、线上版本、来源和访问状态。 |
-| `hachime versions [project]` | 查看项目最近的构建版本。 |
-| `hachime rollback [project] [version]` | 切换回历史版本；省略版本时选择一个可用的非当前版本。 |
-| `hachime pass [project] <on\|off\|offline>` | 切换口令访问、公开访问或下线。 |
-| `hachime rm [project] [--force]` | 删除项目及关联文件。交互模式可输入项目名确认，非交互必须加 `--force`。 |
-| `hachime init [--dir dist]` | 生成发布工作流和 `package.json` 的 `release` 脚本。 |
-| `hachime reserve` / `release` / `fail-pending` | 供分步 CI 流程使用的兼容命令。 |
-
-运行 `hachime --help` 查看内置帮助。所有示例里的 `<release-token>` 等尖括号内容都要替换成你自己的值，不要把真实令牌写进脚本或提交到仓库。
-
-### deploy 常用选项
-
-```bash
-hachime deploy dist --project demo-site              # 上传现有构建产物
-hachime deploy --build --project demo-site --dir dist # 先预留版本，再构建并上传
-hachime deploy dist --project demo-site --pass on     # 上传后设置口令访问
-```
-
-- `--project <name>`（`-p`）：明确指定项目名。省略时依次参考项目目录中的 `.hachime.json`、`GITHUB_REPOSITORY`、`package.json` 包名和当前目录名。自动化场景建议总是传入。
-- `--dir <path>`（`-d`）或位置参数：指定产物目录。相对路径以当前工作目录解析。
-- `--build`（`-b`）：调用项目的 `npm run build`，并传入 `BUILD_VERSION`、`RELEASE_PROJECT`、`BUILD_PUBLIC_BASE_URL`。适用于需要在构建时写入最终公开地址的站点。
-- `--pass <on|off|offline>`：上传成功后更新访问策略；需要管理员密钥。
-- `--no-index-check`：跳过 `index.html` 存在性检查；只有项目另有入口配置或特殊结构时使用。
-
-`deploy` 和普通只读项目历史只需要 Release Token。`rollback`、`pass`、`rm` 和 `deploy --pass` 需要 Admin Token。两个令牌在服务端不能相同，也不能互换。
-
-### 升级与回滚
-
-```bash
-hachime ls
 hachime versions demo-site
-hachime rollback demo-site 12   # 指定版本号
-hachime rollback demo-site      # 自动选择历史版本
 ```
 
-每次部署产生不可变版本，回滚只改变线上版本指向，不重新上传文件。建议先访问指定版本的预览地址确认无误再切换。`hachime rm demo-site` 会永久删除项目及其产物；在 CI 等非交互环境中必须明确加 `--force`。
+`versions` 用 `*` 标记当前线上版本，时间使用 UTC。`uploaded` 既可能是待验收的候选，也可能是切换下来的旧版本。请看「未上线」或「曾上线」标记，并先打开对应预览链接。
 
-## 配置与优先级
+## 部署选项
 
-命令行参数优先于环境变量，环境变量优先于 `~/.hachime/config.json`。可用的环境变量：
-
-| 变量 | 用途 |
+| 用法 | 行为 |
 | --- | --- |
-| `HACHIME_API_BASE_URL` 或 `HACHIME_API_URL` | Hachime API 根地址，包含 `/api/v1`。 |
-| `HACHIME_RELEASE_TOKEN` | 发布密钥，至少需要用于 `deploy`。 |
-| `HACHIME_ADMIN_TOKEN` | 管理密钥，用于 `ls`、`versions`、`rollback`、`pass`、`rm`。 |
-| `HACHIME_CONFIG_PATH` | 覆盖默认的 `~/.hachime/config.json` 路径。 |
+| `hachime deploy dist --project demo-site` | 上传已有构建目录。默认需要 `index.html`，根目录的 `meta.json` 留给发布清单。 |
+| `hachime deploy --build --dir out -p demo-site` | 先预留版本，再执行 `npm run build` 并上传 `out/`。构建进程可读取 `BUILD_VERSION`、`RELEASE_PROJECT`、`BUILD_PUBLIC_BASE_URL`。 |
+| `--project` 或 `-p` | 指定小写项目名。省略时依次参考 `.hachime.json` 的 `project`、`GITHUB_REPOSITORY`、`package.json` 的名称和当前目录名。自动化中请明确传入。 |
+| `--dir` 或 `-d` | 指定产物目录，路径相对当前工作目录解析。也可以直接用位置参数。 |
+| `--no-index-check` | 跳过 `index.html` 检查，适用于已经配置其他入口的项目。 |
+| `--pass on`、`--pass off`、`--pass offline` | 需要两枚密钥。`on` 和 `offline` 在上传后、确认前应用，`off` 在确认成功后应用。策略覆盖整个项目，包括旧版本。 |
 
-兼容旧的 `MOFU_*` 名称；同一个变量同时设置时，CLI 优先读取 `HACHIME_*`。注意这与**服务端**相反：服务端优先读取 `MOFU_*`。环境变量或命令行传入的令牌不会写回配置文件。如果出现“未配置 API 地址”或缺少令牌的错误，请先检查 API 是否包含 `/api/v1`、URL/令牌变量名是否正确，以及是否登录到了预期的配置文件。
+直接 `deploy` 时未指定目录会优先选 `dist/`，含构建脚本的项目缺少 `dist/` 时会停止。无构建脚本时可自动选用含 `index.html` 的当前目录。若确定当前目录仅含公开文件，可以显式指定 `hachime deploy .`。`deploy --build` 默认使用 `dist/`，其他输出位置请显式指定。CLI 跳过符号链接、`node_modules` 和除 `.well-known` 以外的隐藏路径。发布前仍应核对文件列表，避免上传整个源码目录。
 
-在 CI 中无需 `hachime login`，直接把地址作为环境变量、令牌作为 Secret 注入即可。示例：
+### 连接中断
+
+如果提示**发布结果暂时无法确认**，请保留运行命令目录下的 `.release-build.json`。在同一目录、同一实例和项目上重新执行原 `deploy` 命令。若已进入确认阶段，CLI 只重试原版本的确认，不再构建、上传或预留新版本。不要同时在同一目录启动另一个发布。
+
+如果提示配置无法读取，请先检查命令中指定的项目、`.hachime.json` 和登录配置。回滚或访问策略等管理操作遇到超时，请先执行 `hachime versions demo-site` 或 `hachime ls` 核实结果，再决定是否重试。
+
+## 回滚与访问控制
+
+| 命令 | 结果 |
+| --- | --- |
+| `hachime ls` | 列出项目、线上版本、发布来源和访问策略。 |
+| `hachime rollback demo-site` | 由配套服务端在切换时核对当前版本，选择最近一次上线过的其他版本。自动跳过仅上传的候选。 |
+| `hachime rollback demo-site v3` | 显式激活 v3，也可以写 `3`。即使 v3 从未上线也可激活。若 v3 已在线上，保留现有灰度设置。 |
+| `hachime pass demo-site on` | 启用口令访问。需先为网关配置共享口令。 |
+| `hachime pass demo-site off` | 恢复公开访问。 |
+| `hachime pass demo-site offline` | 暂停访问，网关返回 HTTP 503，保留已有版本。 |
+| `hachime rm demo-site` | 删除项目及其关联产物，无法撤销。交互模式输入项目名确认，非交互需要显式传入 `--force`。 |
+
+假设 v1 曾上线，v2 正在线上，v3 仅供预览，自动回滚目标是 v1。旧服务端不支持自动回滚或历史版本的上线时间相同时，先核对 `versions`，再明确指定目标版本。回滚会改变当前线上版本，连续执行两次可能回到原版。
+
+## 配置与 CI
+
+普通命令依次使用命令行参数、环境变量和本地配置。只有 `login` 会写入登录配置。独立 CI 作业直接通过环境变量传值，无需登录。
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `HACHIME_API_BASE_URL` 或 `HACHIME_API_URL` | API 地址，例如 `https://hachime.example.com/api/v1`。同时设置时优先使用 `HACHIME_API_URL`。 |
+| `HACHIME_RELEASE_TOKEN` | 发布密钥，提供给部署步骤。 |
+| `HACHIME_ADMIN_TOKEN` | 管理密钥，仅在需要管理权限时提供。 |
+| `HACHIME_CONFIG_PATH` | 指定本地登录配置文件。 |
+| `HACHIME_API_TIMEOUT_MS` | API 请求超时，默认 20,000 毫秒。 |
+| `HACHIME_API_RETRIES` | 允许重试的请求的总尝试次数，默认 3 次。 |
+
+命令行兼容旧的 `MOFU_*` 变量，同名设置优先读取 `HACHIME_*`。服务端优先使用 `MOFU_*`。建议同一项只设置一种名称。
+
+在站点仓库运行 `npm install --save-dev --save-exact hachime` 并提交锁文件。GitHub Actions 在 `npm ci`、`npm run build` 之后执行以下步骤。
 
 ```yaml
 - name: Publish to Hachime
-  run: npx --yes hachime deploy dist --project demo-site
+  run: npx --no-install hachime deploy dist --project demo-site
   env:
     HACHIME_API_BASE_URL: ${{ vars.HACHIME_API_BASE_URL }}
     HACHIME_RELEASE_TOKEN: ${{ secrets.HACHIME_RELEASE_TOKEN }}
 ```
 
-生产环境建议固定 CLI 版本和 Action 的提交 SHA。`HACHIME_RELEASE_TOKEN` 只交给发布步骤，管理密钥不要暴露给不需要它的任务。
+构建时需要最终资源地址的项目，也可以运行 `hachime init --dir dist`，生成 `.github/workflows/hachime-release.yml` 和 `package.json` 的 `release` 脚本。模板用 `reserve`、`release` 和 `fail-pending` 管理分步发布，默认面向 `main` 分支。生成前可设置 `HACHIME_GITHUB_ACTION` 指向自己审查过的 Action 提交。提交前检查工作流的分支、构建命令、产物目录、密钥作用域和 [Action 引用](https://github.com/yuxino/Hachime/blob/main/packages/cli/action.yml)。
 
-## GitHub Actions
-
-`hachime init --dir dist` 在当前项目生成 `.github/workflows/hachime-release.yml`，并为 `package.json` 添加 `release` 脚本（已有同名脚本时会先确认）。它适合需要在构建前预留版本、再把 `BUILD_PUBLIC_BASE_URL` 传给构建的流程。
-
-生成的是模板，提交前请检查：
-
-- 工作流中的 Action `uses` 路径。`hachime init` 读取生成时的 `MOFU_GITHUB_ACTION` 环境变量；未设置时为占位值 `OWNER/Hachime/packages/cli@main`，可以设置为可访问的仓库路径及提交。
-- 服务端地址和 secret。把 `HACHIME_API_BASE_URL` 注入工作流环境，把 `HACHIME_RELEASE_TOKEN` 保存为仓库 Secret，不要把真实令牌写进 YAML。
-- 构建命令、输出目录和项目名是否与自己的仓库一致。
-
-仓库中的 [`action.yml`](action.yml) 是组合 Action，支持 `command`（`reserve`、`release`、`fail-pending` 等）、`dir`、`project`、`no-index-check` 等输入，并输出 `project`、`version`、`oss-prefix`、`public-url`。它和 `deploy` 一样不需要对象存储凭据；在 workflow 中引用时应使用仓库及已审阅的提交。
-
-## 文档
-
-- 项目、完整使用指南与部署说明：https://github.com/yuxino/Hachime
-- 官网：https://hachime.yuxino.cn
-
-## 许可证
-
-MIT
+[MIT License](https://github.com/yuxino/Hachime/blob/main/LICENSE)

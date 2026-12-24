@@ -9,7 +9,15 @@ function stripProtocol(value: string): string {
 }
 
 export function getReleaseRootDomain(): string | null {
-  return getEnvironment().releaseRootDomain;
+  const { adminOrigin, releaseRootDomain, setupRequired } = getEnvironment();
+  if (releaseRootDomain) return releaseRootDomain;
+  if (!adminOrigin || setupRequired) return null;
+  const admin = new URL(adminOrigin);
+  // Only loopback instances may derive an implicit wildcard. Keep project JS on
+  // its own origin and forward requests through the normal project gateway.
+  return admin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(admin.hostname)
+    ? 'localhost'
+    : null;
 }
 
 export function normalizeReleaseProject(project: string): string {
@@ -152,5 +160,10 @@ export function buildDomainUrl(domain: string | null): string | null {
     return null;
   }
 
+  if (domain.endsWith('.localhost') && getReleaseRootDomain() === 'localhost') {
+    const origin = new URL(getEnvironment().adminOrigin);
+    origin.hostname = domain;
+    return origin.origin;
+  }
   return `https://${domain}`;
 }

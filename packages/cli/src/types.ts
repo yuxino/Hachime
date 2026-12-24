@@ -111,6 +111,7 @@ export type ReleaseFinalizePayload = {
 };
 
 export type ReleaseState = {
+  apiBaseUrl?: string;
   project: string;
   reservedBuild: ReservedBuild;
   buildInfo: BuildInfo;

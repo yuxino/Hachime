@@ -1,14 +1,14 @@
 import { BUILTIN_AUTH_GATE_HTML } from '../services/builtin-auth-gate-page';
-import express, { Request, Response, Router } from 'express';
+import { Request, Response, Router } from 'express';
 import axios from 'axios';
 import { isAssetLikePath, isProjectAccessPolicy, shouldServeSpaEntry } from '../config/project-runtime';
-import { getReleaseRootDomain } from '../config/release';
+import { buildDomainUrl, getReleaseRootDomain } from '../config/release';
 import { domainBindingService } from '../services/domain-binding.service';
 import { authGateService } from '../services/auth-gate.service';
 import { bootstrapDispatchService } from '../services/bootstrap-dispatch.service';
 import { projectRuntimeConfigService } from '../services/project-runtime-config.service';
 import { projectReleasePolicyService } from '../services/project-release-policy.service';
-import { releaseService } from '../services/release.service';
+import { buildDomainPayload, releaseService } from '../services/release.service';
 import {
   normalizeUploadRelativePath,
   UploadUrlValidationError,
@@ -27,7 +27,7 @@ import {
 import { scriptConfigService } from '../services/script-config.service';
 import { scriptLibraryService } from '../services/script-library.service';
 import { extractHostname, resolveProjectFromHost } from '../utils/project';
-import { successResponse } from '../utils/response';
+import { errorResponse, successResponse } from '../utils/response';
 import { injectMetaIntoHtml, injectScriptsIntoHtml } from '../utils/html-injector';
 import {
   getProjectAssetCacheHeaders,
@@ -186,7 +186,7 @@ async function resolveProjectOrThrow(host?: string): Promise<{ project: string; 
     return bindingResult;
   }
 
-  const result = configuredReleaseHost || resolveProjectFromHost(host, rootDomain);
+  const result = configuredReleaseHost;
   if (!result) {
     throw new Error('无法从当前域名解析项目名');
   }
@@ -955,7 +955,10 @@ router.post('/releases/builds/:id/upload-urls', async (req, res, next) => {
     }
 
     const hostHeader = req.get('host');
-    const requestOrigin = hostHeader ? `${req.protocol || 'http'}://${hostHeader}` : undefined;
+    const admin = new URL(getEnvironment().adminOrigin);
+    const requestOrigin = hostHeader && hostHeader !== admin.host
+      ? req.protocol + '://' + hostHeader
+      : admin.origin;
     const batch = await storageDriverService.createPresignedUploadUrls({
       buildId: release.id,
       project: release.project,
@@ -978,7 +981,6 @@ router.post('/releases/builds/:id/upload-urls', async (req, res, next) => {
 
 router.put(
   '/releases/builds/:id/local-upload',
-  express.raw({ type: '*/*', limit: '50mb' }),
   async (req, res, next) => {
     try {
       const env = getEnvironment();
@@ -1017,11 +1019,11 @@ router.put(
         return;
       }
 
-      const bodyBuffer = Buffer.isBuffer(req.body)
-        ? req.body
-        : typeof req.body === 'string'
-          ? Buffer.from(req.body)
-          : Buffer.alloc(0);
+      if (!Buffer.isBuffer(req.body)) {
+        res.status(400).json({ code: 400, message: '上传内容必须是原始文件', data: null });
+        return;
+      }
+      const bodyBuffer = req.body;
       const objectKey = `${release.ossPrefix}${relativePath}`;
       await storageDriverService.writeLocalObject(objectKey, bodyBuffer);
       res.status(200).json(successResponse({ objectKey }, '上传成功'));
@@ -1041,7 +1043,7 @@ router.post('/releases/builds/:id/finalize', async (req, res, next) => {
       buildInfo: req.body.buildInfo,
     });
 
-    res.json(successResponse(release, '构建发布成功'));
+    res.json(successResponse({ ...release, ...buildDomainPayload(release.project, release.version) }, '构建发布成功'));
   } catch (error) {
     next(error);
   }
@@ -1076,18 +1078,24 @@ router.get('/releases/projects/overview', async (_req, res, next) => {
       domainBindingService.listBindings().catch(() => []),
     ]);
     const domainStats = new Map<string, { total: number; enabled: number }>();
+    const primaryHosts = new Map<string, string>();
     for (const binding of allDomainBindings) {
       const key = binding.project.trim().toLowerCase();
       const current = domainStats.get(key) || { total: 0, enabled: 0 };
       current.total += 1;
-      if (binding.enabled) current.enabled += 1;
+      if (binding.enabled) {
+        current.enabled += 1;
+        if (!primaryHosts.has(key) && /^[a-z0-9.-]+$/i.test(binding.host)) primaryHosts.set(key, binding.host);
+      }
       domainStats.set(key, current);
     }
     const enriched = await Promise.all(
       projects.map(async (item) => {
         const domains = domainStats.get(item.project.trim().toLowerCase()) || { total: 0, enabled: 0 };
+        const host = primaryHosts.get(item.project.trim().toLowerCase());
         const base = {
           ...item,
+          ...(!item.liveUrl && host ? { liveDomain: host, liveUrl: buildDomainUrl(host) } : {}),
           domainCount: domains.total,
           enabledDomainCount: domains.enabled,
         };
@@ -1500,6 +1508,20 @@ router.delete('/releases/projects/:project/scripts/:id', async (req, res, next) 
   }
 });
 
+router.post('/releases/projects/:project/builds/rollback-previous', async (req, res, next) => {
+  const id = req.body?.expectedCurrentBuildId;
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    res.status(400).json(errorResponse('请提供当前线上构建 ID。', 400));
+    return;
+  }
+  try {
+    const release = await releaseService.rollbackPrevious(req.params.project, id);
+    res.json(successResponse(release, '已回滚至上次上线版本'));
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post('/releases/projects/:project/builds/:id/activate', async (req, res, next) => {
   try {
     const release = await releaseService.activateBuild(
@@ -1539,6 +1561,12 @@ router.put('/releases/projects/:project/runtime-settings', async (req, res, next
           message: 'accessPolicy 仅支持 public、passcode 或 offline',
           data: null,
         });
+      }
+      if (req.body.accessPolicy === 'passcode') {
+        const project = req.params.project.trim().toLowerCase();
+        if (!authGateService.isEnabled() || !authGateService.shouldProtectProject(project, { accessPolicy: 'passcode' })) {
+          return res.status(400).json(errorResponse('请先启用站点口令。auth 和 404 保留项目不支持口令访问。', 400));
+        }
       }
       if (req.body.accessPolicy === 'offline' && req.params.project.trim().toLowerCase() === 'mofu') {
         return res.status(400).json({

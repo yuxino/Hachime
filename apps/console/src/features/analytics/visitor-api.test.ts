@@ -15,12 +15,15 @@ describe('unique visitor identity API', () => {
   it('requests only the unique ID and date range, with authentication and cancellation', async () => {
     const report = visitorFixture(); const fetch = serve(report);
     sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, 'test-admin-token');
-    const signal = new AbortController().signal;
+    const controller = new AbortController();
+    const signal = controller.signal;
     expect(await getAnalyticsVisitor({ ...report.range, visitorId: report.visitorId }, signal)).toEqual(report);
     const [url, options] = fetch.mock.calls[0];
     expect(new URL(url, 'https://mofu.test').pathname).toBe('/api/v1/analytics/visitor');
     expect(Object.fromEntries(new URL(url, 'https://mofu.test').searchParams)).toEqual({ ...report.range, visitorId: report.visitorId });
-    expect(options.signal).toBe(signal);
+    expect(options.signal.aborted).toBe(false);
+    controller.abort();
+    expect(options.signal.aborted).toBe(true);
     expect(options.headers.get('Authorization')).toBe('Bearer test-admin-token');
   });
   it('associates a shared ID across projects and IP changes, counting same session hashes separately per project', async () => {

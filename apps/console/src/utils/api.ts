@@ -41,12 +41,14 @@ export const RELEASE_PROJECT = import.meta.env.VITE_RELEASE_PROJECT || 'mofu';
 export class ApiError extends Error {
   readonly status: number;
   readonly data: unknown;
+  readonly outcomeUnknown: boolean;
 
-  constructor(message: string, status: number, data: unknown = null) {
+  constructor(message: string, status: number, data: unknown = null, outcomeUnknown = false) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.data = data;
+    this.outcomeUnknown = outcomeUnknown;
   }
 }
 
@@ -76,17 +78,36 @@ async function request<T>(
     headers.set('Authorization', `Bearer ${adminToken}`);
   }
 
-  const response = await fetch(`${API_BASE_URL}${url}`, {
-    ...init,
-    cache: 'no-store',
-    headers,
-  });
-
-  const payload = await response.json().catch(() => null) as ApiResponse<T> | null;
-
-  // A canceled request must not invalidate a newer session even if a transport
-  // or a response-body reader resolves after aborting.
-  init?.signal?.throwIfAborted();
+  const writing = !['GET', 'HEAD'].includes(init?.method?.toUpperCase() || 'GET');
+  const controller = new AbortController();
+  const caller = init?.signal;
+  caller?.throwIfAborted();
+  const combined = caller && typeof AbortSignal.any === 'function';
+  const signal = combined ? AbortSignal.any([caller, controller.signal]) : controller.signal;
+  const deadline = setTimeout(() => controller.abort(), writing ? 60_000 : 25_000);
+  const cancel = () => {
+    clearTimeout(deadline);
+    if (!combined) controller.abort();
+  };
+  caller?.addEventListener('abort', cancel, { once: true });
+  const uncertain = '操作结果尚未确认，请先刷新核对，避免重复提交。';
+  let response: Response;
+  let payload: ApiResponse<T> | null;
+  try {
+    response = await fetch(API_BASE_URL + url, {
+      ...init, cache: 'no-store', headers, signal,
+    });
+    payload = await response.json().catch(() => null);
+    // Some transports still deliver a late response after cancellation.
+    signal.throwIfAborted();
+  } catch {
+    init?.signal?.throwIfAborted();
+    const reason = controller.signal.aborted ? '请求超时。' : '无法连接服务，请检查网络。';
+    throw new ApiError(reason + (writing ? uncertain : '请稍后重试。'), 0, null, writing);
+  } finally {
+    clearTimeout(deadline);
+    init?.signal?.removeEventListener('abort', cancel);
+  }
 
   if (sessionGeneration !== getAdminSessionGeneration() || adminToken !== getAdminToken()) {
     throw new ApiError('登录状态已变更，请重新加载。', 401);
@@ -102,10 +123,23 @@ async function request<T>(
       window.dispatchEvent(new Event(ADMIN_ACCESS_FORBIDDEN_EVENT));
     }
 
+    const status = response.status;
+    const message = typeof payload?.message === 'string' ? payload.message.trim() : '';
+    const unavailable = [502, 503, 504].includes(status);
+    const invalid = response.ok && typeof payload?.code !== 'number';
+    const unknown = writing && (unavailable || invalid || status === 408 || (status >= 500 && !message));
+    const fallback = status === 429 ? '请求过于频繁，请稍后重试。'
+      : status === 413 ? '提交内容过大，请缩减内容后重试。'
+      : status === 401 ? '登录已失效，请重新登录。'
+      : status === 403 ? '当前账号没有操作权限。'
+      : invalid ? '服务返回了无法识别的内容，请检查接口地址或刷新页面。'
+      : unavailable ? '服务暂时不可用。' + (writing ? '' : '请稍后重试。')
+      : '请求失败（HTTP ' + status + '），请检查服务状态。';
     throw new ApiError(
-      payload?.message || `请求失败: ${response.status}`,
-      response.status,
-      response.status === 401 || response.status === 403 ? null : payload?.data ?? null,
+      (message || fallback) + (unknown ? uncertain : ''),
+      status,
+      status === 401 || status === 403 ? null : payload?.data ?? null,
+      unknown,
     );
   }
 

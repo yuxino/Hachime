@@ -50,16 +50,42 @@ jobs:
       - name: Typecheck
         working-directory: ${{ matrix.package }}
         run: npm run typecheck --if-present
+      - name: Create isolated release reservation database
+        if: matrix.package == 'apps/server'
+        run: |
+          docker exec -e MYSQL_PWD=ci-only-disposable-password "${{ job.services.mysql.id }}" \
+            mysql -uroot -e 'CREATE DATABASE mofu_api_reservation_test'
       - name: Test
         working-directory: ${{ matrix.package }}
         run: npm test
         env:
+          MOFU_RUN_MYSQL_INTEGRATION: '1'
+          MOFU_TEST_MYSQL_URL: mysql://root:ci-only-disposable-password@127.0.0.1:3306/mofu_api_reservation_test
           MOFU_ANALYTICS_TEST_DATABASE: '1'
           MOFU_ANALYTICS_TEST_USER: root
           MOFU_ANALYTICS_TEST_PASSWORD: ci-only-disposable-password
       - name: Build
         working-directory: ${{ matrix.package }}
         run: npm run build
+
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            apps/*/package-lock.json
+            packages/cli/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:smoke
 
   docker:
     runs-on: ubuntu-latest
@@ -68,5 +94,27 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Build image
-        run: docker build -t hachime:ci .
+      - name: Build local image and check both Compose profiles
+        env:
+          MOFU_MYSQL_PASSWORD: ci-only-hachime
+          MOFU_MYSQL_ROOT_PASSWORD: ci-only-root
+        run: |
+          docker compose -f deploy/docker-compose.yml config --quiet
+          docker compose -f deploy/docker-compose.mysql.yml config --quiet
+          for key in MOFU_MYSQL_PASSWORD MOFU_MYSQL_ROOT_PASSWORD; do
+            if env "$key=" docker compose -f deploy/docker-compose.mysql.yml config --quiet 2>/dev/null; then
+              echo "MySQL Compose unexpectedly accepted an empty $key" >&2
+              exit 1
+            fi
+          done
+          docker build -t hachime:ci .
+      - name: Verify first boot, SQLite initialization and restart
+        timeout-minutes: 3
+        run: |
+          MOFU_SETUP_TOKEN="$(openssl rand -hex 24)"
+          export MOFU_SETUP_TOKEN
+          instance=$(docker run --detach --network none -e MOFU_SETUP_TOKEN hachime:ci)
+          trap 'docker rm -fv "$instance" >/dev/null' EXIT
+          docker exec -i "$instance" node --input-type=module - setup < deploy/check-container.mjs
+          docker restart "$instance" >/dev/null
+          docker exec -i "$instance" node --input-type=module - restart < deploy/check-container.mjs

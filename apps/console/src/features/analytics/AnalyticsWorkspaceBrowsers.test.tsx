@@ -213,20 +213,21 @@ it('shows invalid directory dates with a recovery action instead of an empty vie
 
 it('jumps directly to the last and numbered pages, then resizes without keeping an invalid page', async () => {
   show(); await directory();
-  fireEvent.click(screen.getByRole('button', { name: '末页' }));
-  await screen.findByText('101–136 / 136 个浏览器');
+  const pagination = within(screen.getByRole('navigation', { name: '访客目录分页' }));
+  fireEvent.click(pagination.getByRole('button', { name: '末页' }));
+  await pagination.findByText('101–136 / 136 个浏览器');
   expect(currentView().browserPage).toBe(3);
-  expect(screen.getByRole('button', { name: '下一页访客' }).hasAttribute('disabled')).toBe(true);
-  const input = screen.getByRole('spinbutton', { name: '访客页码' });
+  expect(screen.getByLabelText('下一页访客').hasAttribute('disabled')).toBe(true);
+  const input = pagination.getByRole('spinbutton', { name: '访客页码' });
   fireEvent.change(input, { target: { value: '2' } });
   fireEvent.submit(input.closest('form')!);
-  await screen.findByText('51–100 / 136 个浏览器');
+  await pagination.findByText('51–100 / 136 个浏览器');
   expect(currentView().browserPage).toBe(2);
-  fireEvent.change(screen.getByRole('combobox', { name: '每页访客数量' }), { target: { value: '100' } });
-  await screen.findByText('1–100 / 136 个浏览器');
+  fireEvent.change(screen.getByLabelText('每页访客数量'), { target: { value: '100' } });
+  await pagination.findByText('1–100 / 136 个浏览器');
   expect(currentView()).toMatchObject({ browserPage: 1, browserPageSize: 100 });
-  fireEvent.click(screen.getByRole('button', { name: '末页' }));
-  await screen.findByText('101–136 / 136 个浏览器');
-  fireEvent.click(screen.getByRole('button', { name: '首页' }));
-  await screen.findByText('1–100 / 136 个浏览器');
+  fireEvent.click(pagination.getByRole('button', { name: '末页' }));
+  await pagination.findByText('101–136 / 136 个浏览器');
+  fireEvent.click(pagination.getByRole('button', { name: '首页' }));
+  await pagination.findByText('1–100 / 136 个浏览器');
 });

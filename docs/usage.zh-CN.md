@@ -2,43 +2,59 @@
 
 **简体中文** · [English](usage.md)
 
-这份指南带你完成从第一次发布到日常使用的常见操作。运行环境、备份和 HTTPS 配置请见[部署说明](deployment.zh-CN.md)；[README](../README.md) 是项目概览。
+初次使用请先按 [README](../README.md#快速开始) 启动实例并发布第一个站点。下文沿用项目名 `demo-site`。升级实例或配置 HTTPS 请查[部署说明](deployment.zh-CN.md)。
 
 ## 核心概念
 
 | 概念 | 说明 |
 | --- | --- |
-| 项目 | 一个独立发布的站点，用项目名标识。名称只能包含小写字母、数字和中划线，以字母或数字开头，最长 63 个字符，例如 `demo-site`。 |
-| 版本 | 每次部署产生一个不可变的版本。上传新版本不会改动旧版本的文件，切换线上版本只改变网关指向。 |
+| 项目 | 一个独立发布的站点。名称只能包含小写字母、数字和中划线，以字母或数字开头，最长 63 个字符，例如 `demo-site`。 |
+| 版本 | 每次预留都会分配版本号，即使部署失败也可能占用号码。切换版本不会修改已上传的文件。 |
 | 线上版本 | 当前由项目主域名为访客提供的版本。普通部署完成后会自动切换到这个新版本。 |
 | 预览地址 | 配置根域名后，每个版本都可通过 `<project>-v<version>.<根域名>` 访问，例如 `demo-site-v3.example.com`。 |
-| 访问策略 | `public` 公开、`passcode` 口令访问、`offline` 下线。策略按项目设置，不是每个版本单独设置。 |
+| 访问策略 | `public` 公开、`passcode` 口令访问、`offline` 下线。策略同时作用于线上和预览地址。 |
 
 ## 发布与更新
 
+### 在浏览器发布
+
+首次引导完成后，保存两枚密钥。管理员密钥用于当前控制台会话，上传时需要单独输入发布密钥。未接入 GitHub 也能发布。
+
+1. 空工作台选择 **发布站点**，有其他项目时选择 **新建项目 → 上传目录**。已有项目请打开项目并选择 **发布新版本**。
+2. 填写项目标识，选择构建目录。请只选可公开的文件，避免上传整个源码仓库。默认入口为 `index.html`，本地磁盘单文件上限为 50 MiB。隐藏文件及 `node_modules` 会被跳过，`.well-known` 除外。根目录的 `meta.json` 留给版本清单。
+3. 输入发布密钥并提交。若上传完成后连接中断，优先选择 **重新确认版本**。该操作只确认原版本，避免重复上传。
+4. 在版本页核对文件并预览。自动上线模式会直接切换，候选模式需要手动确认。口令控制的是网关访问，原始存储地址的访问边界见[安全说明](../SECURITY.zh-CN.md)。
+
+使用 `http://localhost:2003` 或 `http://127.0.0.1:2003` 初始化且根域名留空时，支持 `*.localhost` 的浏览器可以访问 `http://demo-site.localhost:2003` 和 `http://demo-site-v1.localhost:2003`。外部访问请配置域名和 HTTPS。
+
+![项目版本时间线和版本预览入口](images/versions.png)
+
+### 先预览再上线
+
+发布策略由**预留版本时**的设置决定，正在上传的构建保留原策略。
+
+| 策略 | 上传成功后 | 适用场景 |
+| --- | --- | --- |
+| 自动上线 `immediate` | 线上地址直接切换到新版本 | 个人站点、文档更新 |
+| 候选发布 `stage` | 新版本可单独预览，线上版本保持不变 | 需要验收或按规则分流的项目 |
+
+要切换到候选发布，在项目的灰度设置中选择 **开启候选发布** 并确认。**这一调整无法撤销。** 后续上传完成时，先打开候选版本的预览地址，检查入口、刷新后的深层路由和静态资源。要全量上线，直接切换版本。要先让部分访客使用，可选择候选版本并按路径、域名、查询参数、Cookie、请求头、设备或 IP 网段配置灰度规则。开启候选发布本身不会分流。
+
 ### 登录命令行
 
-先在服务端完成首次引导，取得发布密钥和登录命令。`hachime` CLI 需要 Node.js 20 或更高版本：
+CLI 单独运行需要 Node.js 20 或更高版本。要使用与当前工程匹配的行为，先在仓库根目录完成 `npm ci` 和 `npm run build`，再执行以下命令。
 
 ```bash
-npm install -g hachime
-hachime login
+node packages/cli/dist/cli.js login --api http://localhost:2003/api/v1
 ```
 
-交互模式会依次询问 API 地址和令牌。也可以在一次命令中传入；管理项目、查看版本等操作还需要管理员密钥：
+输入发布密钥，管理项目时再填管理员密钥。当前源码版隐藏密钥输入。配置保存在 `~/.hachime/config.json`，只有切换到对应的实例地址才会复用已保存的密钥。切换实例时重新登录。不要把配置文件、真实密钥或带密钥的命令放入仓库。
 
-```bash
-hachime login \
-  --api https://hachime.example.com/api/v1 \
-  --release-token <release-token> \
-  --admin-token <admin-token>
-```
-
-配置保存在 `~/.hachime/config.json`，只应保留在自己的开发机或可信 CI 环境中。API 地址要带 `/api/v1`。也可以不登录，通过 `HACHIME_API_BASE_URL`、`HACHIME_RELEASE_TOKEN` 和 `HACHIME_ADMIN_TOKEN` 环境变量提供配置。
+也可以执行 `npm install -g hachime` 安装 npm 已发布版，再运行 `hachime login`。npm 版本和源码的功能可能不同。以下示例用 `hachime` 表示 CLI。使用源码时，把它替换为 `node /绝对路径/Hachime/packages/cli/dist/cli.js`，这样可以留在待发布站点的目录中执行。
 
 ### 部署构建产物
 
-进入你的前端项目，在构建完成后上传输出目录：
+进入你的前端项目，在构建完成后上传输出目录。
 
 ```bash
 npm run build
@@ -46,41 +62,60 @@ hachime deploy dist --project demo-site
 ```
 
 - `--project` 显式指定项目名，脚本和 CI 中推荐始终填写。省略时，CLI 会依次参考 `.hachime.json`、`GITHUB_REPOSITORY`、`package.json` 的包名和当前目录名。
-- `--dir` 指定其他产物目录，也可以把目录写成位置参数，例如 `hachime deploy out --project demo-site`。不传目录时优先使用 `dist/`，否则使用包含 `index.html` 的当前目录。
+- `--dir` 指定其他产物目录，也可以把目录写成位置参数，例如 `hachime deploy out --project demo-site`。省略目录时优先使用 `dist/`。如果项目配置了构建脚本而 `dist/` 不存在，CLI 会停止。无构建脚本的纯静态站点可使用含 `index.html` 的当前目录。
 - 产物目录必须包含入口 HTML（默认 `index.html`）。只有确实不需要入口检查时才使用 `--no-index-check`。
 - 上传只使用发布密钥。`hachime ls`、`versions`、`rollback`、`pass`、`rm` 等管理命令需要管理员密钥。
 
-如果构建产物里的资源地址依赖部署时才能确定的公开 URL，可以让 CLI 先预留版本、再执行构建并上传：
+如果构建产物里的资源地址依赖部署时才能确定的公开 URL，可以让 CLI 先预留版本、再执行构建并上传。
 
 ```bash
 hachime deploy --build --project demo-site --dir dist
 ```
 
-此时 CLI 执行项目的 `npm run build`，并向构建进程提供 `BUILD_VERSION`、`RELEASE_PROJECT` 和 `BUILD_PUBLIC_BASE_URL`。普通相对路径构建不需要加 `--build`。
+此时 CLI 执行项目的 `npm run build`，并向构建进程提供 `BUILD_VERSION`、`RELEASE_PROJECT` 和 `BUILD_PUBLIC_BASE_URL`。`--build` 默认选用 `dist/`，如果实际构建输出到 `out/`，请传入 `--dir out`。
 
 ### 切换、回滚与删除
 
+先查看项目和版本历史，确认线上版本以及目标版本的预览地址。
+
 ```bash
-hachime ls                         # 查看项目、线上版本和访问状态
-hachime versions demo-site         # 查看最近的历史版本
-hachime rollback demo-site 3       # 切换到 v3，也可以直接写 3
-hachime rollback demo-site         # 不带版本号时选择最近可用的非线上版本
-hachime rm demo-site               # 交互确认后删除项目及其版本文件
+hachime ls
+hachime versions demo-site
 ```
 
-回滚只是切回已有版本，不会修改旧版本内容，也不会重新上传。上线前建议先用指定版本的预览地址检查效果。`hachime rm` 不可恢复，非交互环境必须显式加 `--force`。
+在当前源码版 CLI 与配套服务端上，`hachime rollback demo-site` 会选取最近一次上线过的其他版本。假设 v1 曾上线，v2 正在线上，v3 仅作为候选上传，执行后会切回 v1。旧服务端缺少此接口时，请先核实版本号，再执行 `hachime rollback demo-site 1`。显式指定版本号也可以激活从未上线的已上传版本，执行前务必核对目标。若线上版本在操作时发生变化，先刷新版本记录。若历史上线时间相同，明确指定目标版本。全量切换会结束当前灰度。
 
-控制台还提供按规则选择候选版本的条件灰度，以及按路径、域名、查询参数、Cookie、请求头、设备或 IP 网段匹配的规则。开始使用时可以只用版本切换和回滚；准备好小范围试用后，再到项目的灰度页面查看当前规则和候选版本。
+**删除无法撤销。** `hachime rm demo-site` 将删除项目及其关联产物。交互终端需要输入项目名确认，非交互终端需要显式传入 `--force`。如果只想暂停访问，用 `hachime pass demo-site offline`。
+
+### 发布中断时
+
+| 现象 | 下一步 |
+| --- | --- |
+| 已登录控制台，上传却提示密钥无效 | 上传要用发布密钥，解锁控制台用的是管理员密钥。两者不能互换。 |
+| 预留请求没有响应 | 保留原窗口、项目名和已选目录再试，浏览器会复用这次预留请求的标识。 |
+| 已经上传，最后一步超时 | 在原窗口选择 **重新确认版本** 或查看对应版本的发布状态。如果已经关闭，先查看版本时间线。 |
+| 源码 CLI 提示发布结果暂时无法确认 | 保留当前目录中的 `.release-build.json`，回到该目录对同一实例和项目重跑原 `deploy` 命令。已进入确认阶段时只会重新确认原版本。 |
+| CLI 可以上传，浏览器上传失败 | 查看失败的 `PUT` 请求，检查[对象存储 CORS](deployment.zh-CN.md#对象存储) 或反向代理的上传大小限制。 |
+| 上传成功，线上仍是旧版 | 查看发布策略、候选状态和灰度规则。比较项目地址和版本预览地址，再检查代理缓存。 |
 
 ## 站点路由
 
-项目默认使用 `history` 路由，适合 History API 的单页应用：非静态资源路径会回退到入口 HTML。使用 hash 路由的项目可选 `hash`，普通多文件站点可选 `static`。入口文件默认是 `index.html`；如果资源放在 `assets/`、`static/` 等常见目录之外，需要把对应目录或前缀加入资源前缀设置，避免被当成前端路由。
+项目默认使用 `history` 路由，适合 History API 的单页应用。非静态资源路径会回退到入口 HTML。使用 hash 路由的项目可选 `hash`，普通多文件站点可选 `static`。入口文件默认是 `index.html`。如果资源放在 `assets/`、`static/` 等常见目录之外，需要把对应目录或前缀加入资源前缀设置，避免被当成前端路由。
 
 这些设置位于项目的运行配置中，可在控制台调整，修改后立即生效，不需要重新上传版本。入口回退会跳过明显的资源请求路径。
 
 ## 域名与 HTTPS
 
-在首次引导中设置根域名（例如 `example.com`）后，Hachime 会为项目生成子域名。下例沿用部署文档的约定，把控制台放在 `hachime.example.com`：
+本机使用默认端口且根域名留空时，可以在网关所在机器执行以下命令，直接验证项目域名和版本域名是否路由正确。示例假设 `demo-site` 已有 v1。
+
+```bash
+curl -i -H 'Host: demo-site.localhost:2003' http://127.0.0.1:2003/
+curl -i -H 'Host: demo-site-v1.localhost:2003' http://127.0.0.1:2003/
+```
+
+若命令正常而浏览器打不开，请检查浏览器和代理是否将 `*.localhost` 解析到本机。浏览器里的 `localhost` 指浏览器所在的机器。部署在远程服务器上时，使用真实域名。
+
+在首次引导中设置根域名（例如 `example.com`）后，Hachime 会为项目生成子域名。下例沿用部署文档的约定，把控制台放在 `hachime.example.com`。
 
 ```text
 demo-site.example.com      → demo-site 的线上版本
@@ -89,11 +124,11 @@ demo-site-v3.example.com   → demo-site 的 v3 预览
 
 把 `hachime.example.com` 和 `*.example.com` 解析到反向代理，由代理处理 HTTPS 并把原始 `Host` 请求头转发给 Hachime。`RELEASE_ROOT_DOMAIN` 也可以由运维通过环境变量设置。Hachime 不负责申请证书或修改 DNS。
 
-自定义域名在项目的域名设置中添加绑定，然后把域名指向同一个反向代理。每个域名都需要有效的 TLS 证书；代理必须保留请求的 `Host`，否则 Hachime 无法定位项目或版本。代理模板和部署要点见[部署说明](deployment.zh-CN.md#https-与泛域名)。
+自定义域名在项目的域名设置中添加绑定，然后把域名指向同一个反向代理。每个域名都需要有效的 TLS 证书。代理必须保留请求的 `Host`，否则 Hachime 无法定位项目或版本。代理模板和部署要点见[部署说明](deployment.zh-CN.md#https-与泛域名)。
 
 ## 口令门禁
 
-口令门禁是一份所有受保护项目共用的访问口令。先在服务端启用门禁并设置口令，然后切换项目的访问策略：
+口令门禁是一份所有受保护项目共用的访问口令。先在服务端启用门禁并设置口令，然后切换项目的访问策略。
 
 ```bash
 hachime pass demo-site on        # 开启口令访问
@@ -101,18 +136,18 @@ hachime pass demo-site off       # 恢复公开访问
 hachime pass demo-site offline   # 下线，返回 503
 ```
 
-部署时可以附加 `--pass on|off|offline`，一次完成“发布并设置访问策略”，但这也需要配置管理员密钥。策略是项目级的，新版本上线后沿用原策略。口令由服务端验证，未通过时经过 Hachime 的项目页面和资源会收到 `401`；在浏览器中完成验证后，`auth` 和 `404` 项目不受门禁影响。
+`deploy --pass` 需要两枚密钥。`on` 和 `offline` 在文件上传后、版本确认前生效，`off` 在确认成功后生效。访问策略会影响当前线上版本和所有预览版本，即使本次只上传候选版本。未验证的受保护页面和资源通过网关访问时会返回 `401`。`auth` 和 `404` 项目始终排除在门禁之外。
 
 门禁适合给演示站或内部预览加一层简单限制，不是用户账号系统，也不提供按用户授权。**它不会改变对象存储桶、CDN 或公开存储地址的权限。** 知道原始文件地址的访问者可以绕过网关，因此真正需要保密的数据应留在有独立鉴权的后端，或额外配置私有源站和签名访问。
 
 ### 自定义门禁页
 
-控制台默认使用内置的简洁门禁页。要替换样式，部署一个名为 `auth` 的项目；设置了项目口令后，Hachime 会在未验证请求返回的 `401` 页面中使用 `auth` 项目的 HTML，并把以下信息作为 meta 标签注入文档的 `<head>`：
+控制台默认使用内置的简洁门禁页。要替换样式，部署一个名为 `auth` 的项目。设置了项目口令后，Hachime 会在未验证请求返回的 `401` 页面中使用 `auth` 项目的 HTML，并在文档 `<head>` 中注入两个 meta 标签。
 
-- `mofu:authGate`：固定为 `true`。
-- `mofu:authRedirect`：访客原本请求的完整 URL。
+- `mofu:authGate` 固定为 `true`。
+- `mofu:authRedirect` 包含访客原本请求的完整 URL。
 
-自定义页需要把口令提交到**当前站点同源**的 `POST /api/v1/auth/verify`，请求体为 `{ "password": "...", "redirect": "..." }`，响应成功时 `data.granted` 为 `true`。页面要在目标域名下加载，所以自定义 HTML 应使用内联脚本、内联样式或指向 `auth` 域名绝对地址的资源。核心逻辑可以这样写：
+自定义页需要把口令提交到**当前站点同源**的 `POST /api/v1/auth/verify`，请求体为 `{ "password": "...", "redirect": "..." }`，响应成功时 `data.granted` 为 `true`。页面要在目标域名下加载，所以自定义 HTML 应使用内联脚本、内联样式或指向 `auth` 域名绝对地址的资源。以下表单演示一次验证请求。
 
 ```html
 <form id="gate">
@@ -147,22 +182,22 @@ hachime pass demo-site offline   # 下线，返回 503
 </script>
 ```
 
-上面的表单只演示交互流程；正式页面应补上自己的视觉设计、键盘可访问性和防误提交状态。
+上面的表单只演示交互流程。正式页面应补上自己的视觉设计、键盘可访问性和防误提交状态。
 
 ## 共享脚本
 
-在控制台「脚本」页创建脚本后，默认是关闭的。选择要启用它的项目，再按需设置注入位置和该项目的参数值：
+在控制台「脚本」页创建脚本后，默认关闭。选择要启用它的项目，再按需设置注入位置和该项目的参数值。
 
 - 注入位置有 `head-start`、`head-end`、`body-start` 和 `body-end` 四种，默认在 `head` 末尾。
-- 脚本内容中可以用 `{{variable}}` 引用参数，每个项目单独填写参数值；变量名由字母、数字和下划线组成，不能以数字开头。
-- 修改共享脚本内容会影响所有使用它的项目；项目的启停、注入位置和参数可以覆盖默认值，保存后立即生效。
+- 脚本内容中可以用 `{{variable}}` 引用参数，每个项目单独填写参数值。变量名由字母、数字和下划线组成，不能以数字开头。
+- 修改共享脚本内容会影响所有使用它的项目。项目的启停、注入位置和参数可以覆盖默认值，保存后立即生效。
 - 脚本只注入到经 Hachime 返回的 HTML。脚本库中的第三方代码在访客浏览器里以你的站点权限运行，只应启用可信内容。
 
-仓库中的 [`version-update.html`](../apps/server/scripts/library/version-update.html) 是一个示例：访客页面检测到线上版本改变后提示刷新。它不会自动安装；把内容加入脚本库并在需要的项目上启用即可。
+仓库中的 [`version-update.html`](../apps/server/scripts/library/version-update.html) 可以在访客页面检测到线上版本改变时提示刷新。它不会自动安装。把内容加入脚本库并在需要的项目上启用即可。
 
 ## 访问统计
 
-访问统计默认关闭，只支持 **MySQL 8**。先在 `apps/server` 目录构建，并准备与实例相同的 `DB_HOST`、`DB_PORT`、`DB_USER`、`DB_PASSWORD`、`DB_NAME` 环境变量，然后显式执行迁移：
+访问统计默认关闭，只支持 **MySQL 8**。先在 `apps/server` 目录构建，并准备与实例相同的 `DB_HOST`、`DB_PORT`、`DB_USER`、`DB_PASSWORD`、`DB_NAME` 环境变量，然后显式执行迁移。
 
 ```bash
 cd apps/server
@@ -171,22 +206,22 @@ npm run migrate:analytics          # 创建或增量升级统计表
 npm run migrate:analytics:check    # 验证表结构，不修改数据
 ```
 
-只用 Docker 且源码目录在 `deploy/` 时，可以用一次性容器执行同一迁移（把 `--apply` 换成 `--check` 可验证表结构）：
+使用配套 MySQL Compose 时，在 `deploy/` 目录用一次性容器执行迁移。请先通过安全的环境配置导出 `DB_PASSWORD`，使用与 `MOFU_MYSQL_PASSWORD` 相同的应用密码。把 `--apply` 换成 `--check` 可验证表结构。
 
 ```bash
 docker compose -f docker-compose.mysql.yml run --rm \
   -e DB_HOST=mysql -e DB_PORT=3306 -e DB_USER=hachime \
-  -e DB_PASSWORD='<database-password>' -e DB_NAME=hachime \
+  -e DB_PASSWORD -e DB_NAME=hachime \
   hachime node dist/scripts/migrate-analytics.js --apply
 ```
 
-迁移成功后，在运行 Hachime 的环境里设置 `ANALYTICS_ENABLED=true` 并重启服务。使用 Docker 时，把该变量加入 `deploy/docker-compose.yml` 的 `environment`，再重建并启动容器。开启统计后，服务启动和就绪检查会验证统计表结构。已有数据时先备份；不要只开启开关而跳过迁移。
+迁移成功后，在运行 Hachime 的环境里设置 `ANALYTICS_ENABLED=true` 并重启服务。使用配套 MySQL 服务时，把变量加到 `deploy/docker-compose.mysql.yml` 的 `services.hachime.environment`，再在 `deploy/` 下执行 `docker compose -f docker-compose.mysql.yml up -d hachime`。开启统计后，服务启动和就绪检查会验证统计表结构。已有数据时先备份。不要只开启开关而跳过迁移。
 
-采集脚本由服务端自动注入到符合条件的已托管 HTML，不需要重新构建站点。工作台按北京时间展示数据；统计使用项目内的匿名浏览器标识，尊重 `DNT` 与 `GPC`，不会为退出者写入标识。机器人、隐私设置、存储不可用和旧 HTML 缓存都会影响数字，因此 PV/UV 适合观察趋势，不适合作为计费或安全审计依据。完整的数据口径、保留期和地区查询配置见[统计实现说明](../apps/server/docs/analytics.md)。
+采集脚本由服务端自动注入到符合条件的已托管 HTML，不需要重新构建站点。工作台按北京时间展示数据。统计使用项目内的匿名浏览器标识，尊重 `DNT` 与 `GPC`，不会为退出者写入标识。机器人、隐私设置、存储不可用和旧 HTML 缓存都会影响数字，因此 PV/UV 适合观察趋势，不适合作为计费或安全审计依据。完整的数据口径、保留期和地区查询配置见[统计实现说明](../apps/server/docs/analytics.md)。
 
 ## 在 CI 中发布
 
-最直接的方式是在 CI 的构建步骤之后运行同一套 CLI。把服务端的 API 地址存为仓库变量，把发布密钥存为 Actions secret，不要写入 YAML：
+先在站点仓库运行 `npm install --save-dev --save-exact hachime` 并提交依赖锁文件。将服务端 API 地址保存为仓库变量 `HACHIME_API_BASE_URL`，发布密钥保存为 Actions Secret `HACHIME_RELEASE_TOKEN`。构建完成后再向发布步骤提供密钥。
 
 ```yaml
 name: Deploy with Hachime
@@ -202,19 +237,19 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
-          node-version: '22'
+          node-version: '24'
       - run: npm ci
       - run: npm run build
       - name: Publish to Hachime
-        run: npx --yes hachime deploy dist --project demo-site
+        run: npx --no-install hachime deploy dist --project demo-site
         env:
           HACHIME_API_BASE_URL: ${{ vars.HACHIME_API_BASE_URL }}
           HACHIME_RELEASE_TOKEN: ${{ secrets.HACHIME_RELEASE_TOKEN }}
 ```
 
-`HACHIME_API_BASE_URL` 应包含 `/api/v1`，例如 `https://hachime.example.com/api/v1`。CI 只需要发布密钥；管理员密钥留给人工管理命令。生产项目建议固定 CLI 版本和 Action 提交，升级前先在预览环境验证。
+`HACHIME_API_BASE_URL` 应包含 `/api/v1`，例如 `https://hachime.example.com/api/v1`。CI 只需要发布密钥。管理员密钥留给人工管理命令。生产项目建议固定 CLI 版本和 Action 提交，升级前先在预览环境验证。
 
 `hachime init` 也可以在本地项目生成先预留版本、再构建、最后上传的 GitHub Actions 模板，并为 `package.json` 补充 `release` 脚本。生成后检查工作流的服务端地址、secret 和 `uses` 路径，再提交到仓库。更多参数、环境变量和分步发布命令见 [CLI 文档](../packages/cli/README.md)。

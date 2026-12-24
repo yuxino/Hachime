@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline/promises';
 import { promisify } from 'node:util';
 import OSS from 'ali-oss';
 import {
+  AdminRequestError,
   getMissingTokenHint,
   printCliHelp,
   runListProjectsCommand,
@@ -15,7 +16,7 @@ import {
   runRemoveProjectCommand,
   runRollbackCommand,
 } from './commands.js';
-import { readCliConfig, readEnvValue } from './config.js';
+import { normalizeApiBaseUrl, readCliConfig, readEnvValue } from './config.js';
 import type {
   AccessPolicyFlag,
   BuildInfo,
@@ -47,10 +48,10 @@ const DEFAULT_OSS_TIMEOUT_MS = 300000;
 const PRESIGN_BATCH_SIZE = 200;
 const PRESIGN_UPLOAD_CONCURRENCY = 6;
 export function resolveGithubActionRef(env: NodeJS.ProcessEnv = process.env): string {
-  return env.MOFU_GITHUB_ACTION?.trim() || 'OWNER/Hachime/packages/cli@main';
+  return readEnvValue(env, 'GITHUB_ACTION') || 'yuxino/Hachime/packages/cli@' + HARDENED_ACTION_SHA;
 }
 
-export const HARDENED_ACTION_SHA = '9f677f76701d7dcbc425c1e85b52d35cf7249403';
+export const HARDENED_ACTION_SHA = '94b362969b09461e4a8e598f4c8cc102705c719b';
 
 const VALID_COMMANDS = new Set<CliCommand>([
   'release',
@@ -96,8 +97,10 @@ export async function runReleaseWorkflow(argv: string[] = process.argv.slice(2))
     return;
   }
 
-  const cliConfig = await readCliConfig();
-  const apiBaseUrl = resolveReleaseApiBaseUrlWithConfig(args.api, process.env, cliConfig);
+  const savedConfig = await readCliConfig();
+  const apiBaseUrl = normalizeApiBaseUrl(resolveReleaseApiBaseUrlWithConfig(args.api, process.env, savedConfig));
+  const cliConfig = savedConfig.apiBaseUrl && normalizeApiBaseUrl(savedConfig.apiBaseUrl) === apiBaseUrl
+    ? savedConfig : {};
 
   if (
     args.command === 'ls' ||
@@ -149,10 +152,13 @@ export async function runReleaseWorkflow(argv: string[] = process.argv.slice(2))
   }
 
   const isDeploy = args.command === 'deploy';
+  if (isDeploy && args.pass) resolveAdminTokenWithConfig(args.adminToken, process.env, cliConfig);
   const rawDir = args.dir || (isDeploy ? args.positionals?.[0] || '' : '');
-  const artifactDir = isDeploy
+  // On a clean checkout, the root index.html may be build input. The output
+  // directory does not exist yet and must not be inferred from that file.
+  const artifactDir = isDeploy && !args.build
     ? await resolveDeployArtifactDir(rawDir)
-    : path.resolve(process.cwd(), rawDir || DEFAULT_ARTIFACT_DIR);
+    : path.resolve(process.cwd(), rawDir.trim() || DEFAULT_ARTIFACT_DIR);
   const project = isDeploy
     ? await resolveCliProject(args.project)
     : await resolveProject(args.project);
@@ -313,7 +319,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     force: false,
   };
 
-  if (argv.includes('--help') || argv.includes('-h')) {
+  if (!argv.length || argv.includes('--help') || argv.includes('-h')) {
     args.command = 'help';
     return args;
   }
@@ -333,14 +339,20 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
   for (let index = 0; index < nextArgv.length; index += 1) {
     const current = nextArgv[index];
+    if (['--project', '--name', '-p', '--dir', '-d', '--api', '--admin-token', '--release-token'].includes(current)
+      && (!nextArgv[index + 1]?.trim() || (nextArgv[index + 1].startsWith('--') && !current.endsWith('-token')))) {
+      throw new Error(current + ' 缺少参数值');
+    }
 
     if (current === '--project' || current === '--name' || current === '-p') {
+      if (args.project) throw new Error('项目名只能指定一次，请检查 --project、--name 或 -p。');
       args.project = nextArgv[index + 1] || '';
       index += 1;
       continue;
     }
 
     if (current === '--dir' || current === '-d') {
+      if (args.dir) throw new Error('产物目录只能指定一次，请检查 --dir 或 -d。');
       args.dir = nextArgv[index + 1] || '';
       index += 1;
       continue;
@@ -366,8 +378,10 @@ export function parseArgs(argv: string[]): ParsedArgs {
       if (value === 'on' || value === 'off' || value === 'offline') {
         args.pass = value as AccessPolicyFlag;
         index += 1;
-      } else {
+      } else if (!value || value.startsWith('-')) {
         args.pass = 'on';
+      } else {
+        throw new Error('无效的 --pass 参数，请使用 on、off 或 offline。');
       }
       continue;
     }
@@ -395,20 +409,31 @@ export function parseArgs(argv: string[]): ParsedArgs {
       continue;
     }
 
-    if (!current.startsWith('-')) {
-      positionals.push(current);
-    }
+    if (current.startsWith('-')) throw new Error('无法识别的选项: ' + current.split('=')[0]);
+    positionals.push(current);
   }
 
-  if (positionals.length > 0) {
-    args.positionals = positionals;
+  const maxPositionals: Partial<Record<CliCommand, number>> = {
+    deploy: args.dir ? 0 : 1,
+    versions: args.project ? 0 : 1,
+    rollback: args.project ? 1 : 2,
+    pass: args.project ? 1 : 2,
+    rm: args.project ? 0 : 1,
+  };
+  const allowed = maxPositionals[args.command] ?? 0;
+  if (positionals.length > allowed) {
+    throw new Error('hachime ' + args.command + ' 参数过多，请检查项目、版本或目录是否重复指定。运行 hachime --help 查看用法。');
   }
+  if (positionals.length > 0) args.positionals = positionals;
 
   return args;
 }
 
 export function renderWorkflowTemplate(artifactDir: string) {
   const normalizedDir = artifactDir || DEFAULT_ARTIFACT_DIR;
+  if (!/^(?:\.\/)?[\w.][\w./-]*$/.test(normalizedDir) || normalizedDir.split('/').includes('..')) {
+    throw new Error('工作流的产物目录应为仓库内的相对路径，仅支持字母、数字、下划线、短横线、点和斜杠');
+  }
 
   return `name: Release via hachime
 
@@ -430,6 +455,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
+      HACHIME_API_BASE_URL: \${{ vars.HACHIME_API_BASE_URL }}
       MOFU_API_TIMEOUT_MS: '30000'
       MOFU_API_RETRIES: '5'
 
@@ -482,9 +508,9 @@ async function initProject(args: ParsedArgs) {
   const workflowPath = path.join(workflowDir, 'hachime-release.yml');
   const packageJsonPath = path.join(process.cwd(), 'package.json');
 
+  const workflow = renderWorkflowTemplate(artifactDir);
   await fs.mkdir(workflowDir, { recursive: true });
-
-  await writeTemplateFile(workflowPath, renderWorkflowTemplate(artifactDir), args.force);
+  await writeTemplateFile(workflowPath, workflow, args.force);
   const packageJsonUpdated = await ensurePackageScripts(packageJsonPath, artifactDir, args.force);
 
   console.log('已生成 hachime-release 接入模板:');
@@ -582,20 +608,20 @@ export async function resolveCliProject(explicitProject: string): Promise<string
     return explicitProject.trim();
   }
 
-  const mofuConfigRaw = await fs
-    .readFile(path.join(process.cwd(), '.hachime.json'), 'utf8')
-    .catch(() => null)
-    ?? await fs
-      .readFile(path.join(process.cwd(), '.mofu.json'), 'utf8')
-      .catch(() => null);
-  if (mofuConfigRaw) {
+  for (const filename of ['.hachime.json', '.mofu.json']) {
+    let raw: string;
     try {
-      const parsed = JSON.parse(mofuConfigRaw) as { project?: unknown };
-      if (typeof parsed.project === 'string' && parsed.project.trim()) {
-        return parsed.project.trim();
-      }
+      raw = await fs.readFile(path.join(process.cwd(), filename), 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw new Error('无法读取 ' + filename + '，请检查文件权限或明确指定 --project。');
+    }
+    try {
+      const config = JSON.parse(raw);
+      if (typeof config?.project !== 'string' || !config.project.trim()) throw new Error();
+      return config.project.trim();
     } catch {
-      // ignore invalid .hachime.json and fall through
+      throw new Error(filename + ' 缺少有效项目名，请检查 JSON 中的 project 字段或明确指定 --project。');
     }
   }
 
@@ -643,6 +669,12 @@ async function resolveDeployArtifactDir(explicitDir: string): Promise<string> {
 
   const cwdIndex = await fs.stat(path.resolve(process.cwd(), 'index.html')).catch(() => null);
   if (cwdIndex?.isFile()) {
+    try {
+      const pkg = JSON.parse(await fs.readFile(path.join(process.cwd(), 'package.json'), 'utf8'));
+      if (pkg?.scripts?.build) return defaultDist;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return defaultDist;
+    }
     return process.cwd();
   }
 
@@ -673,7 +705,12 @@ function runLocalNpmBuild(envOverrides: Record<string, string>): Promise<void> {
 }
 
 async function deployCommand(runtime: Runtime, cliConfig: HachimeCliConfig) {
-  if (runtime.args.build) {
+  const pending = await readReleaseState(runtime);
+  if (!pending && !runtime.args.build) {
+    await ensureDirExists(runtime.artifactDir);
+    validateArtifactOutput(await listFiles(runtime.artifactDir), !runtime.args.noIndexCheck);
+  }
+  if (runtime.args.build && pending?.phase !== 'finalize-attempted') {
     const state = await ensureReservedBuild(runtime);
     const publicUrl = requireReservedPublicUrl(state.reservedBuild);
     logStep('Build', `执行本地构建 (BUILD_PUBLIC_BASE_URL=${publicUrl})`);
@@ -684,20 +721,22 @@ async function deployCommand(runtime: Runtime, cliConfig: HachimeCliConfig) {
         BUILD_PUBLIC_BASE_URL: publicUrl,
       });
     } catch (error) {
-      if (state.reservedBuild.id) {
+      try {
         await failBuild(runtime, state.reservedBuild.id, {
-          failureReason: error instanceof Error ? error.message : String(error),
+          failureReason: formatError(error),
           buildInfo: state.buildInfo,
-        }).catch(() => undefined);
+        });
+      } catch (reportError) {
+        throw new Error(formatError(error) + ' 无法记录构建失败。' + formatError(reportError) +
+          ' 已保留 .release-build.json，请在原目录运行 hachime fail-pending --project ' + runtime.project);
       }
-      await clearReleaseState().catch(() => undefined);
+      await clearReleaseState();
       throw error;
     }
   }
 
-  await release(runtime);
-
-  if (runtime.args.pass) {
+  const applyAccess = async () => {
+    if (!runtime.args.pass) return;
     const adminToken = resolveAdminTokenWithConfig(runtime.args.adminToken, process.env, cliConfig);
     await runPassCommand(
       {
@@ -708,6 +747,17 @@ async function deployCommand(runtime: Runtime, cliConfig: HachimeCliConfig) {
       runtime.project,
       runtime.args.pass,
     );
+  };
+  // A failed policy update must not leave a newly published private build public.
+  const restrict = runtime.args.pass === 'on' || runtime.args.pass === 'offline';
+  await release(runtime, restrict ? applyAccess : undefined);
+  if (runtime.args.pass === 'off') {
+    try {
+      await applyAccess();
+    } catch (error) {
+      throw new Error('构建已确认，但未能确认公开访问策略。' + formatError(error) +
+        ' 请检查访问设置，必要时运行 hachime pass ' + runtime.project + ' off，无需重新部署。');
+    }
   }
 }
 
@@ -835,7 +885,7 @@ async function reserveOnly(runtime: Runtime) {
 }
 
 async function failPending(runtime: Runtime) {
-  let state = await readReleaseState();
+  let state = await readReleaseState(runtime);
   if (!state?.reservedBuild?.id) {
     const github = collectGitHubContext();
     if (!github.repository || !github.runId) {
@@ -854,7 +904,7 @@ async function failPending(runtime: Runtime) {
 
     await finalizeBuild(
       runtime,
-      state.reservedBuild.id,
+      state.reservedBuild,
       state.finalizePayload,
     );
     await clearReleaseState();
@@ -876,7 +926,7 @@ async function failPending(runtime: Runtime) {
   console.log(`已回写构建失败: ${runtime.project} v${state.reservedBuild.version}`);
 }
 
-async function release(runtime: Runtime) {
+async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
   const state = await ensureReservedBuild(runtime);
   runtime.reservedBuild = state.reservedBuild;
   const buildInfo = state.buildInfo;
@@ -886,9 +936,10 @@ async function release(runtime: Runtime) {
       throw new Error('发布状态已进入 finalize-attempted，但缺少 finalize payload；已保留状态文件供人工检查');
     }
 
+    // Access restrictions were already applied before the first finalize.
     const recoveredBuild = await finalizeBuild(
       runtime,
-      state.reservedBuild.id,
+      state.reservedBuild,
       state.finalizePayload,
     );
     await clearReleaseState();
@@ -913,7 +964,7 @@ async function release(runtime: Runtime) {
       await ensureReleaseApiReachable(runtime);
     }
 
-    logStep('Step 3/4', ossConfig ? '上传构建产物到 OSS' : '通过预签名链接直传构建产物到 OSS');
+    logStep('Step 3/4', ossConfig ? '上传构建产物到 OSS' : '通过预签名链接上传站点文件');
     const files = await listFiles(runtime.artifactDir);
     validateArtifactOutput(files, !runtime.args.noIndexCheck);
     const metadata = {
@@ -927,9 +978,9 @@ async function release(runtime: Runtime) {
     };
     console.log(`待上传文件数: ${files.length}`);
     if (ossConfig) {
-      console.log(`OSS Bucket: ${ossConfig.bucket}`);
+      console.log(`存储桶: ${ossConfig.bucket}`);
     } else {
-      console.log(`OSS Bucket: ${runtime.reservedBuild.ossBucket} (服务端预签名直传)`);
+      console.log(`存储桶: ${runtime.reservedBuild.ossBucket} (服务端预签名直传)`);
     }
     console.log(`访问前缀: ${publicUrl}`);
 
@@ -941,6 +992,7 @@ async function release(runtime: Runtime) {
       await uploadViaPresignedUrls(runtime, files, metadata);
     }
 
+    await beforeFinalize?.();
     logStep('Step 4/4', '回写发布结果到 Hachime 服务端');
     const finalizePayload = buildFinalizePayload(buildInfo, files.length);
     await writeReleaseState({
@@ -951,16 +1003,11 @@ async function release(runtime: Runtime) {
     finalizeAttempted = true;
     finalizedBuild = await finalizeBuild(
       runtime,
-      runtime.reservedBuild.id,
+      runtime.reservedBuild,
       finalizePayload,
     );
   } catch (error) {
-    if (finalizeAttempted) {
-      throw new Error(
-        `发布结果暂时无法确认；不会回写失败，以免把已确认的版本误标为失败。已保留 .release-build.json，可安全重试 finalize。错误: ${formatError(error)}`,
-        { cause: error },
-      );
-    }
+    if (finalizeAttempted) throw error;
 
     if (runtime.reservedBuild?.id) {
       try {
@@ -996,7 +1043,7 @@ async function release(runtime: Runtime) {
   console.log(
     `${finalizedBuild.status === 'uploaded' && !finalizedBuild.isCurrent ? '候选版本已就绪' : '版本已上线'}: ${runtime.project} v${finalizedBuild.version}`,
   );
-  console.log(`OSS 目录: ${finalizedBuild.ossPrefix}`);
+  console.log(`版本目录: ${finalizedBuild.ossPrefix}`);
   console.log(`访问前缀: ${publicUrl}`);
   if (finalizedBuild.liveUrl) {
     console.log(`线上地址: ${finalizedBuild.liveUrl}`);
@@ -1136,7 +1183,7 @@ function formatError(error: unknown) {
 }
 
 async function ensureReservedBuild(runtime: Runtime) {
-  const existingState = await readReleaseState();
+  const existingState = await readReleaseState(runtime);
   if (existingState?.reservedBuild?.project === runtime.project) {
     runtime.reservedBuild = existingState.reservedBuild;
     return existingState;
@@ -1147,6 +1194,7 @@ async function ensureReservedBuild(runtime: Runtime) {
   runtime.reservedBuild = await reserveBuild(runtime, buildInfo);
 
   const state: ReleaseState = {
+    apiBaseUrl: runtime.releaseApiBaseUrl,
     project: runtime.project,
     reservedBuild: runtime.reservedBuild,
     buildInfo,
@@ -1190,13 +1238,27 @@ async function reserveBuild(runtime: Runtime, buildInfo: BuildInfo) {
   return validateReservedBuild(response.data, runtime.project);
 }
 
-async function finalizeBuild(runtime: Runtime, id: string | number, payload: object) {
-  const response = await requestJson(runtime, `/releases/builds/${id}/finalize`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-
-  return response.data as ReservedBuild;
+async function finalizeBuild(runtime: Runtime, reserved: ReservedBuild, payload: object) {
+  try {
+    const response = await requestJson(runtime, '/releases/builds/' + reserved.id + '/finalize', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    const result = response.data as ReservedBuild | null;
+    if (!result || String(result.id) !== String(reserved.id) || result.project !== runtime.project ||
+        Number(result.version) !== Number(reserved.version) ||
+        !(result.status === 'active' && result.isCurrent !== false ||
+          result.status === 'uploaded' && result.isCurrent !== true)) {
+      throw new Error('服务端未返回对应版本的有效发布状态。');
+    }
+    return result;
+  } catch (error) {
+    throw new Error(
+      runtime.project + ' v' + reserved.version + ' 的发布结果尚未确认。' + formatError(error) +
+      ' 已保留 .release-build.json，请在原目录重新执行相同命令，只会确认该版本，不会重复上传。',
+      { cause: error },
+    );
+  }
 }
 
 async function failBuild(runtime: Runtime, id: string | number, payload: object) {
@@ -1217,15 +1279,21 @@ async function requestPresignedUploadUrls(
   });
 
   const data = response.data as PresignedUploadBatch | null;
-  if (!data || !Array.isArray(data.urls) || data.urls.length !== files.length) {
-    throw new Error('Hachime 服务端 返回的预签名上传链接数量不匹配');
+  const reserved = runtime.reservedBuild;
+  if (!data || !reserved || String(data.buildId) !== String(buildId) || data.project !== runtime.project ||
+      Number(data.version) !== Number(reserved.version) || data.ossPrefix !== reserved.ossPrefix) {
+    throw new Error('上传地址与当前项目或版本不匹配，已停止上传。');
+  }
+  if (!Array.isArray(data.urls) || data.urls.length !== files.length ||
+      data.urls.some(item => !item?.path || item.objectKey !== reserved.ossPrefix + item.path)) {
+    throw new Error('上传地址与本批文件不匹配，已停止上传。');
   }
 
   return data;
 }
 
 async function putPresignedFile(item: PresignedUploadItem, body: Buffer) {
-  const retries = Math.max(1, readPositiveInteger(process.env.MOFU_API_RETRIES, DEFAULT_MOFU_API_RETRIES));
+  const retries = Math.max(1, readPositiveInteger(readEnvValue(process.env, 'API_RETRIES'), DEFAULT_MOFU_API_RETRIES));
   const timeoutMs = Math.max(5000, readPositiveInteger(process.env.OSS_TIMEOUT_MS, DEFAULT_OSS_TIMEOUT_MS));
 
   let lastError: unknown;
@@ -1235,6 +1303,7 @@ async function putPresignedFile(item: PresignedUploadItem, body: Buffer) {
     try {
       const response = await fetch(item.url, {
         method: 'PUT',
+        redirect: 'error',
         headers: item.headers,
         body: new Uint8Array(body),
         signal: controller.signal,
@@ -1243,8 +1312,10 @@ async function putPresignedFile(item: PresignedUploadItem, body: Buffer) {
       if (response.ok) {
         return;
       }
-      const errText = (await response.text().catch(() => '')).slice(0, 300);
-      const err = new Error(`上传 ${item.objectKey} 失败: HTTP ${response.status} ${errText}`.trim());
+      // Storage providers can echo signed URLs and request headers in errors.
+      await response.body?.cancel().catch(() => undefined);
+      const hint = response.status === 413 ? ' 请检查单文件大小限制。' : '';
+      const err = new Error('上传 ' + item.path + ' 失败，HTTP ' + response.status + '。' + hint);
       if (response.status >= 500 && attempt < retries) {
         lastError = err;
         await sleep(attempt * 1000);
@@ -1301,7 +1372,7 @@ async function uploadViaPresignedUrls(
     },
   ];
 
-  const signedPairs: Array<{ item: PresignedUploadItem; job: UploadJob }> = [];
+  // Issue URLs immediately before each batch so later uploads do not wait on expiring links.
   for (let offset = 0; offset < jobs.length; offset += PRESIGN_BATCH_SIZE) {
     const batchJobs = jobs.slice(offset, offset + PRESIGN_BATCH_SIZE);
     const batchResult = await requestPresignedUploadUrls(
@@ -1314,29 +1385,30 @@ async function uploadViaPresignedUrls(
       })),
     );
     const byPath = new Map(batchResult.urls.map((item) => [item.path, item]));
-    for (const job of batchJobs) {
+    const pairs = batchJobs.map(job => {
       const item = byPath.get(job.path);
-      if (!item) {
-        throw new Error(`预签名结果缺少文件: ${job.path}`);
+      if (!item) throw new Error('预签名结果缺少文件 ' + job.path);
+      return { job, item };
+    });
+    // Do not send /fail until the active PUT requests have settled. Once a
+    // worker fails, leave all as-yet unstarted jobs untouched.
+    let cursor = 0;
+    let stopped = false;
+    const workers = Array.from({ length: Math.min(PRESIGN_UPLOAD_CONCURRENCY, pairs.length) }, async () => {
+      while (!stopped && cursor < pairs.length) {
+        const { item, job } = pairs[cursor++];
+        try {
+          await putPresignedFile(item, await job.readBody());
+          console.log('已上传 ' + item.objectKey);
+        } catch (error) {
+          stopped = true;
+          throw error;
+        }
       }
-      signedPairs.push({ item, job });
-    }
+    });
+    const failure = (await Promise.allSettled(workers)).find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
   }
-
-  let cursor = 0;
-  const workerCount = Math.min(PRESIGN_UPLOAD_CONCURRENCY, signedPairs.length);
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (cursor < signedPairs.length) {
-        const index = cursor;
-        cursor += 1;
-        const { item, job } = signedPairs[index];
-        const body = await job.readBody();
-        await putPresignedFile(item, body);
-        console.log(`已上传 ${item.objectKey}`);
-      }
-    }),
-  );
 }
 
 async function requestAdminJson<T>(
@@ -1346,22 +1418,25 @@ async function requestAdminJson<T>(
   init: RequestInit = {},
 ): Promise<T> {
   const targetUrl = `${apiBaseUrl.replace(/\/+$/, '')}${endpoint}`;
+  const writing = !!init.method && init.method !== 'GET';
+  const uncertain = '操作结果尚未确认，请先核对当前状态，避免重复提交。';
   const response = await fetchWithRetry(targetUrl, {
     ...init,
     headers: {
       ...(init.headers as Record<string, string> | undefined),
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-      Authorization: `Bearer ${adminToken}`,
+      Authorization: 'Bearer ' + adminToken,
     },
+  }, !writing).catch(error => {
+    if (writing) throw new AdminRequestError(0, formatError(error) + ' ' + uncertain);
+    throw error;
   });
 
-  const payload = (await response.json().catch(() => null)) as
-    | { code?: number; message?: string; data?: T }
-    | null;
-
-  if (!response.ok || !payload || payload.code !== 0) {
-    const detail = payload?.message || response.statusText || '未知错误';
-    throw new Error(`请求失败: ${response.status} ${detail}`);
+  const payload = await response.json().catch(() => null) as { code?: number; message?: string; data?: T } | null;
+  if (!response.ok || payload?.code !== 0) {
+    const detail = formatApiFailure(response, payload, '管理员');
+    const unknown = writing && (response.status >= 500 || response.ok && !payload);
+    throw new AdminRequestError(response.status, detail + (unknown ? ' ' + uncertain : ''));
   }
 
   return payload.data as T;
@@ -1384,12 +1459,23 @@ async function requestJson(runtime: Runtime, url: string, init: RequestInit) {
     | { code?: number; message?: string; data?: unknown }
     | null;
 
-  if (!response.ok || !payload || payload.code !== 0) {
-    const detail = payload?.message || response.statusText || '未知错误';
-    throw new Error(`请求失败: ${response.status} ${detail}`);
+  if (!response.ok || payload?.code !== 0) {
+    throw new Error(formatApiFailure(response, payload, '发布'));
   }
 
   return payload;
+}
+
+function formatApiFailure(response: Response, payload: { message?: string } | null, role: string) {
+  const message = typeof payload?.message === 'string' ? payload.message.trim() : '';
+  const status = response.status;
+  if (status === 401 || status === 403) {
+    return 'HTTP ' + status + '，请检查当前实例的' + role + '密钥，或重新运行 hachime login。';
+  }
+  if (response.ok && !message) {
+    return '服务端返回了无法识别的数据，请检查 --api 是否指向 Hachime 的 /api/v1。';
+  }
+  return 'HTTP ' + status + '，' + (message || (status === 429 ? '请求过于频繁，请稍后重试。' : '请求失败，请检查服务状态。'));
 }
 
 async function runPreflightChecks(runtime: Runtime, ossConfig: OssConfig) {
@@ -1406,34 +1492,31 @@ async function ensureReleaseApiReachable(runtime: Runtime) {
   }
 }
 
-async function fetchWithRetry(url: string, init: RequestInit = {}) {
-  const retries = Math.max(1, readPositiveInteger(process.env.MOFU_API_RETRIES, DEFAULT_MOFU_API_RETRIES));
-  const timeoutMs = Math.max(1000, readPositiveInteger(process.env.MOFU_API_TIMEOUT_MS, DEFAULT_MOFU_API_TIMEOUT_MS));
+async function fetchWithRetry(url: string, init: RequestInit = {}, allowRetry = true) {
+  const retries = Math.max(1, readPositiveInteger(readEnvValue(process.env, 'API_RETRIES'), DEFAULT_MOFU_API_RETRIES));
+  const timeoutMs = Math.max(1000, readPositiveInteger(readEnvValue(process.env, 'API_TIMEOUT_MS'), DEFAULT_MOFU_API_TIMEOUT_MS));
 
   let lastError: unknown;
   for (let attempt = 1; attempt <= retries; attempt += 1) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-
     try {
-      const response = await fetch(url, {
+      // Keep the deadline active through body consumption. Never forward a
+      // bearer token if the configured endpoint responds with a redirect.
+      return await fetch(url, {
         ...init,
-        signal: controller.signal,
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
       });
-      clearTimeout(timeout);
-      return response;
     } catch (error) {
-      clearTimeout(timeout);
       lastError = error;
 
-      const shouldRetry = attempt < retries && isRetryableFetchError(error);
+      const shouldRetry = allowRetry && attempt < retries && isRetryableFetchError(error);
       if (!shouldRetry) {
         throw new Error(buildFetchErrorMessage(url, timeoutMs, error));
       }
 
       const delayMs = attempt * 1500;
       console.warn(
-        `请求 Hachime 服务端 失败，${delayMs}ms 后重试 (${attempt}/${retries}): ${buildFetchErrorReason(error)}`,
+        `连接 Hachime 失败，${delayMs}ms 后重试 (${attempt}/${retries}): ${buildFetchErrorReason(error)}`,
       );
       await sleep(delayMs);
     }
@@ -1493,10 +1576,9 @@ function buildFetchErrorMessage(url: string, timeoutMs: number, error: unknown) 
   const reason = buildFetchErrorReason(error);
 
   if (code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ETIMEDOUT' || error instanceof DOMException) {
-    return `请求 Hachime 服务端 超时: ${url} (timeout=${timeoutMs}ms)。这通常是 CI 到 Hachime 服务端 的网络不稳定导致的，可尝试增大 MOFU_API_TIMEOUT_MS、提高 MOFU_API_RETRIES，或改用可从 GitHub Actions 稳定访问的 MOFU_API_BASE_URL。原始错误: ${reason}`;
+    return '请求超时（' + timeoutMs + ' ms），请检查 ' + url + ' 的网络连接，必要时增大 HACHIME_API_TIMEOUT_MS。';
   }
-
-  return `请求 Hachime 服务端 失败: ${url}。${reason}`;
+  return '无法连接 ' + url + '，请检查服务状态和 --api 地址。' + (code || reason);
 }
 
 function sleep(ms: number) {
@@ -1535,7 +1617,7 @@ function createOssClient(ossConfig: OssConfig) {
 async function ensureDirExists(targetDir: string) {
   const stats = await fs.stat(targetDir).catch(() => null);
   if (!stats?.isDirectory()) {
-    throw new Error(`构建目录不存在: ${targetDir}`);
+    throw new Error(`找不到构建目录 ${targetDir}。请先执行构建，或使用 hachime deploy --build，并通过 --dir 指定实际产物目录。`);
   }
 }
 
@@ -1544,6 +1626,9 @@ async function listFiles(rootDir: string, currentDir = rootDir): Promise<Array<{
   const files: Array<{ absolutePath: string; relativePath: string }> = [];
 
   for (const entry of entries) {
+    // Deploying a directory containing index.html must not publish workstation state.
+    if (entry.name === 'node_modules' || (entry.name.startsWith('.') && entry.name !== '.well-known') ||
+        entry.isSymbolicLink()) continue;
     const absolutePath = path.join(currentDir, entry.name);
 
     if (entry.isDirectory()) {
@@ -1551,7 +1636,9 @@ async function listFiles(rootDir: string, currentDir = rootDir): Promise<Array<{
       continue;
     }
 
+    if (!entry.isFile()) continue;
     const relativePath = path.relative(rootDir, absolutePath).split(path.sep).join('/');
+    if (relativePath === 'meta.json') throw new Error('根目录 meta.json 由 Hachime 生成，请先更名');
     files.push({ absolutePath, relativePath });
   }
 
@@ -1594,7 +1681,10 @@ export function buildHeaders(relativePath: string) {
 
 function detectContentType(filePath: string) {
   if (filePath.endsWith('.html')) return 'text/html; charset=utf-8';
-  if (filePath.endsWith('.js')) return 'application/javascript; charset=utf-8';
+  if (filePath.endsWith('.mjs') || filePath.endsWith('.js')) return 'application/javascript; charset=utf-8';
+  if (filePath.endsWith('.wasm')) return 'application/wasm';
+  if (filePath.endsWith('.woff2')) return 'font/woff2';
+  if (filePath.endsWith('.webmanifest')) return 'application/manifest+json';
   if (filePath.endsWith('.css')) return 'text/css; charset=utf-8';
   if (filePath.endsWith('.json')) return 'application/json; charset=utf-8';
   if (filePath.toLowerCase().endsWith('.xml')) return 'application/xml';
@@ -1621,13 +1711,32 @@ async function safeGit(args: string[]) {
   }
 }
 
-async function readReleaseState() {
-  const raw = await fs.readFile(getReleaseStateFile(), 'utf8').catch(() => null);
-  if (!raw) {
-    return null;
+async function readReleaseState(runtime: Runtime) {
+  let raw: string;
+  try {
+    raw = await fs.readFile(getReleaseStateFile(), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw new Error('无法读取 .release-build.json，请检查当前目录权限。');
   }
 
-  return JSON.parse(raw) as ReleaseState;
+  let state: ReleaseState;
+  try {
+    state = JSON.parse(raw) as ReleaseState;
+    const build = state.reservedBuild;
+    if (!build || !Number.isSafeInteger(Number(build.id)) || Number(build.id) < 1 ||
+        !Number.isSafeInteger(Number(build.version)) || Number(build.version) < 1 ||
+        !state.buildInfo || (state.phase && !['reserved', 'finalize-attempted'].includes(state.phase))) {
+      throw new Error();
+    }
+  } catch {
+    throw new Error('无法识别 .release-build.json。请先在控制台核对构建状态，保留文件以便恢复。');
+  }
+  if (state.reservedBuild.project !== runtime.project || state.project !== runtime.project ||
+      (state.apiBaseUrl && state.apiBaseUrl !== runtime.releaseApiBaseUrl)) {
+    throw new Error('当前目录有其他项目或实例未完成的发布，请先核对 .release-build.json');
+  }
+  return state;
 }
 
 async function writeReleaseState(state: ReleaseState) {

@@ -360,3 +360,26 @@ it('updates release summaries when the policy loads or becomes unavailable', () 
   view.rerender(<ProjectReleaseHeaderSummary {...props({ buildMode: null })} />);
   expect(screen.queryByText(/可以开始下一次构建。构建成功后会自动上线/)).toBeNull();
 });
+
+it('does not claim an offline release is healthy or offer links to its disabled gateway', () => {
+  const overview = { ...currentOverview, accessPolicy: 'offline' as const };
+  const release = props({ overview, selectedVersion: 7, builds: [build(7, 'active', { versionUrl: 'https://demo-v7.example.com' })] });
+  render(<>
+    <ProjectReleaseHeaderSummary overview={overview} runtime={currentRuntime} builds={release.builds} />
+    <ProjectWorkspace {...release} />
+  </>);
+  const summary = screen.getByRole('region', { name: '项目发布摘要' });
+  expect(within(summary).queryByRole('link')).toBeNull();
+  expect(within(summary).queryByText('线上运行正常')).toBeNull();
+  expect(within(summary).getByText('已下线')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: '预览版本' })).toBeNull();
+  expect(screen.getByText('当前保留版本')).toBeTruthy();
+});
+
+it('hides the header live URL before a first activation and rejects non-site links', () => {
+  const { rerender } = render(<ProjectReleaseHeaderSummary overview={{ ...currentOverview, currentVersion: null, currentStatus: null }}
+    runtime={null} builds={[build(1, 'uploaded')]} />);
+  expect(screen.queryByRole('link')).toBeNull();
+  rerender(<ProjectReleaseHeaderSummary overview={currentOverview} runtime={currentRuntime} builds={[build(7, 'active')]} liveUrl="javascript:void(0)" />);
+  expect(screen.queryByRole('link')).toBeNull();
+});
