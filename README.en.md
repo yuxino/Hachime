@@ -8,30 +8,33 @@
     <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-%3E%3D22.12-555?style=flat&amp;logo=nodedotjs&amp;logoColor=white" alt="Node.js 22.12+"></a>
     <a href="https://www.npmjs.com/package/hachime"><img src="https://img.shields.io/npm/v/hachime?style=flat&amp;logo=npm&amp;logoColor=white&amp;label=cli" alt="hachime CLI on npm"></a>
   </p>
-  <p><a href="https://hachime.yuxino.cn"><strong>Website</strong></a> · <a href="docs/deployment.md">Deployment</a> · <a href="https://github.com/yuxino/Hachime/issues">Report an issue</a></p>
+  <p><a href="https://hachime.yuxino.cn"><strong>Website</strong></a> · <a href="docs/usage.md">User guide</a> · <a href="docs/deployment.md">Deployment</a> · <a href="https://github.com/yuxino/Hachime/issues">Issues</a></p>
   <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
 </div>
 
-Hachime serves the release gateway, web console and first-start setup wizard in one process. After a static build is published, you can switch versions, bind domains, add a passcode, inject scripts and review visits. The `hachime` CLI and GitHub Actions upload builds without storage credentials. Run it with Node.js, or with Docker.
+Hachime turns a static build into a live site you can switch and roll back with confidence. A single Node.js process serves the release gateway, web console and first-start setup wizard. After uploading `dist/`, use the console to bind domains, switch versions, add a passcode, enable shared scripts and review visits.
 
-![Setup wizard](docs/images/setup-wizard.png)
+Publishing takes three commands, with no storage credentials on the build machine:
 
-## Features
+```bash
+npm install -g hachime
+hachime login --api http://localhost:2003/api/v1 --release-token <release-token>
+hachime deploy dist --project demo-site
+```
 
-- CLI and GitHub Actions deploy through presigned uploads, so storage keys stay on the server.
-- Versions are immutable. Each version has its own preview address, with instant switching, staged rollout and rollback.
-- Project subdomains under a root domain, plus custom domain bindings.
-- Built-in monochrome passcode gate. A project named `auth` can replace the built-in page.
-- Shared script library: write a script once, enable it per project, and the server injects it into hosted pages without rebuilding the site.
-- Lightweight visit analytics. When enabled, hosted pages receive a same-origin collector script automatically.
+![Hachime project workspace](docs/images/projects.png)
 
-![Projects](docs/images/projects.png)
+## Highlights
 
-![Versions](docs/images/versions.png)
+- **Immutable releases.** Every deploy creates a separate version with a preview address. Activate, conditionally roll out or roll back without uploading the files again.
+- **Domains and access control.** Projects get subdomains under your release root domain or custom domain bindings. Each project can be public, passcode-protected or offline.
+- **Shared script library.** Manage scripts and their parameters in one place, then enable them per project and choose where the server injects them. No site rebuild is needed.
+- **Visit analytics.** When enabled with MySQL 8, Hachime adds a same-origin collector to hosted HTML and shows traffic sources, pages, devices and visitor journeys in the console.
+- **Build-friendly delivery.** The `hachime` CLI supports local builds and npm distribution. Build artifacts are uploaded through short-lived URLs, so object-storage credentials stay on the server.
 
 ## Quick start
 
-Requires Node.js 22.12 or later. SQLite uses `better-sqlite3`; on Linux, install `python3`, `make` and `g++` first.
+Requires Node.js 22.12 or later. SQLite uses `better-sqlite3`; on Linux, install `python3`, `make` and `g++` before installing from source.
 
 ```bash
 git clone https://github.com/yuxino/Hachime.git
@@ -41,11 +44,9 @@ npm run build
 npm start
 ```
 
-The first start prints a one-time Setup Token in the terminal. Open `http://localhost:2003` and finish setup with that token. Choose SQLite and Local Disk for a zero-configuration start. Data is stored in `data/` at the repository root by default.
+Open `http://localhost:2003` and enter the one-time **Setup Token** printed by the server. The wizard starts with SQLite and Local Disk by default; data is stored in `data/` at the repository root. At the end of setup, copy the Admin Token, Release Token and login command shown once on screen.
 
-Copy the Admin Token, Release Token and login command shown once at the end.
-
-Docker is also available:
+Docker works from a fresh checkout too:
 
 ```bash
 git clone https://github.com/yuxino/Hachime.git hachime
@@ -54,68 +55,31 @@ docker compose up -d
 docker logs hachime
 ```
 
-`docker logs hachime` prints the one-time Setup Token. Open `http://localhost:2003` and finish the same setup.
+Open `http://localhost:2003` and finish setup. Container data is kept in the `hachime-data` volume. For MySQL, HTTPS, backup and upgrades, see [Deployment](docs/deployment.md).
 
-## Publish a site
+## Publish your first site
 
-The CLI needs Node.js 20 or later. The current npm release is `hachime@0.1.1`, and the installed command is `hachime`.
+The `hachime` CLI requires Node.js 20 or later. The `login` command above stores the server URL and release token. Add an Admin Token as well if you want to manage projects from the terminal.
 
 ```bash
 npm install -g hachime
-hachime login --api http://localhost:2003/api/v1 --release-token <release-token> --admin-token <admin-token>
+hachime login --api http://localhost:2003/api/v1 \
+  --release-token <release-token> \
+  --admin-token <admin-token>
 cd your-site
 hachime deploy dist --project demo-site
 ```
 
-You can also run `npx hachime` without a global install. When using a CLI built from this repository, replace `hachime` with `node packages/cli/dist/cli.js`.
+The artifact directory must contain an entry HTML file (`index.html` by default). A regular deploy activates the new version when it completes. Use `hachime versions` to inspect history and `hachime rollback demo-site <version>` to return to a specific release. You can run `npx hachime` instead of a global install. To run a CLI built from this repository, replace `hachime` with `node packages/cli/dist/cli.js`.
 
-## Scripts
+## Documentation
 
-The console Scripts page stores shared scripts. A new script starts disabled; you then choose the projects where it should run. When the server returns HTML, it inserts that project's enabled scripts at the start or end of `head`, or the start or end of `body`.
+- **Getting started:** uploads, domains, passcodes, scripts, analytics and CI are covered in the [User guide](docs/usage.md).
+- **Running in production:** runtime requirements, persistent data, MySQL, object storage, HTTPS, configuration, backup and upgrades are covered in [Deployment](docs/deployment.md).
+- **CLI and CI:** commands, flags, environment variables and a GitHub Actions example are in the [CLI reference](packages/cli/README.md).
+- **How it works:** see [Architecture](docs/architecture.md) for the request path and data model, and [Security](SECURITY.md) for credentials, the passcode gate and security boundaries.
 
-- One script can be enabled on several projects. A project can inherit the default on/off state and inject position, or override them.
-- A script can declare `{{variable}}` parameters, and each project fills in its own values.
-- Editing the shared script content affects every project that uses it. Per-project on/off, position and parameter changes take effect immediately.
-- [`apps/server/scripts/library/version-update.html`](apps/server/scripts/library/version-update.html) is a sample: when the live version changes, the page asks the visitor to refresh. It is not installed automatically. Add it to the script library and enable it on a project.
-
-Visit analytics uses its own collector script, configured separately from script library entries.
-
-## Storage and databases
-
-| Database | Local Disk | Aliyun OSS | Tencent COS | Cloudflare R2 | S3 compatible |
-| --- | --- | --- | --- | --- | --- |
-| SQLite | yes | yes | yes | yes | yes |
-| MySQL 8 | yes | yes | yes | yes | yes |
-
-SQLite with Local Disk needs no external service. MySQL, object storage, HTTPS and wildcard domains are covered in [docs/deployment.md](docs/deployment.md).
-
-## HTTPS and wildcard domains
-
-Put Hachime behind a reverse proxy that forwards the original `Host` header. Templates: [deploy/Caddyfile.example](deploy/Caddyfile.example) and [deploy/nginx.example.conf](deploy/nginx.example.conf).
-
-## CLI
-
-```text
-hachime login       save the server address and tokens in ~/.hachime/config.json
-hachime deploy      upload a build directory
-hachime ls          list projects
-hachime versions    list versions of a project
-hachime rollback    switch back to an earlier version
-hachime pass        turn the passcode gate on or off
-hachime rm          delete a project and its files
-hachime init        write a GitHub Actions workflow
-```
-
-![CLI](docs/images/cli.png)
-
-## Docs
-
-- Deployment, MySQL and object storage: [docs/deployment.md](docs/deployment.md)
-- Custom gate page: deploy a project named `auth`
-- Page-update sample: [apps/server/scripts/library/version-update.html](apps/server/scripts/library/version-update.html)
-- GitHub Actions: `hachime init`, or the composite action in `packages/cli/action.yml`
-- Architecture notes: [docs/architecture.md](docs/architecture.md)
-- Security: [SECURITY.md](SECURITY.md)
+Found a problem or have a documentation improvement? Open an [issue](https://github.com/yuxino/Hachime/issues).
 
 ---
 

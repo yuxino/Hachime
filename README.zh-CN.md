@@ -1,6 +1,6 @@
 # Hachime
 
-中文说明已移至 [README.md](README.md)，英文版见 [README.en.md](README.en.md)。
+中文说明位于 [README.md](README.md)，英文版见 [README.en.md](README.en.md)。
 
 ## 快速开始
 
@@ -8,4 +8,4 @@
 
 ## 命令行
 
-见[命令行](README.md#命令行)。
+操作说明见[使用指南](docs/usage.zh-CN.md)和 [CLI 文档](packages/cli/README.md)。
