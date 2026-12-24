@@ -63,6 +63,7 @@ export type BuildInfo = {
   createdAt: string;
   gitBranch: string | null;
   gitCommit: string | null;
+  gitTag?: string;
   deploySource?: DeploySource;
   sourceRepository?: string;
   github: GitHubContext;
@@ -86,6 +87,10 @@ export type OssConfig = {
 };
 
 export type ReservedBuild = {
+  previewId?: string | null;
+  versionLabel?: string | null;
+  createdAt?: string;
+  buildInfo?: BuildInfo | null;
   id: string | number;
   version: string | number;
   ossPrefix: string;

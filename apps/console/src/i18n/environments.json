@@ -1,0 +1,20 @@
+{
+  "请使用小写字母、数字和分隔用的短横线。": "Use lowercase letters and digits, with single hyphens between words.",
+  "此标识已保留，请换一个。": "This label is reserved. Choose another one.",
+  "完整项目名不能超过 63 个字符，请缩短标识。": "Shorten the label to keep the full project name within 63 characters.",
+  "创建结果尚未确认。请先刷新环境列表，再决定是否重试。": "We couldn’t confirm creation. Refresh the list before trying again.",
+  "环境、项目名或域名已被占用。请检查已有项目或更换标识。": "The environment, project name or domain is already in use. Check existing projects or choose another label.",
+  "找不到项目或服务端还不支持环境。请核对项目和服务端版本。": "The project was not found or the server doesn’t support environments yet. Check the project and server version.",
+  "环境标识无效，请修改后重试。": "Enter a valid environment label and try again.",
+  "无法处理环境请求。请检查网络和管理员权限。": "Couldn’t complete the request. Check your connection and admin access.",
+  "高级设置 · 独立环境": "Advanced · Environments",
+  "正在读取环境…": "Loading environments…",
+  "刷新环境列表": "Refresh environments",
+  "这是独立的私有环境。若要新增其他环境，请返回生产项目。": "This is a private environment. Return to the production project to create more environments.",
+  "创建私有项目，单独管理版本、路由和灰度。测试流量不计入内置统计。": "Create a private project with separate versions, routing and rollouts. Test traffic stays out of built-in analytics.",
+  "环境标识": "Environment label",
+  "创建环境": "Create environment",
+  "新项目名为 {0}。不会复制生产构建。": "The new project will be {0}. Production builds won’t be copied.",
+  "例如 stg 或 pre。创建后用新项目名发布。": "Try stg or pre. Deploy using the new project name.",
+  "已创建 {0}，等待首次发布。": "Created {0}. Ready for the first deploy."
+}

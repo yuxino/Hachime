@@ -17,6 +17,19 @@ function renderHistory(onSelectVersion = vi.fn()) {
 }
 
 describe('BuildHistoryBrowser', () => {
+  it('keeps repeated release tags distinct and selects the right public route outside recent builds', async () => {
+    const first = 'abcdef0123456789abcdef01';
+    const second = 'fedcba9876543210fedcba98';
+    const items = [first, second].map((previewId, i) => ({ ...builds[i], previewId, versionLabel: 'release-2026.4' }));
+    vi.mocked(getReleaseBuildPage).mockResolvedValue({ items, hasMore: false, nextCursor: null });
+    const onSelectVersion = renderHistory();
+    const rows = await screen.findAllByRole('button', { name: /release-2026.4/ });
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain(first.slice(0, 10));
+    expect(rows[1].textContent).toContain(second.slice(0, 10));
+    fireEvent.click(rows[1]);
+    expect(onSelectVersion).toHaveBeenCalledWith(119, second);
+  });
   it('loads all 120 historical versions and selects an exact version outside recent builds', async () => {
     vi.mocked(getReleaseBuildPage).mockImplementation(async (_project, options) => {
       const eligible = builds.filter((build) => !options?.cursor || build.version < Number(options.cursor));

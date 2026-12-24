@@ -11,9 +11,11 @@ import { TelemetryNotice } from '../analytics/TelemetryNotice';
 export function VersionTelemetryPanel({
   project,
   version,
+  label = `v${version}`,
 }: {
   project: string;
   version: number;
+  label?: string;
 }) {
   const range = utcRangeForDays(30);
   const query = useQuery({
@@ -26,7 +28,7 @@ export function VersionTelemetryPanel({
   if (query.isLoading) {
     return (
       <section className="rounded-xl border border-edge/15 bg-panel p-6 text-xs text-ink-tertiary">
-        正在加载 v{version} 的近 30 天线上表现…
+        正在加载 {label} 的近 30 天线上表现…
       </section>
     );
   }
@@ -35,17 +37,17 @@ export function VersionTelemetryPanel({
   const mismatch = data?.enabled && (data.timezone !== 'UTC' || !dashboardMatchesFilters(data, { project, ...range }) ||
     data.errors.some(row => row.project !== project || row.releaseVersion !== version));
   if (query.isError || !data?.enabled || mismatch) {
-    return <TelemetryNotice title={`v${version} 版本表现`} error={query.error} mismatch={mismatch}
+    return <TelemetryNotice title={`${label} 版本表现`} error={query.error} mismatch={mismatch}
       schema={data?.unavailableReason === 'schema'} retry={() => void query.refetch()} />;
   }
 
   const hasData = hasQualitySamples(data) || data.errors.length > 0;
 
   return (
-    <section aria-label={`v${version} 线上表现`} className="space-y-4 overflow-y-auto rounded-xl border border-edge/15 bg-panel p-5">
+    <section aria-label={`${label} 线上表现`} className="space-y-4 overflow-y-auto rounded-xl border border-edge/15 bg-panel p-5">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-edge/10 pb-3">
         <div>
-          <h3 className="text-sm font-semibold text-ink">v{version} 近 30 天线上表现</h3>
+          <h3 className="text-sm font-semibold text-ink">{label} 近 30 天线上表现</h3>
           <p className="mt-0.5 text-xs text-ink-tertiary">UTC {range.from} 至 {range.to}，含该版本所有分组。{engagementDefinition()}</p>
         </div>
         <button type="button" onClick={() => void query.refetch()} disabled={query.isFetching} aria-label="刷新版本表现" className="mofu-icon-button">
@@ -56,7 +58,7 @@ export function VersionTelemetryPanel({
       {!hasData ? (
         <div className="py-8 text-center">
           <Activity className="mx-auto h-6 w-6 text-ink/25" />
-          <p className="mt-2.5 text-sm font-medium text-ink-secondary">v{version} 尚无采样数据</p>
+          <p className="mt-2.5 text-sm font-medium text-ink-secondary">{label} 尚无采样数据</p>
           <p className="mt-1 text-xs text-ink-tertiary">该版本上线、开启灰度或被访问后，停留、Web Vitals 与异常会自动汇总于此。</p>
         </div>
       ) : (

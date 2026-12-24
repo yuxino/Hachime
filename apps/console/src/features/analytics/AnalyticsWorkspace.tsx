@@ -393,7 +393,7 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
                           <AnalyticsBreakdown title="访问来源" dimension="referrer" help="进入网站前所在的页面或应用；来源未知表示没有可识别信息，站内访问会单独标明。" rows={data.breakdowns.referrers} {...distributionProps} selected={renderedFilters.referrer} onSelect={chooseDimension} disabled={distributionStale} getVisitUrl={analyticsReferrerUrl} limit={5} />
                         </div>
                         <div className="min-w-0 rounded-xl border border-edge/10 bg-panel p-3.5 shadow-[var(--card-shadow)]">
-                          <AnalyticsBreakdown title="热门页面" dimension="path" help="按当前指标排序，点击条目可下钻查看相关访客。" rows={data.breakdowns.pages} {...distributionProps} selected={renderedFilters.path} onSelect={chooseDimension} disabled={distributionStale} getVisitUrl={(path) => analyticsPageUrl(projectOverview?.liveUrl, path)} limit={5} />
+                          <AnalyticsBreakdown title="热门页面" dimension="path" help="按当前指标排序，点击条目可下钻查看相关访客。" rows={data.breakdowns.pages} {...distributionProps} selected={renderedFilters.path} onSelect={chooseDimension} disabled={distributionStale} getVisitUrl={(path) => projectOverview?.isEnvironment ? undefined : analyticsPageUrl(projectOverview?.liveUrl, path)} limit={5} />
                         </div>
                         <div className="min-w-0 rounded-xl border border-edge/10 bg-panel p-3.5 shadow-[var(--card-shadow)]">
                           <section aria-label="客户端分布">

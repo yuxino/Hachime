@@ -4,7 +4,7 @@ type PreviewProject = Pick<ProjectOverview,
   'latestAvailableVersion' | 'latestAvailableUrl' |
   'currentVersion' | 'currentVersionUrl' | 'currentStatus'>;
 
-function projectPageUrl(href: string | null | undefined) {
+export function projectPageUrl(href: string | null | undefined) {
   if (!href) return null;
   try {
     const url = new URL(href);
@@ -14,10 +14,21 @@ function projectPageUrl(href: string | null | undefined) {
   }
 }
 
-export function getProjectLivePage(project: Pick<ProjectOverview, 'liveUrl' | 'currentVersion' | 'currentStatus'>) {
+// Public destinations (including the analytics website shortcuts) must never
+// point directly at a private environment. Only ticket-aware actions opt in.
+export function getProjectLivePage(
+  project: Pick<ProjectOverview, 'liveUrl' | 'currentVersion' | 'currentStatus' | 'isEnvironment'>,
+  allowEnvironment = false,
+) {
+  if (project.isEnvironment && !allowEnvironment) return null;
   if (project.currentStatus !== 'active' || project.currentVersion == null || !Number.isSafeInteger(project.currentVersion) || project.currentVersion < 1) return null;
   const url = projectPageUrl(project.liveUrl);
   return url ? { href: url.href, domain: url.host } : null;
+}
+
+export function isPrivatePreview(href: string) {
+  const url = projectPageUrl(href);
+  return !!url && /^pv-[a-f0-9]{24}\./.test(url.hostname);
 }
 
 export function getProjectPreview(project: PreviewProject) {

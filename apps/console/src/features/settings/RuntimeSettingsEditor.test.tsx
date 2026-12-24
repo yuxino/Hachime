@@ -20,6 +20,12 @@ function mount(onSave = vi.fn().mockResolvedValue(undefined)) {
 }
 
 describe('RuntimeSettingsEditor', () => {
+  it('makes clear that an environment always requires a preview link, even with no passcode', () => {
+    render(<RuntimeSettingsEditor settings={settings} busy={false} isEnvironment onSave={vi.fn()} onDirtyChange={vi.fn()} />);
+    expect(screen.getByRole('radio', { name: '凭预览链接访问' })).toHaveProperty('checked', true);
+    expect(screen.getByRole('radio', { name: '预览链接和口令' })).toBeTruthy();
+    expect(screen.queryByText('公开访问')).toBeNull();
+  });
   it.each(['   ', '../private.html', 'https://elsewhere.test/index.html', 'index.html?mode=1', 'index.html#section', 'folder\\index.html'])(
     'rejects the invalid entry path %s locally and preserves the entered draft', async value => {
       const { onSave, onDirtyChange } = mount();

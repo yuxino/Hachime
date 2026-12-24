@@ -1,3 +1,4 @@
+import { describeBuild, isPreviewId, previewHint, publicOrigin, releaseTime, type VersionInfo } from './version-label.js';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import process from 'node:process';
@@ -56,7 +57,9 @@ export function printCliHelp() {
   hachime deploy dist --project demo-site
   hachime versions demo-site
   hachime rollback demo-site       只回滚到曾经上线的版本
-  hachime rollback demo-site v3    明确指定 v3 时可上线候选版本
+  hachime rollback demo-site pv-38c0187a4d    按历史中的唯一标识切换，可上线候选
+  指定版本支持完整标识或唯一前缀。旧版仍可使用 v 加版本号。
+  pv- 预览地址需要控制台授权，CLI 不会自动生成分享链接。
 `);
 }
 
@@ -126,6 +129,9 @@ type ProjectOverviewItem = {
   project: string;
   displayName?: string | null;
   currentVersion: number | null;
+  currentVersionLabel?: string | null;
+  currentPreviewId?: string | null;
+  isEnvironment?: boolean;
   accessPolicy: string;
   deploySource?: DeploySource | 'console';
   liveUrl?: string | null;
@@ -148,16 +154,23 @@ export async function runListProjectsCommand(ctx: AdminContext) {
 
   console.log(`共 ${projects.length} 个项目:\n`);
   for (const item of projects) {
-    const ver = item.currentVersion != null ? `v${item.currentVersion}` : '未上线';
+    const ver = item.currentVersion == null ? '未上线' : describeBuild({
+      version: item.currentVersion, previewId: item.currentPreviewId, versionLabel: item.currentVersionLabel,
+    });
     const src = item.deploySource ?? 'github';
-    const url = item.liveUrl || (item.liveDomain ? `https://${item.liveDomain}` : '-');
+    const url = publicOrigin(item.liveUrl || (item.liveDomain ? `https://${item.liveDomain}` : null)) || '-';
+    const policy = item.accessPolicy || 'public';
+    const access = item.isEnvironment ? '私有环境' + (policy === 'public' ? '' : ' · ' + policy) : policy;
     console.log(
-      `${item.project.padEnd(20)} ${ver.padEnd(8)} ${src.padEnd(8)} ${String(item.accessPolicy || 'public').padEnd(10)} ${url}`,
+      `${item.project.padEnd(20)} ${ver.padEnd(8)} ${src.padEnd(8)} ${access.padEnd(10)} ${url}`,
     );
   }
 }
 
 type BuildHistoryItem = {
+  previewId?: string | null;
+  project?: string;
+  versionLabel?: string | null;
   id: number;
   version: number;
   status: string;
@@ -166,7 +179,7 @@ type BuildHistoryItem = {
   activatedAt?: string | null;
   versionUrl?: string | null;
   deploySource?: DeploySource | 'console';
-  buildInfo?: { deploySource?: DeploySource | 'console' | null } | null;
+  buildInfo?: VersionInfo & { deploySource?: DeploySource | 'console' | null } | null;
 };
 
 export async function runListVersionsCommand(ctx: AdminContext, project: string) {
@@ -190,12 +203,43 @@ export async function runListVersionsCommand(ctx: AdminContext, project: string)
     const lifecycle = b.status === 'uploaded'
       ? b.activatedAt ? '  曾上线' : b.activatedAt === null ? '  未上线' : ''
       : '';
-    const preview = b.versionUrl && (b.status === 'active' || b.status === 'uploaded') ? '  ' + b.versionUrl : '';
-    const ts = b.createdAt ? b.createdAt.slice(0, 19).replace('T', ' ') : '-';
+    const url = publicOrigin(b.versionUrl, b.previewId);
+    const preview = url && (b.status === 'active' || b.status === 'uploaded') ? '  ' + url : '';
+    const ts = releaseTime(b.createdAt) || '-';
     console.log(
-      `${marker} v${String(b.version).padEnd(5)} #${String(b.id).padEnd(6)} ${b.status.padEnd(10)} ${src.padEnd(8)} ${ts}${lifecycle}${preview}`,
+      `${marker} ${describeBuild(b, undefined, false).padEnd(14)} ${b.status.padEnd(10)} ${src.padEnd(8)} ${ts}${lifecycle}${preview}`,
     );
   }
+  if (builds.some(item => isPreviewId(item.previewId))) console.log(previewHint);
+}
+
+type HistoryPage = { items: BuildHistoryItem[]; hasMore: boolean; nextCursor: string | null };
+
+async function resolvePreviewBuild(ctx: AdminContext, root: string, project: string, prefix: string) {
+  let target: BuildHistoryItem | undefined;
+  let before: number | undefined;
+  const invalid = '无法确认完整版本历史，已停止切换。请核对项目和服务端版本。';
+  // A prefix can be unique on the first page but also match an older build.
+  for (;;) {
+    const query = '/builds?pagination=cursor&limit=100' + (before == null ? '' : '&beforeVersion=' + before);
+    const page: HistoryPage = await ctx.request(ctx.apiBaseUrl, ctx.adminToken, root + query, { method: 'GET' });
+    if (!Array.isArray(page?.items) || typeof page.hasMore !== 'boolean') throw new Error(invalid);
+    for (const item of page.items) {
+      if (!item || item.project !== project || !Number.isSafeInteger(item.version) || item.version < 1 ||
+          (before != null && item.version >= before)) throw new Error(invalid);
+      if (item.previewId == null) continue;
+      if (!isPreviewId(item.previewId)) throw new Error(invalid);
+      if (!item.previewId.startsWith(prefix)) continue;
+      if (target) throw new Error('多个版本匹配该前缀，已停止切换。请使用预览域名中完整的 pv- 标识。');
+      target = item;
+    }
+    if (!page.hasMore) break;
+    const cursor = page.items.at(-1)?.version;
+    if (!cursor || page.nextCursor !== String(cursor)) throw new Error(invalid);
+    before = cursor;
+  }
+  if (!target) throw new Error('找不到对应的预览标识。请运行 hachime versions ' + project + ' 核对项目和标识。');
+  return target;
 }
 
 export async function runRollbackCommand(
@@ -208,24 +252,34 @@ export async function runRollbackCommand(
   let endpoint: string;
   let body: { expectedCurrentBuildId?: number } = {};
   let expectedVersion: number | undefined;
+  let expectedTarget: BuildHistoryItem | undefined;
   if (targetVersionRaw !== undefined) {
-    const version = Number(targetVersionRaw.replace(/^v/i, ''));
-    if (!/^v?[1-9]\d*$/i.test(targetVersionRaw) || !Number.isSafeInteger(version)) {
-      throw new Error('无效版本号，请使用正整数或 v 加正整数，例如 v3。');
+    const raw = targetVersionRaw.toLowerCase();
+    const prefix = /^pv-([a-f\d]{8,24})$/.exec(raw)?.[1] ?? (/^[a-f\d]{10,24}$/.test(raw) ? raw : null);
+    let target: BuildHistoryItem;
+    if (prefix) {
+      target = await resolvePreviewBuild(ctx, root, project, prefix);
+    } else {
+      const version = Number(raw.replace(/^v/, ''));
+      if (!/^v?[1-9]\d*$/.test(raw) || !Number.isSafeInteger(version)) {
+        throw new Error('无效版本号或标识。请使用 pv- 开头的唯一标识，旧版本可用 v 加正整数。');
+      }
+      target = await ctx.request<BuildHistoryItem>(
+        ctx.apiBaseUrl, ctx.adminToken, root + '/builds/version/' + version, { method: 'GET' },
+      );
+      if (target?.version !== version) throw new Error('无法确认目标版本。' + inspect);
     }
-    const target = await ctx.request<BuildHistoryItem>(
-      ctx.apiBaseUrl, ctx.adminToken, root + '/builds/version/' + version, { method: 'GET' },
-    );
-    if (target?.version !== version || !Number.isSafeInteger(target.id) || target.id <= 0 ||
+    if ((target.project != null && target.project !== project) || !Number.isSafeInteger(target.id) || target.id <= 0 ||
         !['uploaded', 'active'].includes(target.status)) {
       throw new Error('该版本不存在或尚未准备好，无法上线。' + inspect);
     }
     if (target.isCurrent || target.status === 'active') {
-      console.log(project + ' v' + version + ' 已是线上版本，保留当前灰度设置。');
+      console.log(project + ' ' + describeBuild(target) + ' 已是线上版本，保留当前灰度设置。');
       return;
     }
     endpoint = root + '/builds/' + target.id + '/activate';
-    expectedVersion = version;
+    expectedVersion = target.version;
+    expectedTarget = target;
   } else {
     // Version order is not activation order. The gateway selects a previously
     // activated build under its release lock, conditional on this observation.
@@ -234,7 +288,8 @@ export async function runRollbackCommand(
     );
     const current = policy?.stableBuild;
     if (!current) throw new Error('项目 ' + project + ' 没有线上版本，无法回滚。' + inspect);
-    if (!Number.isSafeInteger(current.id) || current.id <= 0 || !current.isCurrent || current.status !== 'active') {
+    if ((current.project != null && current.project !== project) ||
+        !Number.isSafeInteger(current.id) || current.id <= 0 || !current.isCurrent || current.status !== 'active') {
       throw new Error('无法确认当前线上版本。' + inspect);
     }
     body = { expectedCurrentBuildId: current.id };
@@ -253,11 +308,14 @@ export async function runRollbackCommand(
     throw new Error((error instanceof Error ? error.message : '无法确认回滚结果。') + ' ' + inspect);
   }
   if (!Number.isSafeInteger(activated?.version) || activated.version < 1 ||
+      (activated.project != null && activated.project !== project) ||
       (expectedVersion && activated.version !== expectedVersion) ||
+      (expectedTarget && activated.id != null && activated.id !== expectedTarget.id) ||
+      (expectedTarget?.previewId && activated.previewId !== expectedTarget.previewId) ||
       (activated.status && activated.status !== 'active') || activated.isCurrent === false) {
     throw new Error('无法确认回滚结果。' + inspect);
   }
-  console.log('已将项目 ' + project + ' 切换到 v' + activated.version);
+  console.log('已将项目 ' + project + ' 切换到 ' + describeBuild(activated));
 }
 
 export function mapAccessPolicyFlag(mode: AccessPolicyFlag | string): 'passcode' | 'public' | 'offline' {
@@ -284,6 +342,7 @@ export async function runPassCommand(
     },
   );
   console.log(`已将项目 ${project} 访问策略更新为 ${accessPolicy}`);
+  if (accessPolicy === 'public') console.log('私密预览和独立环境仍需单独授权。');
 }
 
 export async function runRemoveProjectCommand(

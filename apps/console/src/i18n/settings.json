@@ -56,8 +56,6 @@
   "只显示所选 Run 的独立 Job 和 Step。": "Only jobs and steps from the selected run appear here.",
   "这条 CI 活动暂时不可用": "This CI activity is unavailable",
   "任务可能尚未同步；刷新后仍可从 GitHub Run 查看。": "The task may still be syncing. Refresh or check the run on GitHub.",
-  "只显示版本 v{0} 自己的 Run、Job 和 Step。": "Only runs, jobs and steps for v{0} appear here.",
-  "版本 v{0} 还没有 CI 活动": "No CI activity for v{0} yet",
   "旧版本可能早于 CI 跟踪功能；不会用其他版本的 Run 代替。": "This version may predate CI tracking. Only runs for this version appear here.",
   "{0} · CI 活动": "{0} · CI activity",
   "该项目的创建记录与各版本构建彼此独立展示。": "Project setup and individual builds are shown separately.",
@@ -394,5 +392,7 @@
   "已与当前设置同步": "Up to date",
   "HTML 标签不合法：{0} 没有对应的开始标签": "Invalid HTML. {0} has no opening tag.",
   "HTML 标签不合法：期望 </{0}>，但遇到了 {1}": "Invalid HTML. Expected </{0}> but found {1}.",
-  "HTML 标签不合法：存在未闭合标签 <{0}>": "Invalid HTML. Missing closing tag for <{0}>."
+  "HTML 标签不合法：存在未闭合标签 <{0}>": "Invalid HTML. Missing closing tag for <{0}>.",
+  "只显示版本 {0} 自己的 Run、Job 和 Step。": "Only runs, jobs and steps for {0} appear here.",
+  "版本 {0} 还没有 CI 活动": "No CI activity for {0} yet"
 }

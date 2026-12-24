@@ -73,6 +73,23 @@ it('reports an incomplete upload without making it current', async () => {
   expect(events).not.toContain('finalize');
 });
 
+it('sends the optional release tag with the reservation and validates it before writing', async () => {
+  const { requests } = service();
+  await expect(deployFolder('demo', folder(), 'key', vi.fn(), 'invalid label')).rejects.toThrow('标签');
+  expect(requests).not.toHaveBeenCalled();
+  await deployFolder('demo', folder(), 'key', vi.fn(), 'v4.2.0-beta.3');
+  expect(JSON.parse(String(requests.mock.calls[0][1].body)).buildInfo.tag).toBe('v4.2.0-beta.3');
+});
+
+it('keeps the public release identity when finalization needs to be confirmed again', async () => {
+  const { requests } = service('lost');
+  const previewId = 'abcdef1234567890abcdef12';
+  requests.mockResolvedValueOnce(ok({ id: 17, version: 3, project: 'demo', status: 'pending', previewId }));
+  await expect(deployFolder('demo', folder(), 'key', vi.fn(), 'v4.2.0')).rejects.toMatchObject({
+    buildId: 17, version: 3, versionLabel: 'v4.2.0', previewId, message: expect.stringContaining('v4.2.0'),
+  });
+});
+
 it('confirms the same version after losing the finalize response', async () => {
   const { events } = service('lost');
   await expect(deployFolder('demo', folder(), 'key', vi.fn())).rejects.toBeInstanceOf(UnconfirmedRelease);

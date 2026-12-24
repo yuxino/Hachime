@@ -7,12 +7,14 @@ export function ProjectSubNav({
   active,
   rolloutActive = false,
   rolloutCandidateVersion = null,
+  rolloutCandidateLabel,
   onSelect,
 }: {
   project: string;
   active: ProjectPrimaryTab;
   rolloutActive?: boolean;
   rolloutCandidateVersion?: number | null;
+  rolloutCandidateLabel?: string;
   onSelect: (tab: ProjectPrimaryTab) => void;
 }) {
   const showAnalytics = project.toLowerCase() !== 'mofu';
@@ -22,7 +24,7 @@ export function ProjectSubNav({
       key: 'rollout',
       label: '灰度',
       icon: FlaskConical,
-      badge: rolloutActive && rolloutCandidateVersion != null ? `v${rolloutCandidateVersion}` : undefined,
+      badge: rolloutActive && rolloutCandidateVersion != null ? rolloutCandidateLabel ?? `v${rolloutCandidateVersion}` : undefined,
     },
     ...(showAnalytics ? [{ key: 'analytics' as const, label: '统计', icon: BarChart3 }] : []),
     { key: 'settings', label: '设置', icon: Settings },

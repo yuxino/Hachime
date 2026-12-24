@@ -18,10 +18,12 @@ function formatRate(rate: number | null) {
 
 function VariantColumn({
   title,
+  label,
   metrics,
   highlightWarning = false,
 }: {
   title: string;
+  label?: string;
   metrics: AnalyticsReleaseVariantMetrics;
   highlightWarning?: boolean;
 }) {
@@ -31,7 +33,7 @@ function VariantColumn({
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold text-ink">{title}</span>
           {metrics.version != null ? (
-            <span className="font-mono text-xs text-ink-tertiary">v{metrics.version}</span>
+            <span className="break-all font-mono text-xs text-ink-tertiary">{label ?? `v${metrics.version}`}</span>
           ) : null}
         </div>
         {highlightWarning ? (
@@ -95,11 +97,15 @@ export function RolloutComparisonCard({
   project,
   stableVersion,
   candidateVersion,
+  stableLabel,
+  candidateLabel,
   initialData,
 }: {
   project: string;
   stableVersion?: number | null;
   candidateVersion?: number | null;
+  stableLabel?: string;
+  candidateLabel?: string;
   initialData?: AnalyticsReleaseComparisonReport;
 }) {
   const range = initialData?.range ?? utcRangeForDays(7);
@@ -164,8 +170,8 @@ export function RolloutComparisonCard({
         <p className="px-4 py-6 text-xs text-ink-tertiary">正在读取稳定版与候选版的体验指标…</p>
       ) : data ? (
         <div className="grid divide-y divide-edge/10 md:grid-cols-2 md:divide-x md:divide-y-0">
-          <VariantColumn title="线上稳定版" metrics={data.stable} />
-          <VariantColumn title="灰度候选版" metrics={data.candidate} highlightWarning={candidateErrorWarning} />
+          <VariantColumn title="线上稳定版" label={stableVersion == null ? undefined : stableLabel} metrics={data.stable} />
+          <VariantColumn title="灰度候选版" label={candidateVersion == null ? undefined : candidateLabel} metrics={data.candidate} highlightWarning={candidateErrorWarning} />
         </div>
       ) : null}
     </section>

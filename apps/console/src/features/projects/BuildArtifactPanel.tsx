@@ -1,4 +1,5 @@
-import { locale } from '../../i18n/locale';
+import { releaseLabel } from '../../utils/release-identity';
+import { formError, locale, useLocale } from '../../i18n/locale';
 import { useMemo, useState, type ReactNode } from 'react';
 import {
   ArrowUpRight,
@@ -39,11 +40,13 @@ export function BuildArtifactPanel({
   build,
   manifest = null,
   isLoading = false,
-  error = null,
+  error: cachedError = null,
   onRefresh,
   formatTimestamp = defaultFormatTimestamp,
   className = '',
 }: BuildArtifactPanelProps) {
+  useLocale();
+  const error = formError(cachedError);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<ReleaseArtifactFileKind | 'all'>('all');
   const [sort, setSort] = useState<'path' | 'path-desc' | 'type'>('path');
@@ -65,7 +68,7 @@ export function BuildArtifactPanel({
 
   return (
     <section
-      aria-label={`v${build.version} 构建产物`}
+      aria-label={`${releaseLabel(build)} 构建产物`}
       className={`flex min-h-0 flex-col overflow-hidden bg-panel ${className}`}
     >
       <header className="flex items-center justify-between gap-2 border-b border-edge/15 px-4 py-2 md:px-5">
@@ -158,7 +161,7 @@ export function BuildArtifactPanel({
               />
             ) : (
               <div className="mt-3 rounded-lg border border-edge/15">
-                <ol aria-label={`v${build.version} 版本资源`} className="divide-y divide-edge/10">
+                <ol aria-label={`${releaseLabel(build)} 版本资源`} className="divide-y divide-edge/10">
                   {visibleFiles.map((file) => <ArtifactFileRow key={file.path} file={file} />)}
                 </ol>
               </div>

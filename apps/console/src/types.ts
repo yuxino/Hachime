@@ -6,7 +6,12 @@ export interface ApiResponse<T = unknown> {
 
 export type ProjectDeploySource = 'github' | 'gitlab' | 'cli' | 'console';
 
-export interface ReleaseBuild {
+export interface ReleaseIdentity {
+  previewId?: string | null;
+  versionLabel?: string | null;
+}
+
+export interface ReleaseBuild extends ReleaseIdentity {
   id: number;
   project?: string;
   version: number;
@@ -26,7 +31,7 @@ export interface ReleaseBuild {
   buildInfo?: Record<string, unknown> | null;
 }
 
-export interface RuntimeConfig {
+export interface RuntimeConfig extends ReleaseIdentity {
   deploySource?: ProjectDeploySource;
   project: string;
   version: number;
@@ -136,6 +141,7 @@ export interface ProjectRuntimeSettings {
 
 export interface ProjectOverview {
   project: string;
+  isEnvironment?: boolean;
   displayName: string | null;
   description: string | null;
   routingMode: 'history' | 'hash' | 'static';
@@ -147,19 +153,27 @@ export interface ProjectOverview {
   liveUrl: string | null;
   iconUrl: string | null;
   currentVersion: number | null;
+  currentVersionLabel?: string | null;
+  currentPreviewId?: string | null;
   currentVersionDomain: string | null;
   currentVersionUrl: string | null;
   currentStatus: ReleaseBuild['status'] | null;
   lastBuildVersion: number | null;
+  lastBuildLabel?: string | null;
+  lastBuildPreviewId?: string | null;
   lastBuildStatus: ReleaseBuild['status'] | null;
   lastBuildActivatedAt?: string | null;
   lastBuildAt: string | null;
   deploySource?: ProjectDeploySource;
   latestAvailableVersion?: number | null;
+  latestAvailableLabel?: string | null;
+  latestAvailablePreviewId?: string | null;
   latestAvailableUrl?: string | null;
   buildMode?: 'immediate' | 'stage';
   rolloutEnabled?: boolean;
   rolloutCandidateVersion?: number | null;
+  rolloutCandidateLabel?: string | null;
+  rolloutCandidatePreviewId?: string | null;
   rolloutRuleCount?: number;
   recentAnalytics?: ProjectRecentAnalytics;
 }

@@ -101,6 +101,7 @@ import { getProjectScriptTarget } from './utils/project-script-target';
 import { WorkspaceNavigation, type WorkspaceSection } from './components/workspace/WorkspaceNavigation';
 import { ThemeToggle } from './components/ui/ThemeToggle';
 import { ProjectReleaseHeaderSummary, ProjectWorkspace } from './features/projects/ProjectWorkspace';
+import { PreviewActions } from './features/projects/PreviewActions';
 import { ProjectSubNav, type ProjectPrimaryTab } from './features/projects/ProjectSubNav';
 import { RolloutComparisonCard } from './features/rollout/RolloutComparisonCard';
 import { AnalyticsSettingsPanel } from './features/settings/AnalyticsSettingsPanel';
@@ -144,6 +145,7 @@ import type {
 import { PublishDialog } from './features/projects/PublishDialog';
 import { ProjectListPage } from './features/projects/ProjectListPage';
 import { getProjectLivePage } from './utils/project-preview';
+import { parseReleaseRoute, releaseAt, releaseHint, releaseLabel, releaseRoute } from './utils/release-identity';
 import { getGitLabRelease } from './utils/gitlab';
 import { isProjectOffline, projectNeedsAttention, readProjectListState, sortProjects, type ProjectSort, type ProjectStatusFilter } from './utils/project-list-state';
 import { getProjectListReturnPath, getProjectNavigationState } from './utils/project-navigation';
@@ -151,6 +153,7 @@ import { useProjectShortcuts } from './components/workspace/useProjectShortcuts'
 import { useModalFocus } from './components/ui/useModalFocus';
 import { DraftNavigationGuard } from './components/ui/DraftNavigationGuard';
 import { RuntimeSettingsEditor } from './features/settings/RuntimeSettingsEditor';
+import { ProjectEnvironments } from './features/settings/ProjectEnvironments';
 import { DomainBindingsEditor, ProjectInfoEditor, ProjectScriptsSettings } from './features/settings/ProjectSettingsPanels';
 import ScriptDefinitionInspector from './features/scripts/ScriptDefinitionInspector';
 import ScriptChangeReviewContent from './features/scripts/ScriptChangeReviewContent';
@@ -163,6 +166,7 @@ import './index.css';
 const AnalyticsWorkspace = lazy(() => import('./features/analytics/AnalyticsWorkspace').then((module) => ({ default: module.AnalyticsWorkspace })));
 const ScriptCodeEditor = lazy(() => import('./components/ScriptCodeEditor'));
 const ConditionalRolloutPanel = lazy(() => import('./components/ConditionalRolloutPanel'));
+const GateBrandPanel = lazy(() => import('./features/settings/GateBrandPanel'));
 const CiActivityCenter = lazy(() => import('./features/ci/CiActivityCenter').then((module) => ({
   default: module.CiActivityCenter,
 })));
@@ -494,6 +498,7 @@ function App({ adminAuthRequired = true }: AppProps) {
   const setProjectPage = (page: number) => updateProjectList({ page: String(page) });
   const setProjectSort = (sort: ProjectSort) => updateProjectList({ sort, page: '1' });
   const [runtimeDraftDirty, setRuntimeDraftDirty] = useState(false);
+  const [gateDraftDirty, setGateDraftDirty] = useState(false);
   const [rolloutDraftDirty, setRolloutDraftDirty] = useState(false);
   const [settingsActionError, setSettingsActionError] = useState<string | null>(null);
   const [copiedDomain, setCopiedDomain] = useState<string | null>(null);
@@ -559,7 +564,7 @@ function App({ adminAuthRequired = true }: AppProps) {
   const [deleteProjectPending, setDeleteProjectPending] = useState(false);
   const [projectBuildPending, setProjectBuildPending] = useState(false);
   const [rolloutActionPending, setRolloutActionPending] = useState(false);
-  const [preselectedRolloutCandidateId, setPreselectedRolloutCandidateId] = useState<number | null>(null);
+  const [rolloutSelection, setRolloutSelection] = useState<{ project: string; build: ReleaseBuild; consumed: boolean } | null>(null);
   const [isBuildDispatchConfirmOpen, setIsBuildDispatchConfirmOpen] = useState(false);
   const [isBuildDispatchRetryConfirm, setIsBuildDispatchRetryConfirm] = useState(false);
   const [buildDispatchFeedbackByProject, setBuildDispatchFeedbackByProject] =
@@ -632,21 +637,21 @@ function App({ adminAuthRequired = true }: AppProps) {
   const isProjectAnalytics = Boolean(projectAnalyticsRouteMatch);
   const isProjectSettings = Boolean(projectSettingsRouteMatch);
   const settingsSectionRaw = projectSettingsSectionRouteMatch?.params.section || 'runtime';
-  const settingsSection = ['runtime', 'release', 'domains', 'scripts', 'info', 'archive'].includes(settingsSectionRaw)
+  const settingsSection = ['runtime', 'gate', 'release', 'domains', 'scripts', 'info', 'archive'].includes(settingsSectionRaw)
     ? settingsSectionRaw
     : 'runtime';
   const routeVersionToken = projectVersionRouteMatch?.params.version || null;
-  const routeVersion = routeVersionToken && /^\d+$/.test(routeVersionToken) ? Number(routeVersionToken) : null;
+  const routeRelease = parseReleaseRoute(routeVersionToken);
   const routeScriptToken = scriptRouteMatch?.params.scriptId || null;
   const isScriptCreateRoute = routeScriptToken === 'new';
   const routeScriptId = routeScriptToken && /^\d+$/.test(routeScriptToken) ? Number(routeScriptToken) : null;
   const hasInvalidScriptRoute = routeScriptToken !== null && !isScriptCreateRoute && routeScriptId === null;
-  const hasInvalidVersionRoute = routeVersionToken !== null && routeVersion === null;
+  const hasInvalidVersionRoute = routeVersionToken !== null && routeRelease === null;
   const isAnalyticsView = location.pathname === '/analytics';
   const isProjectsHome = location.pathname === '/projects';
   const isProjectDetail = Boolean(routeProject) && !isProjectSettings && !isProjectRollout && !isProjectAnalytics;
   const isProjectScopedPage = Boolean(routeProject);
-  const isVersionDetail = Boolean(routeProject && routeVersion != null);
+  const isVersionDetail = Boolean(routeProject && routeRelease != null);
   const isScriptsView = location.pathname === '/scripts' || scriptRouteMatch !== null;
   const isProjectsView = isProjectsHome || isProjectScopedPage;
   const activeTab: AppTab = isAnalyticsView ? 'analytics' : isScriptsView ? 'scripts' : 'projects';
@@ -776,10 +781,16 @@ function App({ adminAuthRequired = true }: AppProps) {
   });
 
   const selectedBuildDetailQuery = useQuery({
-    queryKey: ['project-build-detail', selectedProject, routeVersion],
-    queryFn: () => getReleaseBuildDetail(routeVersion!, selectedProject),
-    enabled: isVersionDetail && routeVersion != null,
+    queryKey: ['project-build-detail', selectedProject, routeRelease],
+    queryFn: () => getReleaseBuildDetail(routeRelease!, selectedProject),
+    enabled: isVersionDetail,
   });
+  const builds = buildsQuery.data ?? EMPTY_BUILDS;
+  const fallbackSelectedBuild = routeRelease == null ? null :
+    builds.find(build => typeof routeRelease === 'string' ? build.previewId === routeRelease : build.version === routeRelease) ?? null;
+  // CI and mutations still use the project's internal numeric version.
+  const routeVersion = typeof routeRelease === 'number' ? routeRelease :
+    selectedBuildDetailQuery.data?.version ?? fallbackSelectedBuild?.version ?? null;
 
   const rolloutPolicyQuery = useQuery({
     queryKey: ['project-rollout-policy', selectedProject],
@@ -840,7 +851,7 @@ function App({ adminAuthRequired = true }: AppProps) {
       kind: 'release',
       version: routeVersion!,
     }),
-    enabled: isVersionDetail,
+    enabled: isVersionDetail && routeVersion != null,
     refetchInterval: (query) => getCiTaskPollingInterval(query.state.data),
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
@@ -869,7 +880,8 @@ function App({ adminAuthRequired = true }: AppProps) {
     task.kind === 'release' && task.project === selectedProject
   )).map((task) => [task.id, task])).values());
   const automaticProjectCiTarget: CiActivityTarget | null = routeVersion != null
-    ? { kind: 'version', project: selectedProject, version: routeVersion }
+    ? { kind: 'version', project: selectedProject, version: routeVersion,
+      versionLabel: releaseLabel(releaseAt(routeVersion, selectedProjectOverview, selectedBuildDetailQuery.data ?? fallbackSelectedBuild)) }
     : activeSelectedReleaseCiTask
       ? {
         kind: 'run',
@@ -881,7 +893,6 @@ function App({ adminAuthRequired = true }: AppProps) {
   const projectCiPanelTarget = isInlineProjectCiActivity
     ? ciActivityTarget
     : automaticProjectCiTarget;
-  const builds = buildsQuery.data ?? EMPTY_BUILDS;
   const runtime = runtimeQuery.data || null;
   const rolloutPolicy = rolloutPolicyQuery.data || null;
   const confirmedBuildMode = !rolloutPolicyQuery.isError && rolloutPolicy?.project === selectedProject
@@ -898,8 +909,6 @@ function App({ adminAuthRequired = true }: AppProps) {
   const hasPendingProjectBuild = projectOverviews.some((project) => project.lastBuildStatus === 'pending');
   const hasPendingSelectedBuild = builds.some((build) => build.status === 'pending');
   const hasPendingVersionBuild = selectedBuildDetailQuery.data?.status === 'pending';
-  const fallbackSelectedBuild =
-    routeVersion != null ? builds.find((build) => build.version === routeVersion) || null : null;
   const selectedBuildForArtifacts =
     (isVersionDetail ? selectedBuildDetailQuery.data : null) || fallbackSelectedBuild;
   const selectedArtifactManifestQuery = useQuery({
@@ -1429,6 +1438,7 @@ function App({ adminAuthRequired = true }: AppProps) {
         queryClient.invalidateQueries({ queryKey: ['project-runtime', project] }),
         queryClient.invalidateQueries({ queryKey: ['project-rollout-policy', project] }),
         queryClient.invalidateQueries({ queryKey: ['project-runtime-settings', project] }),
+        queryClient.invalidateQueries({ queryKey: ['gate-brand', project] }),
         queryClient.invalidateQueries({ queryKey: ['project-domain-bindings', project] }),
         queryClient.invalidateQueries({ queryKey: ['script-library'] }),
         queryClient.invalidateQueries({ queryKey: ['script-usage-summaries'] }),
@@ -1631,6 +1641,7 @@ function App({ adminAuthRequired = true }: AppProps) {
       queryClient.invalidateQueries({ queryKey: ['build-history', project] }),
       queryClient.invalidateQueries({ queryKey: ['project-runtime', project] }),
       queryClient.invalidateQueries({ queryKey: ['project-build-detail', project] }),
+      queryClient.invalidateQueries({ queryKey: ['analytics-release-comparison', project] }),
     ]);
   }
 
@@ -2526,6 +2537,10 @@ function App({ adminAuthRequired = true }: AppProps) {
   const defaultProjectVersion = activeProjectBuildVersion ??
     selectNewestReleaseVersion(projectWorkspaceBuilds) ??
     productionProjectVersion;
+  const identityFor = (version: number) => releaseAt(version, selectedProjectOverview,
+    projectWorkspaceBuilds.find(build => build.version === version) ?? runtime);
+  const defaultRelease = defaultProjectVersion == null ? null : releaseRoute(identityFor(defaultProjectVersion));
+  const productionLabel = productionProjectVersion == null ? '—' : releaseLabel(identityFor(productionProjectVersion));
 
   useEffect(() => {
     if (
@@ -2542,18 +2557,18 @@ function App({ adminAuthRequired = true }: AppProps) {
       ciTasksQuery.isLoading ||
       ciTasksQuery.isFetching ||
       hasUnresolvedActiveReleaseTask ||
-      defaultProjectVersion == null
+      defaultRelease == null
     ) {
       return;
     }
 
-    navigateWorkspace(`/projects/${selectedProject}/versions/${defaultProjectVersion}`, { replace: true });
+    navigateWorkspace(`/projects/${selectedProject}/versions/${defaultRelease}`, { replace: true });
   }, [
     buildsQuery.isFetching,
     buildsQuery.isError,
     buildsQuery.isLoading,
     ciTasksQuery.isFetching,
-    defaultProjectVersion,
+    defaultRelease,
     hasInvalidVersionRoute,
     hasUnresolvedActiveReleaseTask,
     ciTasksQuery.isLoading,
@@ -2573,13 +2588,23 @@ function App({ adminAuthRequired = true }: AppProps) {
   const enabledScriptCount = projectScripts.filter((item) => item.enabled).length;
   const liveDomain =
     runtime?.liveDomain || selectedProjectOverview?.liveDomain || buildProjectDomain(selectedProject);
-  const liveUrl = selectedProjectOverview && !isProjectOffline(selectedProjectOverview) && runtimeSettings?.accessPolicy !== 'offline'
+  const projectOffline = (!!selectedProjectOverview && isProjectOffline(selectedProjectOverview)) || runtimeSettings?.accessPolicy === 'offline';
+  const livePage = selectedProjectOverview
     ? getProjectLivePage({
       ...selectedProjectOverview,
       liveUrl: runtime?.liveUrl || selectedProjectOverview.liveUrl || buildDomainUrl(liveDomain),
-    })?.href ?? null : null;
+    }, true) : null;
+  const liveUrl = projectOffline ? null : livePage?.href ?? null;
   const currentVersion =
     currentBuild?.version ?? selectedProjectOverview?.currentVersion ?? null;
+  const currentLabel = currentVersion == null ? '—' : releaseLabel(identityFor(currentVersion));
+  const rolloutCandidate = rolloutPolicy?.candidateBuild ?? builds.find(b => b.id === rolloutPolicy?.candidateBuildId);
+  const previousSelection = rolloutSelection?.project === selectedProject ? rolloutSelection : null;
+  const rolloutBuilds = previousSelection && !builds.some(build => build.id === previousSelection.build.id)
+    ? [...builds, previousSelection.build] : builds;
+  const rolloutCandidateVersion = rolloutCandidate?.version ?? selectedProjectOverview?.rolloutCandidateVersion;
+  const rolloutCandidateLabel = rolloutCandidateVersion == null ? undefined :
+    releaseLabel(releaseAt(rolloutCandidateVersion, selectedProjectOverview, rolloutCandidate));
   const activationIsCandidatePromotion = activationConfirmBuild != null &&
     rolloutPolicy?.candidateBuildId === activationConfirmBuild.id;
   const activationIsRollback = activationConfirmBuild != null &&
@@ -2770,7 +2795,7 @@ function App({ adminAuthRequired = true }: AppProps) {
   }, [isProjectsHome, projectOverviewsQuery.isSuccess, projectPage, totalProjectPages, location.search, navigate]);
 
   const hasUnsavedDraft = (isScriptsView && scriptEditorMode !== 'idle' && scriptDraftDirty) ||
-    rolloutDraftDirty || scriptVariableValuesDraft != null ||
+    rolloutDraftDirty || gateDraftDirty || scriptVariableValuesDraft != null ||
     (isBootstrapDialogOpen && !!(bootstrapProjectDraft.project.trim() || bootstrapProjectDraft.displayName.trim() || bootstrapProjectDraft.description.trim())) ||
     (isProjectSettings && ((settingsSection === 'info' && projectMetaDirty) || (settingsSection === 'runtime' && runtimeDraftDirty) || (settingsSection === 'domains' && !!domainBindingDraft.host.trim())));
   function discardWorkspaceDrafts() {
@@ -2778,6 +2803,7 @@ function App({ adminAuthRequired = true }: AppProps) {
     setProjectDraft({ displayName: runtimeSettings?.displayName || '', description: runtimeSettings?.description || '' });
     setDomainBindingDraft(createEmptyDomainBindingDraft());
     setRuntimeDraftDirty(false);
+    setGateDraftDirty(false);
     setRolloutDraftDirty(false);
     setScriptVariableValuesDraft(null);
     setIsScriptChangeReviewOpen(false);
@@ -2949,6 +2975,7 @@ function App({ adminAuthRequired = true }: AppProps) {
 
   const settingsNavItems = [
     { id: 'runtime', label: '访问与运行', icon: <SlidersHorizontal className="h-4 w-4" /> },
+    { id: 'gate', label: '门禁外观', icon: <LockKeyhole className="h-4 w-4" /> },
     { id: 'release', label: '发布策略', icon: <FlaskConical className="h-4 w-4" /> },
     { id: 'domains', label: '域名', icon: <Globe className="h-4 w-4" /> },
     { id: 'scripts', label: '脚本', icon: <Code2 className="h-4 w-4" /> },
@@ -3061,7 +3088,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                     {isProjectSettings ? <span className="hidden sm:inline">/ 设置</span> : isProjectRollout ? <span className="hidden sm:inline">/ 灰度</span> : isProjectAnalytics ? <span className="hidden sm:inline">/ 统计</span> : null}
                     {isProjectDetail && productionProjectVersion != null ? (
                       <span className="shrink-0 font-mono normal-case tracking-normal text-ink/45 lg:hidden">
-                        · v{productionProjectVersion}
+                        · {productionLabel}
                       </span>
                     ) : null}
                   </div>
@@ -3122,7 +3149,13 @@ function App({ adminAuthRequired = true }: AppProps) {
                       <Settings className="h-4 w-4" />
                     </button>
                   ) : null}
-                  {isProjectDetail && liveUrl ? (
+                  {isProjectDetail && selectedProjectOverview?.isEnvironment && livePage ? (
+                    <PreviewActions project={selectedProject} version={null} href={livePage.href} offline={projectOffline} manage
+                      aria-label={`预览环境：${projectDisplayName}（新标签页）`} className="mofu-btn-ghost h-10 gap-2 px-3">
+                      <Globe className="h-4 w-4" />
+                      <span className="hidden lg:inline">预览环境</span>
+                    </PreviewActions>
+                  ) : isProjectDetail && liveUrl ? (
                     <a
                       href={liveUrl}
                       target="_blank"
@@ -3196,12 +3229,8 @@ function App({ adminAuthRequired = true }: AppProps) {
                           : 'release'
                   }
                   rolloutActive={Boolean(rolloutPolicy?.enabled ?? selectedProjectOverview?.rolloutEnabled)}
-                  rolloutCandidateVersion={
-                    rolloutPolicy?.candidateBuild?.version
-                    ?? builds.find((b) => b.id === rolloutPolicy?.candidateBuildId)?.version
-                    ?? selectedProjectOverview?.rolloutCandidateVersion
-                    ?? null
-                  }
+                  rolloutCandidateVersion={rolloutCandidateVersion}
+                  rolloutCandidateLabel={rolloutCandidateLabel}
                   onSelect={(tab: ProjectPrimaryTab) => {
                     if (tab === 'release') navigateWithScriptGuard(`/projects/${selectedProject}`, '打开发布工作台');
                     else if (tab === 'rollout') navigateWithScriptGuard(`/projects/${selectedProject}/rollout`, '打开灰度发布');
@@ -3345,21 +3374,21 @@ function App({ adminAuthRequired = true }: AppProps) {
                         >
                           <ConditionalRolloutPanel
                             key={rolloutPolicy.project}
+                            offline={projectOffline}
+                            onRefresh={() => void refreshProjectData(selectedProject)}
                             policy={rolloutPolicy}
-                            builds={builds}
+                            builds={rolloutBuilds}
                             isBusy={rolloutActionPending}
-                            preselectedCandidateId={preselectedRolloutCandidateId}
-                            onPreselectConsumed={() => setPreselectedRolloutCandidateId(null)}
+                            preselectedCandidateId={!previousSelection?.consumed ? previousSelection?.build.id : null}
+                            onPreselectConsumed={() => setRolloutSelection(selection => selection && ({ ...selection, consumed: true }))}
                             comparisonSlot={
                               selectedProject.toLowerCase() !== 'mofu' && rolloutPolicy.buildMode === 'stage' ? (
                                 <RolloutComparisonCard
                                   project={selectedProject}
                                   stableVersion={rolloutPolicy.stableBuild?.version ?? productionProjectVersion}
-                                  candidateVersion={
-                                    rolloutPolicy.candidateBuild?.version
-                                    ?? builds.find((b) => b.id === rolloutPolicy.candidateBuildId)?.version
-                                    ?? null
-                                  }
+                                  stableLabel={rolloutPolicy.stableBuild ? releaseLabel(rolloutPolicy.stableBuild) : productionLabel}
+                                  candidateVersion={rolloutCandidate?.version ?? null}
+                                  candidateLabel={rolloutCandidateLabel}
                                 />
                               ) : null
                             }
@@ -3455,7 +3484,18 @@ function App({ adminAuthRequired = true }: AppProps) {
                               )}
                             />
                           ) : settingsSection === 'runtime' ? (
-                            runtimeSettings ? <RuntimeSettingsEditor key={selectedProject} settings={runtimeSettings} busy={runtimeActionKey === 'save-runtime'} disablePasscode={capabilities.authGateEnabled === false || ['auth', '404'].includes(selectedProject.toLowerCase())} disableOffline={selectedProject.toLowerCase() === 'mofu'} onDirtyChange={setRuntimeDraftDirty} onSave={handleRuntimeSettingsSave} /> : null
+                            runtimeSettings ? <>
+                              <RuntimeSettingsEditor key={selectedProject} settings={runtimeSettings} busy={runtimeActionKey === 'save-runtime'}
+                                isEnvironment={selectedProjectOverview?.isEnvironment}
+                                disablePasscode={capabilities.authGateEnabled === false || ['auth', '404'].includes(selectedProject.toLowerCase())}
+                                disableOffline={selectedProject.toLowerCase() === 'mofu'} onDirtyChange={setRuntimeDraftDirty} onSave={handleRuntimeSettingsSave} />
+                              <ProjectEnvironments project={selectedProject} />
+                            </> : null
+                          ) : settingsSection === 'gate' ? (
+                            !adminAuthRequired ? <p className="text-sm text-ink-secondary">请先启用管理员认证，再管理门禁外观。</p> :
+                            <Suspense fallback={<p role="status" className="text-sm text-ink-secondary">正在加载门禁外观…</p>}>
+                              <GateBrandPanel key={selectedProject} project={selectedProject} onDirtyChange={setGateDraftDirty} />
+                            </Suspense>
                           ) : settingsSection === 'release' ? (
                             <>
                               <div className="rounded-xl border border-edge/15 bg-panel px-5 py-4">
@@ -3475,6 +3515,8 @@ function App({ adminAuthRequired = true }: AppProps) {
                                 >
                                   <ConditionalRolloutPanel
                                     key={rolloutPolicy.project}
+                                    offline={projectOffline}
+                                    onRefresh={() => void refreshProjectData(selectedProject)}
                                     policy={rolloutPolicy}
                                     onDirtyChange={setRolloutDraftDirty}
                                     builds={builds}
@@ -3567,6 +3609,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                   ) : (
                     <ProjectWorkspace
                       project={selectedProject}
+                      offline={projectOffline}
                       overview={selectedProjectOverview}
                       runtime={runtime}
                       buildMode={confirmedBuildMode}
@@ -3610,7 +3653,8 @@ function App({ adminAuthRequired = true }: AppProps) {
                       selectedVersion={routeVersion}
                       rolloutPolicy={rolloutPolicy}
                       onOpenRollout={(candidateId) => {
-                        if (candidateId != null) setPreselectedRolloutCandidateId(candidateId);
+                        const build = projectWorkspaceBuilds.find(item => item.id === candidateId);
+                        setRolloutSelection(build ? { project: selectedProject, build, consumed: false } : null);
                         navigateWorkspace(`/projects/${selectedProject}/rollout`);
                       }}
                       pendingAction={
@@ -3629,11 +3673,11 @@ function App({ adminAuthRequired = true }: AppProps) {
                         setIsBuildDispatchConfirmOpen(true);
                       }}
                       onRefresh={() => void refreshProjectData(selectedProject)}
-                      onSelectVersion={(version) =>
+                      onSelectVersion={(version, previewId) =>
                         navigateWorkspace(
                           version == null
                             ? `/projects/${selectedProject}`
-                            : `/projects/${selectedProject}/versions/${version}`,
+                            : `/projects/${selectedProject}/versions/${previewId ?? releaseRoute(identityFor(version))}`,
                         )
                       }
                       onActivateVersion={(build) => setActivationConfirmBuild(build)}
@@ -4108,12 +4152,12 @@ function App({ adminAuthRequired = true }: AppProps) {
                 {confirmedBuildMode === 'stage' ? (
                   <>
                     当前使用候选发布模式。构建完成后会新增一个可预览、可配置灰度的版本，不会自动替换{' '}
-                    {currentVersion != null ? <span className="font-semibold text-ink">线上 v{currentVersion}</span> : '线上内容'}。
+                    {currentVersion != null ? <span className="font-semibold text-ink">线上 {currentLabel}</span> : '线上内容'}。
                   </>
                 ) : confirmedBuildMode === 'immediate' ? (
                   <>
                     当前仍使用兼容模式。构建成功后会立即替换{' '}
-                    {currentVersion != null ? <span className="font-semibold text-ink">线上 v{currentVersion}</span> : '线上内容'}；
+                    {currentVersion != null ? <span className="font-semibold text-ink">线上 {currentLabel}</span> : '线上内容'}；
                     构建失败不会影响生产。要先预览或灰度，请先在项目工作台开启候选发布。
                   </>
                 ) : (
@@ -4174,14 +4218,15 @@ function App({ adminAuthRequired = true }: AppProps) {
             <div className="border-b border-edge/15 px-5 py-4">
               <h2 id="activation-confirm-title" className="text-lg font-semibold text-ink">
                 {activationIsCandidatePromotion
-                  ? `全量发布 v${activationConfirmBuild.version}`
+                  ? `全量发布 ${releaseLabel(activationConfirmBuild)}`
                   : activationIsRollback
-                    ? `回滚到 v${activationConfirmBuild.version}`
-                    : `切换到 v${activationConfirmBuild.version}`}
+                    ? `回滚到 ${releaseLabel(activationConfirmBuild)}`
+                    : `切换到 ${releaseLabel(activationConfirmBuild)}`}
               </h2>
               <p className="mt-1 truncate text-sm text-ink/45">
-                v{activationConfirmBuild.version} ·{' '}
-                {activationConfirmBuild.versionDomain ||
+                {releaseLabel(activationConfirmBuild)} ·{' '}
+                {releaseHint(activationConfirmBuild) || activationConfirmBuild.versionDomain ||
+                  (activationConfirmBuild.previewId ? formatDate(activationConfirmBuild.createdAt) : null) ||
                   buildVersionDomain(selectedProject, activationConfirmBuild.version) ||
                   '预览域名'}
               </p>
@@ -4190,13 +4235,13 @@ function App({ adminAuthRequired = true }: AppProps) {
               <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-lg border border-edge/15 bg-panel p-4">
                 <div>
                   <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-ink/35">From</p>
-                  <p className="mt-2 font-mono text-xl font-semibold text-ink">{currentVersion != null ? `v${currentVersion}` : '—'}</p>
+                  <p className="mt-2 break-all font-mono text-xl font-semibold text-ink">{currentLabel}</p>
                   <p className="mt-1 text-xs text-ink/70">当前生产</p>
                 </div>
                 <ChevronRight className="h-4 w-4 text-ink/30" aria-hidden="true" />
                 <div className="text-right">
                   <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-ink/35">To</p>
-                  <p className="mt-2 font-mono text-xl font-semibold text-ink">v{activationConfirmBuild.version}</p>
+                  <p className="mt-2 break-all font-mono text-xl font-semibold text-ink">{releaseLabel(activationConfirmBuild)}</p>
                   <p className="mt-1 text-xs text-ink/70">目标版本</p>
                 </div>
               </div>
@@ -4249,9 +4294,9 @@ function App({ adminAuthRequired = true }: AppProps) {
         local={capabilities.storageDriver === 'local'}
         onClose={() => setPublishTarget(null)}
         onRefresh={project => { void refreshProjectData(project); }}
-        onOpen={(project, version) => {
+        onOpen={(project, version, previewId) => {
           setPublishTarget(null);
-          navigateWorkspace('/projects/' + project + (version ? '/versions/' + version : ''));
+          navigateWorkspace('/projects/' + project + (version ? '/versions/' + (previewId ?? version) : ''));
         }}
         onBootstrap={publishTarget === 'new' && capabilities.githubIntegrationEnabled ? () => {
           setPublishTarget(null);

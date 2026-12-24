@@ -963,10 +963,11 @@ function getActivityContext(target: CiActivityTarget, tasks: readonly CiTask[]) 
     };
   }
   if (target.kind === 'version') {
+    const versionLabel = target.versionLabel ?? `v${target.version}`;
     return {
-      title: `${displayName || target.project} · v${target.version} CI`,
-      description: `只显示版本 v${target.version} 自己的 Run、Job 和 Step。`,
-      emptyTitle: `版本 v${target.version} 还没有 CI 活动`,
+      title: `${displayName || target.project} · ${versionLabel} CI`,
+      description: `只显示版本 ${versionLabel} 自己的 Run、Job 和 Step。`,
+      emptyTitle: `版本 ${versionLabel} 还没有 CI 活动`,
       emptyDescription: '旧版本可能早于 CI 跟踪功能；不会用其他版本的 Run 代替。',
     };
   }
@@ -990,7 +991,7 @@ function getEmbeddedActivityTitle(target: CiActivityTarget) {
   if (target.kind === 'run') {
     return target.version == null ? '版本分配中' : `v${target.version} CI`;
   }
-  if (target.kind === 'version') return `v${target.version} CI`;
+  if (target.kind === 'version') return `${target.versionLabel ?? 'v' + target.version} CI`;
   if (target.kind === 'project') return 'CI 活动';
   return 'CI 活动';
 }

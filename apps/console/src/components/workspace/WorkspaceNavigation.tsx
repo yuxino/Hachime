@@ -1,4 +1,5 @@
 import { LanguageToggle } from '../../i18n/LanguageToggle';
+import { isPreviewId, overviewRelease, releaseLabel } from '../../utils/release-identity';
 import { useLocale } from '../../i18n/locale';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowUpRight, BarChart3, Code2, Command, FolderKanban, LockKeyhole, Pin, Search, X } from 'lucide-react';
@@ -9,6 +10,8 @@ type ProjectLink = {
   project: string;
   displayName?: string | null;
   currentVersion?: number | null;
+  currentVersionLabel?: string | null;
+  currentPreviewId?: string | null;
   iconUrl?: string | null;
   accessPolicy?: 'public' | 'passcode' | 'offline';
   domainCount?: number;
@@ -88,11 +91,11 @@ export function WorkspaceNavigation({ active, selectedProject, projects, pinnedP
   const dialogRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const shortcuts = [...new Set([...pinnedProjects, ...recentProjects, ...projects.map(project => project.project)])].map(id => projects.find(project => project.project === id)).filter((project): project is ProjectLink => project != null).slice(0, 8);
-  const settings = [{ key: 'runtime', label: '访问与运行' }, { key: 'release', label: '发布策略' }, { key: 'domains', label: '域名' }, { key: 'scripts', label: '项目脚本' }, { key: 'info', label: '项目信息' }, { key: 'archive', label: '删除项目' }];
-  const projectVersionSearch = search.trim().match(/^([^\s]+)\s+v?(\d+)$/i);
+  const settings = [{ key: 'runtime', label: '访问与运行' }, { key: 'gate', label: '门禁外观' }, { key: 'release', label: '发布策略' }, { key: 'domains', label: '域名' }, { key: 'scripts', label: '项目脚本' }, { key: 'info', label: '项目信息' }, { key: 'archive', label: '删除项目' }];
+  const projectVersionSearch = search.trim().match(/^([^\s]+)\s+v?([0-9a-f]{24}|\d+)$/i);
   const versionProject = projectVersionSearch ? projects.find(project => project.project === projectVersionSearch[1] || project.displayName === projectVersionSearch[1]) : null;
   const items = [
-    ...(versionProject && projectVersionSearch ? [{ key: 'version', path: `/projects/${versionProject.project}/versions/${projectVersionSearch[2]}`, label: `${versionProject.displayName || versionProject.project} v${projectVersionSearch[2]}`, detail: '版本 · 打开指定构建' }] : []),
+    ...(versionProject && projectVersionSearch ? [{ key: 'version', path: `/projects/${versionProject.project}/versions/${projectVersionSearch[2].toLowerCase()}`, label: `${versionProject.displayName || versionProject.project} ${isPreviewId(projectVersionSearch[2].toLowerCase()) ? projectVersionSearch[2].slice(0, 10) : 'v' + projectVersionSearch[2]}`, detail: '版本 · 打开指定构建' }] : []),
     ...sections.map((section) => ({ key: section.id, path: section.path, label: section.label, detail: section.detail })),
     ...projects.map((project) => ({ key: `project:${project.project}`, path: `/projects/${project.project}`, label: project.displayName || project.project, detail: `项目 · ${project.project}` })),
     ...scripts.map(script => ({ key: `script:${script.id}`, path: `/scripts/${script.id}`, label: script.name, detail: `脚本 · ${script.category || '未分类'}` })),
@@ -177,7 +180,7 @@ export function WorkspaceNavigation({ active, selectedProject, projects, pinnedP
                 ) : offline ? (
                   <span className="shrink-0 text-[10px] text-ink-tertiary">已下线</span>
                 ) : project.currentVersion != null ? (
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-ink-tertiary">v{project.currentVersion}</span>
+                  <span className="max-w-[7rem] shrink-0 truncate font-mono text-[10px] tabular-nums text-ink-tertiary">{releaseLabel(overviewRelease(project, project.currentVersion))}</span>
                 ) : null}
               </button>
             );

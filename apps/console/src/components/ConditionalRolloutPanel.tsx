@@ -1,3 +1,7 @@
+import { releaseHint, releaseLabel, releaseRoute } from '../utils/release-identity';
+import { ApiError } from '../utils/api';
+import { formError, useLocale } from '../i18n/locale';
+import { CanaryControls, type CanaryChange } from '../features/rollout/CanaryControls';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowRight,
@@ -13,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { PreviewActions } from '../features/projects/PreviewActions';
 import type {
   ProjectReleasePolicy,
   ReleaseBuild,
@@ -25,6 +30,7 @@ import {
   createConditionalRolloutDraft,
   createRolloutRuleGroup,
   serializeConditionalRolloutDraft,
+  simpleCanaryPercent,
   summarizeRolloutRuleGroup,
   validateConditionalRolloutDraft,
 } from '../utils/conditional-rollout';
@@ -38,12 +44,16 @@ type RevisionCallback = (input: RolloutPolicyRevisionInput) => void | Promise<vo
 
 interface PolicyConfirmationSnapshot {
   action: PolicyAction;
+  change?: CanaryChange;
+  stable: ReleaseBuild | null;
   project: string;
   revision: number;
   candidate: ReleaseBuild | null;
 }
 
 export interface ConditionalRolloutPanelProps {
+  offline?: boolean;
+  onRefresh?: () => void;
   policy: ProjectReleasePolicy;
   builds: readonly ReleaseBuild[];
   isBusy?: boolean;
@@ -59,7 +69,18 @@ export interface ConditionalRolloutPanelProps {
 }
 
 function errorMessage(error: unknown) {
+  if (error instanceof ApiError) {
+    if (error.status === 409) return '策略已变化或候选版本不可用。请刷新策略，核对线上版本后再确认。';
+    if (error.status === 401 || error.status === 403) return '没有发布权限或登录已失效。请使用管理员密钥重新登录。';
+    if (error.outcomeUnknown) return '无法确认灰度是否已更新。请先刷新策略核对，避免重复提交。';
+    if (error.status === 429) return '请求过于频繁，请稍后重试。';
+  }
   return error instanceof Error ? error.message : '操作没有完成，请稍后重试。';
+}
+
+function releaseSummary(build: ReleaseBuild) {
+  const hint = releaseHint(build);
+  return hint ? `${releaseLabel(build)} · ${hint}` : releaseLabel(build);
 }
 
 function findCandidateBuild(policy: ProjectReleasePolicy, builds: readonly ReleaseBuild[]) {
@@ -147,6 +168,7 @@ function createPresetRule(kind: 'preview' | 'mobile' | 'sample'): RolloutRuleGro
 }
 
 interface SettingsDrawerProps {
+  offline: boolean;
   policy: ProjectReleasePolicy;
   builds: readonly ReleaseBuild[];
   isBusy: boolean;
@@ -159,6 +181,7 @@ interface SettingsDrawerProps {
 }
 
 function SettingsDrawer({
+  offline,
   policy,
   builds,
   isBusy,
@@ -329,25 +352,25 @@ function SettingsDrawer({
                   <p className="text-xs font-semibold text-accent-text">01</p>
                   <h3 id={`${titleId}-candidate`} className="mt-1 text-base font-semibold text-ink">选择候选版本</h3>
                 </div>
-                {draftCandidate?.versionUrl ? (
-                  <a
+                {!offline && draftCandidate?.versionUrl ? (
+                  <PreviewActions
+                    project={policy.project}
+                    version={draftCandidate.version}
                     href={draftCandidate.versionUrl}
-                    target="_blank"
-                    rel="noreferrer"
                     className="inline-flex items-center gap-1.5 text-xs font-medium text-accent-text hover:underline"
                   >
-                    预览 v{draftCandidate.version}
+                    预览 {releaseLabel(draftCandidate)}
                     <ArrowUpRight className="h-3.5 w-3.5" />
-                  </a>
+                  </PreviewActions>
                 ) : null}
               </div>
               <label className="mt-3 block">
                 <span className="sr-only">候选版本</span>
                 <select
-                  value={draft.candidateBuildId ?? ''}
+                  value={draftCandidate ? releaseRoute(draftCandidate) : ''}
                   onChange={(event) => setDraft((current) => ({
                     ...current,
-                    candidateBuildId: event.target.value ? Number(event.target.value) : null,
+                    candidateBuildId: candidateOptions.find(build => String(releaseRoute(build)) === event.target.value)?.id ?? null,
                   }))}
                   disabled={policy.enabled}
                   className="mofu-input min-h-12 disabled:opacity-50"
@@ -355,7 +378,7 @@ function SettingsDrawer({
                 >
                   <option value="">选择一个可发布版本</option>
                   {candidateOptions.map((build) => (
-                    <option key={build.id} value={build.id}>v{build.version} · 可发布</option>
+                    <option key={build.id} value={releaseRoute(build)}>{releaseSummary(build)} · 可发布</option>
                   ))}
                 </select>
               </label>
@@ -499,6 +522,10 @@ function SettingsDrawer({
 
 interface ConfirmationDialogProps {
   action: ConfirmedPolicyAction;
+  stable: ReleaseBuild | null;
+  change?: CanaryChange;
+  refreshRequired?: boolean;
+  onRefresh?: () => void;
   candidate: ReleaseBuild | null;
   pending: boolean;
   error: string | null;
@@ -510,6 +537,10 @@ interface ConfirmationDialogProps {
 
 function ConfirmationDialog({
   action,
+  stable,
+  change,
+  refreshRequired,
+  onRefresh,
   candidate,
   pending,
   error,
@@ -525,15 +556,24 @@ function ConfirmationDialog({
   const cancelRef = useRef<HTMLButtonElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const [isolationConfirmed, setIsolationConfirmed] = useState(false);
-  const versionLabel = candidate ? `v${candidate.version}` : '候选版本';
+  const [adopted, setAdopted] = useState(false);
+  const checkCache = action === 'resume' && !change?.previous;
+  const versionLabel = candidate ? releaseLabel(candidate) : '候选版本';
   const copy = {
     pause: {
       title: '暂停灰度？',
-      description: '暂停后，所有新访问都会使用线上版本；候选版本和规则会保留。',
+      description: stable && candidate
+        ? `线上 ${releaseSummary(stable)} 将接收全部新访问。候选 ${releaseSummary(candidate)} 的流量降至 0%，保留现有规则。`
+        : '暂停后，所有新访问都会使用线上版本；候选版本和规则会保留。',
       confirm: '确认暂停',
       tone: 'mofu-btn-primary',
     },
-    resume: {
+    resume: change ? {
+      title: '确认按比例灰度',
+      description: `线上 ${releaseSummary(change.stable)}，候选 ${releaseSummary(change.candidate)}。候选流量从 ${change.previous}% 调整到 ${change.percent}%。`,
+      confirm: '确认应用比例',
+      tone: 'mofu-btn-primary',
+    } : {
       title: '开始灰度？',
       description: `开始后，命中访问条件的人会立即使用 ${versionLabel}。`,
       confirm: '确认开始灰度',
@@ -561,7 +601,7 @@ function ConfirmationDialog({
     if (error) errorRef.current?.focus();
   }, [error]);
 
-  const confirmDisabled = pending || (action === 'resume' && !isolationConfirmed);
+  const confirmDisabled = pending || refreshRequired || (checkCache && !isolationConfirmed) || (change?.adopt && !adopted);
 
   return (
     <div
@@ -582,7 +622,7 @@ function ConfirmationDialog({
           if (event.key === 'Escape' && !pending) onCancel();
           trapDialogFocus(event, dialogRef.current);
         }}
-        className="mofu-card w-full max-w-md overflow-hidden shadow-[var(--modal-shadow)]"
+        className="mofu-card max-h-[90dvh] w-full max-w-md overflow-y-auto break-words shadow-[var(--modal-shadow)]"
       >
         <div className="flex items-start justify-between gap-4 border-b border-edge/15 px-5 py-5">
           <div>
@@ -595,7 +635,13 @@ function ConfirmationDialog({
         </div>
 
         <div className="space-y-4 px-5 py-5">
-          {action === 'resume' ? (
+          {change?.percent === 100 && <p className="text-sm leading-6">100% 仍是灰度，线上版本保持不变。全量发布才会替换线上版本。</p>}
+          {change?.adopt && <label className="flex items-start gap-3 text-sm leading-6">
+            <input type="checkbox" checked={adopted} onChange={event => setAdopted(event.target.checked)}
+              className="mt-1 h-5 w-5 shrink-0 accent-current" />
+            我确认开启候选发布。后续构建需手动上线，此设置不可撤销。
+          </label>}
+          {checkCache ? (
             <div className="rounded-xl border border-pending/25 bg-pending/10 px-4 py-3">
               <label className="flex items-start gap-3">
                 <input
@@ -625,6 +671,7 @@ function ConfirmationDialog({
               className="rounded-xl border border-danger/25 bg-danger/10 px-4 py-3 text-sm leading-6 text-danger-text outline-none"
             >
               {error}
+              {refreshRequired && onRefresh && <button type="button" className="ml-2 underline underline-offset-4" onClick={onRefresh}>刷新策略</button>}
             </div>
           ) : null}
 
@@ -642,6 +689,8 @@ function ConfirmationDialog({
 }
 
 export default function ConditionalRolloutPanel({
+  offline = false,
+  onRefresh,
   policy,
   builds,
   isBusy = false,
@@ -655,6 +704,7 @@ export default function ConditionalRolloutPanel({
   onDiscard,
   onDirtyChange,
 }: ConditionalRolloutPanelProps) {
+  useLocale();
   const titleId = useId();
   const moreActionsId = useId();
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -666,18 +716,42 @@ export default function ConditionalRolloutPanel({
   const [moreOpen, setMoreOpen] = useState(false);
   const [confirmation, setConfirmation] = useState<PolicyConfirmationSnapshot | null>(null);
   const [pendingAction, setPendingAction] = useState<PolicyAction | null>(null);
+  const [refreshRequired, setRefreshRequired] = useState(false);
+  const [drawerDirty, setDrawerDirty] = useState(false);
+  const [quickDirty, setQuickDirty] = useState(false);
+  const [selection, setSelection] = useState<{ revision: number; id: number } | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [announcement, setAnnouncement] = useState('');
+  const [lastResult, setLastResult] = useState<PolicyAction | number | null>(null);
+  const announcement = lastResult == null ? formError(localError) : typeof lastResult === 'number'
+    ? `灰度目标已更新为 ${lastResult}%。`
+    : {
+      pause: '灰度已暂停。',
+      resume: '灰度已开始。',
+      promote: '全量发布请求已提交。',
+      discard: '灰度已结束。',
+    }[lastResult];
+
+  const stableBuild = policy.stableBuild ?? builds.find((build) => build.isCurrent) ?? null;
+  const configured = simpleCanaryPercent(policy);
+  const quick = !offline && configured !== null && stableBuild?.status === 'active' &&
+    !builds.some(build => build.isCurrent && build.id !== stableBuild.id);
+  useEffect(() => {
+    onDirtyChange?.(drawerDirty || quickDirty);
+    return () => onDirtyChange?.(false);
+  }, [drawerDirty, quickDirty, onDirtyChange]);
 
   useEffect(() => {
     if (preselectedCandidateId != null) {
-      setDrawerInitialCandidateId(preselectedCandidateId);
-      setSettingsOpen(true);
+      if (quick && !policy.enabled) {
+        setSelection({ revision: policy.revision, id: preselectedCandidateId });
+      } else {
+        setDrawerInitialCandidateId(preselectedCandidateId);
+        setSettingsOpen(true);
+      }
       onPreselectConsumed?.();
     }
-  }, [preselectedCandidateId, onPreselectConsumed]);
+  }, [preselectedCandidateId, onPreselectConsumed, quick, policy.enabled, policy.revision]);
 
-  const stableBuild = policy.stableBuild ?? builds.find((build) => build.isCurrent) ?? null;
   const candidateBuild = findCandidateBuild(policy, builds);
   const status = getPolicyStatus(policy);
   const enabledGroups = policy.rules.groups.filter((group) => group.enabled);
@@ -719,17 +793,20 @@ export default function ConditionalRolloutPanel({
     setSettingsOpen(true);
   }
 
-  function openConfirmation(action: PolicyAction, trigger?: HTMLElement) {
+  function openConfirmation(action: PolicyAction, trigger?: HTMLElement, change?: CanaryChange) {
     returnFocusRef.current = trigger ?? (document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null);
     setLocalError(null);
     setMoreOpen(false);
+    setRefreshRequired(false);
     setConfirmation({
       action,
+      change,
+      stable: stableBuild,
       project: policy.project,
       revision: policy.revision,
-      candidate: candidateBuild ? { ...candidateBuild } : null,
+      candidate: change?.candidate ?? (candidateBuild ? { ...candidateBuild } : null),
     });
   }
 
@@ -741,25 +818,29 @@ export default function ConditionalRolloutPanel({
       promote: onPromote,
       discard: onDiscard,
     }[action];
-    const successMessage = {
-      pause: '灰度已暂停。',
-      resume: '灰度已开始。',
-      promote: '全量发布请求已提交。',
-      discard: '灰度已结束。',
-    }[action];
-
+    setLastResult(null);
     setPendingAction(action);
     setLocalError(null);
     try {
       if (snapshot.project !== policy.project) {
         throw new Error('项目已经切换，请重新确认。');
       }
-      await callback({ expectedRevision: snapshot.revision });
-      setAnnouncement(successMessage);
+      if (snapshot.change) {
+        const selected = builds.find(build => build.id === snapshot.change?.candidate.id) ??
+          (candidateBuild?.id === snapshot.change.candidate.id ? candidateBuild : null);
+        if (!quick || snapshot.revision !== policy.revision || snapshot.stable?.id !== stableBuild?.id ||
+          !selected || selected.version !== snapshot.change.candidate.version || !isReleaseBuildPublishable(selected)) {
+          throw new ApiError('灰度策略已经变化，请刷新后重试。', 409);
+        }
+        await onSave(snapshot.change.input);
+      } else {
+        await callback({ expectedRevision: snapshot.revision });
+      }
+      setLastResult(snapshot.change?.percent ?? action);
       setConfirmation(null);
     } catch (error) {
+      setRefreshRequired(error instanceof ApiError && (error.status === 409 || error.outcomeUnknown || error.status === 401 || error.status === 403));
       setLocalError(errorMessage(error));
-      setAnnouncement('操作失败，线上策略没有改变。');
     } finally {
       setPendingAction(null);
     }
@@ -788,56 +869,54 @@ export default function ConditionalRolloutPanel({
 
           <div className="rounded-2xl border border-edge/15 bg-canvas/70 px-4 py-4 sm:px-5">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-edge/15 bg-panel px-2.5 py-1 font-mono text-xs font-semibold text-ink">
+              <span className="inline-flex max-w-full items-center gap-1.5 break-all rounded-md border border-edge/15 bg-panel px-2.5 py-1 font-mono text-xs font-semibold text-ink">
                 <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
-                线上 {stableBuild ? `v${stableBuild.version}` : '—'}
+                线上 {stableBuild ? releaseLabel(stableBuild) : '—'}
               </span>
               <ArrowRight className="h-4 w-4 text-ink-tertiary" aria-hidden="true" />
-              <span className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-xs font-semibold ${candidateBuild ? 'border-edge/15 bg-panel text-ink' : 'border-dashed border-edge/15 text-ink-tertiary'}`}>
+              <span className={`inline-flex max-w-full items-center gap-1.5 break-all rounded-md border px-2.5 py-1 font-mono text-xs font-semibold ${candidateBuild ? 'border-edge/15 bg-panel text-ink' : 'border-dashed border-edge/15 text-ink-tertiary'}`}>
                 {policy.enabled && candidateBuild ? <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" /> : null}
-                候选 {candidateBuild ? `v${candidateBuild.version}` : '未选择'}
+                候选 {candidateBuild ? releaseLabel(candidateBuild) : '未选择'}
               </span>
-              {candidateBuild?.versionUrl ? (
-                <a
+              {!offline && candidateBuild?.versionUrl ? (
+                <PreviewActions
+                  project={policy.project}
+                  version={candidateBuild.version}
                   href={candidateBuild.versionUrl}
-                  target="_blank"
-                  rel="noreferrer"
                   className="ml-auto inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-edge/15 bg-panel px-2.5 text-xs font-medium text-ink transition hover:bg-raised"
                 >
                   预览
                   <ArrowUpRight className="h-3.5 w-3.5" />
-                </a>
+                </PreviewActions>
               ) : null}
             </div>
 
             <div className="mt-4" aria-label="流量分流示意">
-              <div className="flex items-center justify-between text-[11px] text-ink-tertiary">
+              <div className="flex flex-wrap items-center justify-between gap-2 break-all text-[11px] text-ink-tertiary">
                 <span>
-                  {policy.enabled && candidateBuild
-                    ? `默认流量 → 稳定版 ${stableBuild ? `v${stableBuild.version}` : '线上'}`
-                    : `100% 流量 → 稳定版 ${stableBuild ? `v${stableBuild.version}` : '线上'}`}
+                  {!stableBuild ? '暂无线上版本' : policy.enabled && configured !== null
+                    ? `线上目标 ${100 - configured}%`
+                    : policy.enabled && candidateBuild
+                    ? `默认流量 → 稳定版 ${stableBuild ? releaseLabel(stableBuild) : '线上'}`
+                    : `100% 流量 → 稳定版 ${stableBuild ? releaseLabel(stableBuild) : '线上'}`}
                 </span>
                 <span className="font-mono">
-                  {policy.enabled && candidateBuild
-                    ? `条件命中 (${candidateGroups.length} 组) → v${candidateBuild.version}`
+                  {!stableBuild ? '尚未分流' : policy.enabled && configured !== null
+                    ? `候选目标 ${configured}%`
+                    : policy.enabled && candidateBuild
+                    ? `条件命中 (${candidateGroups.length} 组) → ${releaseLabel(candidateBuild)}`
                     : '候选流量 0%'}
                 </span>
               </div>
-              <div className="mt-1.5 flex h-2.5 w-full overflow-hidden rounded-full bg-ink/[0.08] p-0.5">
-                <div
-                  className="h-full rounded-full bg-ink/35 transition-all duration-300"
-                  style={{ width: policy.enabled && candidateBuild && candidateGroups.length > 0 ? '72%' : '100%' }}
-                />
-                {policy.enabled && candidateBuild && candidateGroups.length > 0 ? (
-                  <div className="ml-0.5 h-full flex-1 rounded-full bg-ink transition-all duration-300" />
-                ) : null}
-              </div>
+              {stableBuild && configured !== null && <div className="mt-2 flex h-2 w-full justify-end overflow-hidden rounded-full bg-ink/15">
+                <div className="h-full bg-ink transition-all duration-300" style={{ width: `${policy.enabled ? configured : 0}%` }} />
+              </div>}
             </div>
 
             <div className="mt-3.5 border-t border-edge/10 pt-3">
               {policy.buildMode === 'immediate' ? (
                 <p className="text-sm text-ink/55">{status.detail}</p>
-              ) : enabledGroups.length > 0 ? (
+              ) : configured !== null && quick ? null : enabledGroups.length > 0 ? (
                 <div className="flex items-start gap-3">
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-ink">{enabledGroups.length} 组访问条件</p>
@@ -852,12 +931,20 @@ export default function ConditionalRolloutPanel({
               ) : (
                 <p className="text-sm text-ink/45">还没有访问条件，所有人都会继续使用线上版本。</p>
               )}
+              {configured === null && <p className="mt-2 text-xs leading-5 text-ink-secondary">已保留高级规则。请在分流设置中调整条件，无法直接按单一比例修改。</p>}
             </div>
+            {quick && <CanaryControls key={`${policy.project}:${policy.revision}:${stableBuild.id}`}
+              policy={policy} builds={builds} stable={stableBuild} configured={configured}
+              preselectedId={selection?.revision === policy.revision ? selection.id : null}
+              disabled={actionsDisabled || !!confirmation || settingsOpen}
+              onDirtyChange={setQuickDirty}
+              onReview={(change, trigger) => openConfirmation('resume', trigger, change)}
+              onPause={trigger => openConfirmation('pause', trigger)} />}
           </div>
 
           {!confirmation && localError ? (
             <div role="alert" className="rounded-xl border border-danger/25 bg-danger/10 px-4 py-3 text-sm text-danger-text">
-              {localError}
+              {formError(localError)}
             </div>
           ) : null}
           {comparisonSlot}
@@ -870,11 +957,11 @@ export default function ConditionalRolloutPanel({
                 开启候选发布
               </button>
             ) : policy.enabled && candidateBuild ? (
-              <button ref={primaryActionRef} type="button" onClick={(event) => openConfirmation('promote', event.currentTarget)} disabled={actionsDisabled} className="mofu-btn-primary min-h-11 px-5 py-2.5" aria-label={`全量发布 v${candidateBuild.version}`}>
+              <button ref={primaryActionRef} type="button" onClick={(event) => openConfirmation('promote', event.currentTarget)} disabled={actionsDisabled} className="mofu-btn-primary min-h-11 px-5 py-2.5" aria-label={`全量发布 ${releaseLabel(candidateBuild)}`}>
                 <Rocket className="h-4 w-4" />
-                全量发布 v{candidateBuild.version}
+                全量发布 {releaseLabel(candidateBuild)}
               </button>
-            ) : canStart ? (
+            ) : canStart && !quick ? (
               <button ref={primaryActionRef} type="button" onClick={(event) => openConfirmation('resume', event.currentTarget)} disabled={actionsDisabled} className="mofu-btn-primary min-h-11 px-5 py-2.5">
                 <Rocket className="h-4 w-4" />
                 开始灰度
@@ -931,6 +1018,7 @@ export default function ConditionalRolloutPanel({
 
       {settingsOpen ? (
         <SettingsDrawer
+          offline={offline}
           policy={policy}
           builds={builds}
           isBusy={isBusy}
@@ -938,7 +1026,7 @@ export default function ConditionalRolloutPanel({
           returnFocusTo={returnFocusRef.current}
           fallbackFocusRef={primaryActionRef}
           onSave={onSave}
-          onDirtyChange={onDirtyChange}
+          onDirtyChange={setDrawerDirty}
           onClose={() => {
             setSettingsOpen(false);
             setDrawerInitialCandidateId(null);
@@ -950,19 +1038,23 @@ export default function ConditionalRolloutPanel({
         <ReleaseConfirmationDialog
           build={confirmation.candidate}
           pending={pendingAction === 'promote'}
-          error={localError}
+          error={formError(localError)}
           returnFocusTo={returnFocusRef.current}
           fallbackFocusRef={primaryActionRef}
-          description={`v${confirmation.candidate.version} 会成为新的线上版本，所有访问都会使用它，当前灰度随即结束。`}
+          description={`${releaseSummary(confirmation.candidate)} 会成为新的线上版本，所有访问都会使用它，当前灰度随即结束。`}
           onCancel={() => setConfirmation(null)}
           onConfirm={() => void runConfirmedAction(confirmation)}
         />
       ) : confirmation && confirmation.action !== 'promote' ? (
         <ConfirmationDialog
           action={confirmation.action}
+          stable={confirmation.stable}
+          change={confirmation.change}
+          refreshRequired={refreshRequired}
+          onRefresh={onRefresh && (() => { setConfirmation(null); setLocalError(null); onRefresh(); })}
           candidate={confirmation.candidate}
           pending={pendingAction === confirmation.action}
-          error={localError}
+          error={formError(localError)}
           returnFocusTo={returnFocusRef.current}
           fallbackFocusRef={primaryActionRef}
           onCancel={() => setConfirmation(null)}

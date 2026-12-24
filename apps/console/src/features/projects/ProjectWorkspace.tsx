@@ -1,3 +1,4 @@
+import { releaseLabel, releaseAt, releaseHint } from '../../utils/release-identity';
 import { locale } from '../../i18n/locale';
 import { useState, type ReactNode } from 'react';
 import {
@@ -28,7 +29,8 @@ import type {
 import type { BuildDispatchFeedback } from '../../utils/build-dispatch';
 import { getGitLabRelease, isGitLabBuild } from '../../utils/gitlab';
 import { isProjectOffline } from '../../utils/project-list-state';
-import { getProjectPreview, getProjectLivePage } from '../../utils/project-preview';
+import { getProjectPreview, getProjectLivePage, isPrivatePreview } from '../../utils/project-preview';
+import { PreviewActions } from './PreviewActions';
 import { isReleaseBuildPublishable } from '../../utils/release-build';
 import type { ReleaseArtifactManifest } from '../../utils/release-artifact-manifest';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -77,6 +79,7 @@ export type ProjectReleaseHeaderSummaryProps = {
 
 export type ProjectWorkspaceProps = {
   project: string;
+  offline?: boolean;
   overview: ProjectOverview | null;
   runtime: RuntimeConfig | null;
   builds: readonly ReleaseBuild[];
@@ -98,7 +101,7 @@ export type ProjectWorkspaceProps = {
   onPublish?: () => void;
   onDispatchBuild?: () => void;
   onRefresh?: () => void;
-  onSelectVersion?: (version: number | null) => void;
+  onSelectVersion?: (version: number | null, previewId?: string) => void;
   onActivateVersion?: (build: ReleaseBuild) => void;
   onOpenWorkflow?: (url: string) => void;
   onRefreshArtifactManifest?: () => void;
@@ -130,11 +133,12 @@ export function ProjectReleaseHeaderSummary({
     buildMode,
     hasActiveReleaseTask: activeReleaseTask != null,
   });
+  const productionLabel = releaseState.productionVersion == null ? '未上线' : releaseLabel(releaseAt(releaseState.productionVersion, overview, releaseState.productionBuild ?? runtime));
   const offline = context?.accessPolicy === 'offline' || !!(overview && isProjectOffline(overview));
   const livePage = !offline && overview && releaseState.productionConsistency !== 'conflict'
-    ? getProjectLivePage({ ...overview, liveUrl: liveUrl || runtime?.liveUrl || overview.liveUrl }) : null;
+    ? getProjectLivePage({ ...overview, liveUrl: liveUrl || runtime?.liveUrl || overview.liveUrl }, true) : null;
   const showOffline = offline && releaseState.kind === 'stable';
-  const contextSummary = getProjectContextSummary(context);
+  const contextSummary = getProjectContextSummary(context, overview?.isEnvironment);
 
   return (
     <section
@@ -143,10 +147,15 @@ export function ProjectReleaseHeaderSummary({
     >
       <div className="flex shrink-0 items-center gap-2.5">
         <span className="text-xs font-medium text-ink/70">{offline ? '保留版本' : '线上'}</span>
-        <span className="font-mono text-base font-semibold tabular-nums text-ink">
-          {releaseState.productionVersion == null ? '未上线' : `v${releaseState.productionVersion}`}
+        <span className="max-w-32 truncate font-mono text-base font-semibold tabular-nums text-ink" title={productionLabel}>
+          {productionLabel}
         </span>
-        {livePage ? (
+        {livePage && overview?.isEnvironment ? (
+          <PreviewActions project={overview.project} version={null} href={livePage.href}
+            className="hidden max-w-32 truncate text-xs font-medium text-ink/70 transition hover:text-ink 2xl:inline">
+            {livePage.domain}
+          </PreviewActions>
+        ) : livePage ? (
           <a
             href={livePage.href}
             target="_blank"
@@ -191,6 +200,7 @@ export function ProjectReleaseHeaderSummary({
 
 export function ProjectWorkspace({
   project,
+  offline: runtimeOffline,
   overview,
   runtime,
   builds,
@@ -220,7 +230,7 @@ export function ProjectWorkspace({
   formatTimestamp = defaultFormatTimestamp,
   className = '',
 }: ProjectWorkspaceProps) {
-  const offline = !!(overview && isProjectOffline(overview));
+  const offline = runtimeOffline || !!(overview && isProjectOffline(overview));
   const [detailChoice, setDetailChoice] = useState<BuildDetailTab | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const releaseState = deriveProjectReleaseState({
@@ -231,6 +241,7 @@ export function ProjectWorkspace({
     buildMode,
     hasActiveReleaseTask: activeReleaseTask != null,
   });
+  const productionLabel = releaseState.productionVersion == null ? '未上线' : releaseLabel(releaseAt(releaseState.productionVersion, overview, releaseState.productionBuild ?? runtime));
   const selectedBuild = selectedVersion == null
     ? releaseState.orderedBuilds[0] || releaseState.productionBuild || null
     : releaseState.orderedBuilds.find((build) => build.version === selectedVersion) ?? null;
@@ -304,8 +315,8 @@ export function ProjectWorkspace({
           <span className="inline-flex items-center gap-2 text-ink-secondary">
             <span className={`h-2 w-2 rounded-full ${offline || releaseState.productionVersion == null ? 'bg-ink/25' : 'bg-success'}`} aria-hidden="true" />
             {offline ? '已下线，保留' : '线上'}
-            <strong className="rounded-md border border-edge/15 bg-panel px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-ink">
-              {releaseState.productionVersion == null ? '未上线' : `v${releaseState.productionVersion}`}
+            <strong className="max-w-[50vw] truncate rounded-md border border-edge/15 bg-panel px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-ink" title={productionLabel}>
+              {productionLabel}
             </strong>
           </span>
           {offline && <span className="text-ink-secondary">切换版本不会恢复访问。</span>}
@@ -316,11 +327,11 @@ export function ProjectWorkspace({
           ) : null}
           {rolloutPolicy?.enabled && candidateBuild ? (
             <StatusBadge tone="solid" dot>
-              灰度中 · v{candidateBuild.version}
+              灰度中 · {releaseLabel(candidateBuild)}
             </StatusBadge>
           ) : candidateBuild ? (
             <StatusBadge tone="neutral">
-              已选候选 · v{candidateBuild.version}（未开启灰度）
+              已选候选 · {releaseLabel(candidateBuild)}（未开启灰度）
             </StatusBadge>
           ) : null}
         </div>
@@ -364,7 +375,7 @@ export function ProjectWorkspace({
                     className="mofu-btn-primary h-9 gap-1.5 px-3 text-xs"
                   >
                     <ArrowUpRight className="h-4 w-4" />
-                    {releaseState.nextAction.label}
+                    <span className="max-w-28 truncate">{releaseState.nextAction.label}</span>
                   </a>
                 ) : (
                   <button
@@ -384,14 +395,14 @@ export function ProjectWorkspace({
                     ) : (
                       <NextActionIcon kind={releaseState.nextAction.kind} />
                     )}
-                    {releaseState.nextAction.label}
+                    <span className="max-w-28 truncate">{releaseState.nextAction.label}</span>
                   </button>
                 )
               ) : null}
             </div>
           </header>
 
-          {showHistory ? <BuildHistoryBrowser key={project} offline={offline} project={project} selectedVersion={selectedBuild?.version ?? null} currentVersion={releaseState.productionVersion} onSelectVersion={onSelectVersion} onClose={() => setShowHistory(false)} formatTimestamp={formatTimestamp} /> : recentBuilds.length === 0 && !unresolvedActiveTask ? (
+          {showHistory ? <BuildHistoryBrowser key={project} offline={offline} project={project} selectedVersion={selectedBuild?.version ?? null} currentVersion={releaseState.productionVersion} currentLabel={productionLabel} onSelectVersion={onSelectVersion} onClose={() => setShowHistory(false)} formatTimestamp={formatTimestamp} /> : recentBuilds.length === 0 && !unresolvedActiveTask ? (
             <div className="px-5 py-12 text-center">
               <CircleDashed className="mx-auto h-7 w-7 text-ink/25" />
               <p className="mt-3 text-sm font-medium text-ink/65">暂无构建任务</p>
@@ -445,6 +456,7 @@ export function ProjectWorkspace({
                   : standaloneActivityTask == null && selectedBuild?.id === build.id;
                 const isProduction = isSameReleaseVersion(build.version, releaseState.productionVersion);
                 const gitLab = isGitLabBuild(build);
+                const hint = releaseHint(build) ?? (!build.previewId ? getShortCommit(build) : null);
                 const ciTask = gitLab ? null : getReleaseCiTaskForVersion(releaseTasks, project, build.version);
                 return (
                   <li
@@ -471,7 +483,7 @@ export function ProjectWorkspace({
                       </span>
                       <span className="min-w-0">
                         <span className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-sm font-semibold tabular-nums">v{build.version}</span>
+                          <span className="max-w-full truncate font-mono text-sm font-semibold tabular-nums" title={releaseLabel(build)}>{releaseLabel(build)}</span>
                           {gitLab && <span className="text-[11px] opacity-75">GitLab</span>}
                           {isProduction ? (
                             <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${selected ? 'bg-panel/15 text-panel' : offline ? 'bg-ink/10 text-ink-secondary' : 'bg-success/15 text-success-text'}`}>
@@ -489,7 +501,7 @@ export function ProjectWorkspace({
                             : (isProduction && !gitLab && directSourceLabel(build)) || buildStatusLabel(build, isProduction, offline)}
                         </span>
                         <span className={`mt-0.5 block truncate text-[11px] ${selected ? 'text-panel/70' : 'text-ink-tertiary'}`}>
-                          {formatTimestamp(build.createdAt)}{getShortCommit(build) ? ` · ${getShortCommit(build)}` : ''}
+                          {formatTimestamp(build.createdAt)}{hint ? ` · ${hint}` : ''}
                         </span>
                       </span>
                       <ArrowRight className={`h-3.5 w-3.5 transition group-hover:translate-x-0.5 ${selected ? 'text-panel/60' : 'text-ink-tertiary/50 group-hover:text-ink'}`} />
@@ -515,6 +527,7 @@ export function ProjectWorkspace({
           ) : selectedBuild ? (
             <>
               <BuildDetailHeader
+                project={project}
                 offline={offline}
                 build={selectedBuild}
                 ciTask={selectedBuildCiTask}
@@ -553,7 +566,7 @@ export function ProjectWorkspace({
                 />
               ) : (
                 <div className="min-h-0 xl:flex-1 xl:overflow-y-auto">
-                  <VersionTelemetryPanel project={project} version={selectedBuild.version} />
+                  <VersionTelemetryPanel project={project} version={selectedBuild.version} label={releaseLabel(selectedBuild)} />
                 </div>
               )}
             </>
@@ -752,6 +765,7 @@ function ciTaskToneClass(state: ReturnType<typeof normalizeCiTaskState>) {
 }
 
 function BuildDetailHeader({
+  project,
   offline,
   build,
   productionVersion,
@@ -768,6 +782,7 @@ function BuildDetailHeader({
   onStageForRollout,
   formatTimestamp,
 }: {
+  project: string;
   offline: boolean;
   build: ReleaseBuild;
   productionVersion: number | null;
@@ -787,7 +802,7 @@ function BuildDetailHeader({
   const isProduction = isSameReleaseVersion(build.version, productionVersion);
   const canActivate = isReleaseBuildPublishable(build, isProduction);
   const isRollback = productionVersion != null && build.version < productionVersion;
-  const previewUrl = !offline && getProjectPreview({
+  const previewUrl = getProjectPreview({
     currentStatus: build.status, currentVersion: build.version, currentVersionUrl: build.versionUrl ?? null,
   }) ? build.versionUrl : null;
   const gitLab = getGitLabRelease(build);
@@ -796,17 +811,18 @@ function BuildDetailHeader({
   const actionLabel = isProduction
     ? offline ? '当前保留版本' : '当前线上版本'
     : isRollback
-      ? `回滚到 v${build.version}`
-      : `切换到 v${build.version}`;
+      ? `回滚到 ${releaseLabel(build)}`
+      : `切换到 ${releaseLabel(build)}`;
 
   return (
-    <section aria-label={`v${build.version} 构建详情`} className="shrink-0 overflow-hidden border-b border-edge/20 bg-panel">
+    <section aria-label={`${releaseLabel(build)} 构建详情`} className="shrink-0 overflow-hidden border-b border-edge/20 bg-panel">
       <div className="flex flex-col gap-3 px-4 py-3 lg:flex-row lg:items-center lg:justify-between md:px-5">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <p className="text-xs font-medium text-ink/60">选中版本</p>
             <span className="hidden h-3 w-px bg-edge/20 sm:block" aria-hidden="true" />
-            <h2 className="text-xl font-semibold tabular-nums text-ink">v{build.version}</h2>
+            <h2 className="max-w-full break-all text-xl font-semibold tabular-nums text-ink">{releaseLabel(build)}</h2>
+            {releaseHint(build) && <span className="font-mono text-xs text-ink-secondary">{releaseHint(build)}</span>}
             <BuildStatusBadge build={build} isProduction={isProduction} offline={offline} />
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-ink/70">
@@ -832,15 +848,18 @@ function BuildDetailHeader({
 
         <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:[&>*]:min-h-11">
           {previewUrl ? (
-            <a
+            <PreviewActions
+              project={project}
+              version={build.version}
+              versionLabel={releaseLabel(build)}
+              manage
+              offline={offline}
               href={previewUrl}
-              target="_blank"
-              rel="noreferrer"
               className="mofu-btn-ghost h-9 px-3 text-xs"
             >
-              预览版本
+              {isPrivatePreview(previewUrl) ? '私密预览' : '预览版本'}
               <ArrowUpRight className="h-4 w-4" />
-            </a>
+            </PreviewActions>
           ) : null}
           {canActivate && onStageForRollout ? (
             <button
@@ -888,7 +907,7 @@ function BuildDetailHeader({
 
 function BuildProcessEmpty({ build }: { build: ReleaseBuild }) {
   return (
-    <section aria-label={`v${build.version} 构建过程`} className="flex min-h-[320px] flex-col items-center justify-center rounded-xl border border-dashed border-edge/20 bg-panel px-6 text-center">
+    <section aria-label={`${releaseLabel(build)} 构建过程`} className="flex min-h-[320px] flex-col items-center justify-center rounded-xl border border-dashed border-edge/20 bg-panel px-6 text-center">
       <Activity className="h-7 w-7 text-ink/25" />
       <h2 className="mt-3 text-sm font-semibold text-ink">没有可读取的 CI/CD 过程</h2>
       <p className="mt-1 max-w-md text-sm leading-6 text-ink/70">
@@ -970,12 +989,12 @@ function isNextActionPending(
     (state.nextAction.kind === 'refresh' && pendingAction === 'refresh');
 }
 
-function getProjectContextSummary(context?: ProjectWorkspaceContext) {
+function getProjectContextSummary(context?: ProjectWorkspaceContext, isEnvironment = false) {
   if (!context) return null;
   if (context.isLoading) return '项目配置加载中';
   const parts: string[] = [];
   if (context.routingMode) parts.push(`${context.routingMode} 路由`);
-  if (context.accessPolicy) parts.push(context.accessPolicy === 'offline' ? '已下线' : context.accessPolicy === 'passcode' ? '口令访问' : '公开访问');
+  if (context.accessPolicy) parts.push(context.accessPolicy === 'offline' ? '已下线' : context.accessPolicy === 'passcode' ? '口令访问' : isEnvironment ? '私密环境' : '公开访问');
   if (context.domainCount != null) parts.push(`${context.enabledDomainCount ?? context.domainCount}/${context.domainCount} 域名`);
   if (context.scriptCount != null) parts.push(`${context.enabledScriptCount ?? context.scriptCount}/${context.scriptCount} 脚本`);
   if (context.hasError) parts.push('部分配置不可用');

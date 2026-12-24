@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { formError } from '../../i18n/locale';
 import { ArrowUpRight, Copy, Loader2, Plus, Trash2 } from 'lucide-react';
 import type { DomainBinding, ProjectRuntimeSettings, ProjectScriptConfig } from '../../types';
 
@@ -16,7 +17,7 @@ export function ProjectInfoEditor({ project, draft, settings, dirty, busy, error
     <div className="border-y border-edge/15 py-4"><p className="text-xs text-ink/70">项目标识</p><p className="mt-1 font-mono text-sm">{project}</p></div>
     <label className="block text-sm font-medium">显示名称<input name="project-display-name" value={draft.displayName} onChange={event => onChange({ ...draft, displayName: event.target.value })} className="mofu-field mt-2" placeholder={project} disabled={busy} /><span className="mt-2 block text-xs font-normal text-ink/70">留空时使用项目标识。</span></label>
     <label className="block text-sm font-medium">项目说明<textarea name="project-description" value={draft.description} onChange={event => onChange({ ...draft, description: event.target.value })} rows={5} className="mofu-field mt-2" placeholder="这个项目做什么，当前需要关注什么" disabled={busy} /></label>
-    {error ? <p role="alert" className="text-sm text-danger-text">{error}</p> : null}
+    {error ? <p role="alert" className="text-sm text-danger-text">{formError(error)}</p> : null}
     <footer className="mofu-save-bar"><p role="status" className="flex-1 text-xs text-ink/70">{dirty ? '有未保存的修改' : `已保存 · ${settings.displayName || project}`}</p><button type="button" className="mofu-btn-ghost" onClick={onReset} disabled={!dirty || busy}>还原</button><button type="submit" className="mofu-btn-primary" disabled={!dirty || busy}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}保存信息</button></footer>
   </form>;
 }
@@ -28,7 +29,7 @@ export function DomainBindingsEditor({ domain, bindings, host, actionKey, error,
   return <div className="mofu-settings-form space-y-5"><SettingsPageHeader title="域名与访问入口" description="管理哪些域名可以路由到此项目。“路由已启用”只表示 Hachime 绑定已开启，不代表 DNS 或 HTTPS 已验证。" />
     <div className="flex flex-wrap items-center gap-3 border-y border-edge/15 py-4"><div className="min-w-0 flex-1"><p className="text-xs text-ink/70">默认域名</p><p className="mt-1 break-all text-sm font-medium">{domain}</p></div><button type="button" className="mofu-btn-ghost" onClick={() => onCopy(domain)} aria-label="复制默认域名"><Copy className="h-4 w-4" />{copied === domain ? '已复制' : '复制'}</button><a className="mofu-btn-ghost" href={`https://${domain}`} target="_blank" rel="noopener noreferrer" aria-label="打开默认域名（新标签页）"><ArrowUpRight className="h-4 w-4" />打开</a></div>
     <form onSubmit={event => { event.preventDefault(); onCreate(); }}><label htmlFor="domain-binding-host" className="mb-2 block text-sm font-medium">添加额外域名</label><div className="flex flex-wrap items-start gap-2"><input id="domain-binding-host" name="domain-binding-host" value={host} onChange={event => onHostChange(event.target.value)} className="mofu-field min-w-0 flex-[1_1_220px]" placeholder="例如 app.example.com" autoCapitalize="none" autoCorrect="off" disabled={actionKey === 'create-domain-binding'} /><button type="submit" disabled={!host.trim() || actionKey != null} className="mofu-btn-primary min-h-11">{actionKey === 'create-domain-binding' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}添加域名</button></div><p className="mt-2 text-xs leading-5 text-ink/70">只填写域名，不包含 https://、端口或路径。DNS 记录请在域名服务商处配置。</p></form>
-    {error ? <p role="alert" className="text-sm text-danger-text">{error}</p> : null}
+    {error ? <p role="alert" className="text-sm text-danger-text">{formError(error)}</p> : null}
     <div className="divide-y divide-edge/15 border-y border-edge/15">{!bindings.length ? <p className="py-8 text-sm text-ink/70">暂无额外域名，默认域名仍可使用。</p> : bindings.map(binding => <div key={binding.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><div className="min-w-0"><h3 className="break-all text-sm font-medium">{binding.host}</h3><p className="mt-1 text-xs text-ink/70">{binding.enabled ? '路由已启用' : '路由已停用'} · DNS / HTTPS 未验证</p></div><div className="flex flex-wrap gap-1"><button type="button" className="mofu-icon-button" onClick={() => onCopy(binding.host)} aria-label={`复制域名 ${binding.host}`}><Copy className="h-4 w-4" /></button><button type="button" className="mofu-btn-ghost min-h-11" disabled={actionKey != null} onClick={() => onToggle(binding)}>{binding.enabled ? '停用路由' : '启用路由'}</button><button type="button" className="mofu-icon-button" disabled={actionKey != null} onClick={() => onDelete(binding)} aria-label={`删除域名 ${binding.host}`}><Trash2 className="h-4 w-4" /></button></div></div>)}</div>
   </div>;
 }

@@ -426,3 +426,16 @@ export function validateConditionalRolloutDraft(draft: RolloutPolicyDraft) {
 
   return [...new Set(errors)];
 }
+
+// Only an empty policy or a single, enabled percentage condition can be
+// changed without losing rule ordering, exceptions or a disabled draft.
+export function simpleCanaryPercent(policy: ProjectReleasePolicy): number | null {
+  const { groups, schemaVersion } = policy.rules;
+  if (schemaVersion !== 1) return null;
+  if (!groups.length && !policy.enabled) return 0;
+  const group = groups[0];
+  if (groups.length !== 1 || !group.enabled || group.action !== 'candidate' || group.conditions.length !== 1) return null;
+  const condition = group.conditions[0];
+  return condition.source === 'percentage' && Number.isInteger(condition.percent) &&
+    condition.percent > 0 && condition.percent <= 100 ? condition.percent : null;
+}

@@ -1,4 +1,5 @@
-import type { ApiResponse, ReleaseBuild } from '../../types';
+import type { ApiResponse, ReleaseBuild, ReleaseIdentity } from '../../types';
+import { isVersionTag, releaseLabel } from '../../utils/release-identity';
 
 const API = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 const BATCH_SIZE = 100;
@@ -64,24 +65,29 @@ async function releaseRequest<T>(path: string, token: string, body: object): Pro
 export class UnconfirmedRelease extends Error {
   readonly buildId: number;
   readonly version: number;
-  constructor(buildId: number, version: number, reason = '') {
-    super(reason + '暂时无法确认 v' + version + ' 的结果。请重新确认，避免重复发布。');
+  readonly previewId?: string | null;
+  readonly versionLabel?: string | null;
+  constructor(buildId: number, version: number, reason = '', identity: ReleaseIdentity = {}) {
+    super(reason + '暂时无法确认 ' + releaseLabel({ ...identity, version }) + ' 的结果。请重新确认，避免重复发布。');
     this.buildId = buildId;
     this.version = version;
+    this.previewId = identity.previewId;
+    this.versionLabel = identity.versionLabel;
   }
 }
 
-export async function confirmRelease(id: number, version: number, token: string, fileCount: number) {
+export async function confirmRelease(id: number, version: number, token: string, fileCount: number, identity: ReleaseIdentity = {}) {
   try {
     const result = await releaseRequest<ReleaseBuild>(id + '/finalize', token, {
       buildInfo: { fileCount, deploySource: 'console' },
     });
-    if (result?.id === id && result.version === version && ['active', 'uploaded'].includes(result.status)) return result;
+    if (result?.id === id && result.version === version && (!identity.previewId || identity.previewId === result.previewId) &&
+      ['active', 'uploaded'].includes(result.status)) return result;
   } catch (error) {
     // Never start a new upload if finalize may already have committed.
-    if (error instanceof CredentialError) throw new UnconfirmedRelease(id, version, error.message);
+    if (error instanceof CredentialError) throw new UnconfirmedRelease(id, version, error.message, identity);
   }
-  throw new UnconfirmedRelease(id, version);
+  throw new UnconfirmedRelease(id, version, '', identity);
 }
 
 // Keep only the idempotency key. A retry in the same dialog must not create
@@ -108,9 +114,14 @@ async function reserve(project: string, folder: UploadFolder, token: string, bui
 
 export async function deployFolder(
   project: string, folder: UploadFolder, token: string, progress: (done: number, total: number) => void,
+  tag = '',
 ) {
+  if (tag && !isVersionTag(tag)) throw new Error('请检查版本标签。');
   const buildInfo = { deploySource: 'console', artifactDir: folder.name || '.', fileCount: folder.files.length };
-  const { id, version } = await reserve(project, folder, token, buildInfo);
+  // Labels belong to release metadata, not the site's public file manifest.
+  const reserved = await reserve(project, folder, token, tag ? { ...buildInfo, tag } : buildInfo);
+  const { id, version, previewId } = reserved;
+  const identity = { previewId, versionLabel: reserved.versionLabel || tag };
   let done = 0;
   try {
     const meta = {
@@ -152,8 +163,8 @@ export async function deployFolder(
     const failed = await releaseRequest(id + '/fail', token, {
       failureReason: '浏览器上传未完成', buildInfo,
     }).then(() => true, () => false);
-    if (!failed) throw new Error('上传中断，未能更新 v' + version + ' 的状态。请检查版本时间线。');
+    if (!failed) throw new Error('上传中断，未能更新 ' + releaseLabel({ ...identity, version }) + ' 的状态。请检查版本时间线。');
     throw error;
   }
-  return confirmRelease(id, version, token, folder.files.length);
+  return confirmRelease(id, version, token, folder.files.length, identity);
 }

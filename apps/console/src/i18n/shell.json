@@ -187,5 +187,6 @@
   "，": ", ",
   "，PV": ", PV",
   "Hachime · 发布控制台": "Hachime · Deployment console",
-  "密钥含有浏览器无法发送的字符，请检查后重新输入。": "The key contains characters your browser cannot send. Check it and try again."
+  "密钥含有浏览器无法发送的字符，请检查后重新输入。": "The key contains characters your browser cannot send. Check it and try again.",
+  "版本信息不匹配，请刷新项目后重试。": "Version mismatch. Refresh the project and try again."
 }

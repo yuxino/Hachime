@@ -289,7 +289,7 @@ export function AnalyticsExplorer({
                     rows={data.breakdowns.pages}
                     {...common}
                     getVisitUrl={(path) =>
-                      analyticsPageUrl(overview?.liveUrl, path)
+                      overview?.isEnvironment ? undefined : analyticsPageUrl(overview?.liveUrl, path)
                     }
                   />
                 ) : null}

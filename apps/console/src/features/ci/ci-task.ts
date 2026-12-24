@@ -19,7 +19,7 @@ export type SelectedCiTaskStep = {
 export type CiActivityTarget =
   | { kind: 'all' }
   | { kind: 'project'; project: string }
-  | { kind: 'version'; project: string; version: number }
+  | { kind: 'version'; project: string; version: number; versionLabel?: string }
   | { kind: 'run'; taskId: number; project: string; version: number | null };
 
 const FAILURE_CONCLUSIONS = new Set([

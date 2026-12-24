@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { get } from 'node:http';
+import { get, request } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -50,8 +50,8 @@ try {
     cwd: dir, timeout: 30_000, env: { ...base, HACHIME_API_BASE_URL: api,
       HACHIME_ADMIN_TOKEN: data.adminToken, HACHIME_RELEASE_TOKEN: data.releaseToken },
   })).stdout;
-  const site = (subdomain, path = '/', expected = 200) => new Promise((resolve, reject) => {
-    const req = get(origin + path, { headers: { Host: subdomain + '.localhost' } }, res => {
+  const site = (subdomain, path = '/', expected = 200, cookie = '') => new Promise((resolve, reject) => {
+    const req = get(origin + path, { headers: { Host: subdomain + '.localhost', Cookie:cookie } }, res => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', chunk => { body += chunk; });
@@ -72,7 +72,8 @@ try {
     await writeFile('dist/index.html', '<!doctype html><html><body>Version ' + version + '</body></html>');
     await writeFile('dist/app.js', 'window.version = ' + version);
     const output = await cli('deploy', 'dist', '--project', 'demo');
-    assert.ok(output.includes('demo-v' + version + '.localhost:'));
+    assert.match(output,/pv-[a-f0-9]{24}\.localhost:/);
+    await site('demo-v'+version,'/',404);
     assert.ok((await site('demo', '/deep/link')).includes('Version ' + version));
     assert.equal(await site('demo', '/app.js'), 'window.version = ' + version);
     assert.equal(await site('demo', '/config.json'), await readFile('dist/config.json', 'utf8'));
@@ -81,9 +82,27 @@ try {
   }
 
   assert.match(await cli('ls'), /demo\.localhost/);
-  assert.match(await cli('versions', 'demo'), /demo-v1\.localhost/);
+  assert.match(await cli('versions', 'demo'), /pv-[a-f0-9]{24}\.localhost/);
   const policyUrl = api + '/releases/projects/demo/rollout-policy';
   const admin = { Authorization: 'Bearer ' + data.adminToken, 'Content-Type': 'application/json' };
+  async function preview(version) {
+    const issue = await fetch(api+'/admin/previews',{method:'POST', headers:admin, body:JSON.stringify({project:'demo',version,mode:'private'})});
+    assert.equal(issue.status,200);
+    const access = new URL((await issue.json()).data.url);
+    const host = access.hostname.split('.')[0];
+    assert.match(host,/^pv-[0-9a-f]{24}$/);
+    await site(host,'/',404);
+    const cookie = await new Promise((resolve,reject)=>{
+      const exchange = request(origin+access.pathname,{method:'POST', headers:{Host:access.host,Origin:access.origin,'Content-Type':'application/json'}},res=>{
+        res.resume();
+        if(res.statusCode!==204||!res.headers['set-cookie'])reject(new Error('Private preview exchange failed'));
+        else resolve(res.headers['set-cookie'][0].split(';')[0]);
+      });
+      exchange.on('error',reject);
+      exchange.end(JSON.stringify({token:access.hash.slice(1)}));
+    });
+    return site(host,'/',200,cookie);
+  }
   const policy = (await (await fetch(policyUrl, { headers: admin })).json()).data;
   const update = await fetch(policyUrl, {
     method: 'PUT', headers: admin,
@@ -92,11 +111,11 @@ try {
   assert.equal(update.status, 200);
   await writeFile('dist/index.html', '<!doctype html><html><body>Unpublished</body></html>');
   await cli('deploy', 'dist', '--project', 'demo');
-  assert.match(await site('demo-v3'), /Unpublished/);
+  assert.match(await preview(3), /Unpublished/);
   assert.match(await site('demo'), /Version 2/);
   await cli('rollback', 'demo');
   assert.match(await site('demo'), /Version 1/);
-  assert.match(await site('demo-v2'), /Version 2/);
+  assert.match(await preview(2), /Version 2/);
   const history = await fetch(api + '/releases/projects/overview', { headers: { Authorization: 'Bearer ' + data.adminToken } });
   const [project] = (await history.json()).data;
   assert.equal(project.currentVersion, 1);
@@ -104,7 +123,7 @@ try {
   assert.equal(project.lastBuildActivatedAt, null);
   await cli('rollback', 'demo', 'v2');
   assert.match(await site('demo'), /Version 2/);
-  assert.match(await site('demo-v3'), /Unpublished/);
+  assert.match(await preview(3), /Unpublished/);
 
   const deep = new URL('/projects/demo/versions/1', origin);
   const html = await (await fetch(deep)).text();
@@ -153,7 +172,7 @@ try {
   const { data: page } = await filtered.json();
   assert.equal(page.items.length, 1);
   assert.equal(page.items[0].deploySource, 'gitlab');
-  assert.match(await cli('ls'), /docs-site\s+v1\s+gitlab/);
+  assert.match(await cli('ls'), /docs-site[^\n]*pv-[a-f0-9]{10}[^\n]*gitlab/);
   assert.match(await cli('versions', 'docs-site'), /gitlab/);
   await cli('pass', 'demo', 'offline');
   await site('demo', '/', 503);

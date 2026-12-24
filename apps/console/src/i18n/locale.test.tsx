@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import type { ReactNode } from 'react';
@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import AdminUnlock from '../components/AdminUnlock';
 import SetupGate from '../components/SetupGate';
 import App from '../App';
+import { BuildArtifactPanel } from '../features/projects/BuildArtifactPanel';
 import { dimensionValue } from '../features/analytics/analytics-model';
 import { normalizeScriptCategory, suggestScriptCategory } from '../features/scripts/script-category';
 import { locale, message, numberFormatter, preferenceKey, setLocale } from './locale';
@@ -23,6 +24,17 @@ afterEach(() => {
   setLocale('zh-CN');
   localStorage.clear();
   sessionStorage.clear();
+});
+
+it('translates a cached missing-manifest error in both directions without a new request', () => {
+  const build = { id: 9, version: 2, versionLabel: 'Dawn', status: 'active' as const, isCurrent: true, createdAt: '', activatedAt: null };
+  const source = '该版本未生成逐项产物清单。';
+  render(<BuildArtifactPanel build={build} error={source} />);
+  expect(screen.getByText(source)).toBeTruthy();
+  act(() => setLocale('en'));
+  expect(screen.getByText('This version has no itemized artifact manifest.')).toBeTruthy();
+  act(() => setLocale('zh-CN'));
+  expect(screen.getByText(source)).toBeTruthy();
 });
 
 it('keeps the same session, route, query, hash, raw project data and component instance', async () => {
@@ -99,6 +111,7 @@ it('translates template copy once and keeps storage keys, script categories and 
   setLocale('en');
   expect(formatter.format(10000)).toBe('10K');
   expect(message('打开 {0} · v{1}（新标签页）', '项目 $& {1}', 4)).toBe('Open 项目 $& {1} · v4 (new tab)');
+  expect(message('打开 {0} · {1}（新标签页）', '项目 $& {1}', 'v2.7.0')).toBe('Open 项目 $& {1} · v2.7.0 (new tab)');
   expect(dimensionValue('country', 'CN')).toBe('China');
   expect(dimensionValue('city', 'London', 'GB')).toBe('London');
   expect(normalizeScriptCategory(null)).toBe('其他');

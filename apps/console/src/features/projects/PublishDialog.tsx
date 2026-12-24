@@ -1,10 +1,14 @@
+import { isPreviewId, isVersionTag, releaseLabel } from '../../utils/release-identity';
+import { formError } from '../../i18n/locale';
 import { canSendAccessKey } from '../../utils/admin-session';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, ArrowUpRight, Check, FolderUp, GitBranch, Loader2, Terminal, X } from 'lucide-react';
 import { CopyValue } from '../../components/ui/CopyValue';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import type { ProjectOverview, ReleaseBuild } from '../../types';
-import { getProjectPreview } from '../../utils/project-preview';
+import { getProjectPreview, isPrivatePreview } from '../../utils/project-preview';
+import { isProjectOffline } from '../../utils/project-list-state';
+import { PreviewActions } from './PreviewActions';
 import { confirmRelease, deployFolder, prepareFolder, UnconfirmedRelease, type UploadFolder } from './browser-deploy';
 
 type Options = {
@@ -13,7 +17,7 @@ type Options = {
   local: boolean;
   onClose: () => void;
   onRefresh: (project: string) => void;
-  onOpen: (project: string, version?: number) => void;
+  onOpen: (project: string, version?: number, previewId?: string) => void;
   onBootstrap?: () => void;
   onDispatch?: () => void;
 };
@@ -23,6 +27,8 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
   const picker = useRef<HTMLInputElement>(null);
   const [method, setMethod] = useState<'folder' | 'cli'>('folder');
   const [name, setName] = useState(project?.project || '');
+  const [tag, setTag] = useState('');
+  const invalidTag = Boolean(tag.trim() && !isVersionTag(tag.trim()));
   const [folder, setFolder] = useState<UploadFolder | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -69,7 +75,7 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
 
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!valid || (duplicate && !unconfirmed) || busy || !folder || method !== 'folder') return;
+    if (!valid || invalidTag || (duplicate && !unconfirmed) || busy || !folder || method !== 'folder') return;
     const token = String(new FormData(event.currentTarget).get('releaseToken') || '').trim();
     if (!token) { setError('请输入发布密钥。'); return; }
     if (!canSendAccessKey(token)) { setError('密钥含有浏览器无法发送的字符，请检查后重新输入。'); return; }
@@ -78,8 +84,8 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
     if (!unconfirmed) setProgress(null);
     try {
       const build = unconfirmed
-        ? await confirmRelease(unconfirmed.buildId, unconfirmed.version, token, folder.files.length)
-        : await deployFolder(slug, folder, token, (done, total) => setProgress(Math.round(100 * done / total)));
+        ? await confirmRelease(unconfirmed.buildId, unconfirmed.version, token, folder.files.length, unconfirmed)
+        : await deployFolder(slug, folder, token, (done, total) => setProgress(Math.round(100 * done / total)), tag.trim());
       setUnconfirmed(null);
       setFolder(null);
       setResult(build);
@@ -109,13 +115,17 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
       <div role="status" className="flex items-center gap-3">
         <Check size={28} className="shrink-0 text-success-text" />
         <div className="min-w-0">
-          <p className="break-all text-base font-semibold">{slug} · v{result.version}</p>
+          <p className="break-all text-base font-semibold">{slug} · {releaseLabel(result)}</p>
           <p className="mt-1 text-sm text-ink-secondary">{result.isCurrent ? '已切换到新版本' : '候选版本已就绪，确认后可手动上线。'}</p>
         </div>
       </div>
-      {preview ? <a href={preview.href} target="_blank" rel="noreferrer" className="flex items-center justify-between gap-3 rounded-xl border border-edge/15 bg-canvas p-3 text-sm hover:border-edge/40"><span className="truncate">{preview.href}</span><ArrowUpRight size={16} /></a> :
+      {project && isProjectOffline(project) ? <p className="text-sm text-ink-secondary">站点已下线，恢复访问后可预览。</p> :
+        preview ? <PreviewActions project={slug} version={preview.version} href={preview.href}
+          className="flex w-full items-center justify-between gap-3 rounded-xl border border-edge/15 bg-canvas p-3 text-sm hover:border-edge/40">
+          <span className="truncate">{isPrivatePreview(preview.href) ? '私密预览' : preview.href}</span><ArrowUpRight size={16} />
+        </PreviewActions> :
         <p className="text-sm text-ink-secondary">要访问站点，请在项目设置中绑定域名。</p>}
-      <button type="button" className="mofu-btn-primary h-11 w-full" onClick={() => onOpen(slug, result.version)}>查看版本 <ArrowRight size={16} /></button>
+      <button type="button" className="mofu-btn-primary h-11 w-full" onClick={() => onOpen(slug, result.version, isPreviewId(result.previewId) ? result.previewId : undefined)}>查看版本 <ArrowRight size={16} /></button>
     </div> :
       <form className="p-5 sm:p-6" onSubmit={publish}>
         <fieldset className="min-w-0 space-y-5" disabled={busy}>
@@ -144,17 +154,26 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
               </span>
               {folder && !unconfirmed && <span className="ml-auto shrink-0 text-xs text-ink-secondary">更换</span>}
             </button>
+            <details className="text-[13px]">
+              <summary className="cursor-pointer font-medium">版本标签（可选）</summary>
+              <input aria-label="版本标签" aria-invalid={invalidTag} autoComplete="off" spellCheck={false} placeholder="v2.7.0"
+                className="mofu-input mt-2 font-mono !text-base sm:!text-sm" value={tag} readOnly={busy || !!unconfirmed}
+                onChange={event => setTag(event.target.value)} />
+              <p role={invalidTag ? 'alert' : undefined} className={`mt-2 text-xs leading-5 ${invalidTag ? 'text-danger-text' : 'text-ink-secondary'}`}>
+                {invalidTag ? '标签限 48 个字符，以字母或数字开头，可包含 . _ + / -。' : '便于在历史中查找。留空时自动生成短标识。'}
+              </p>
+            </details>
             <label className="block text-[13px] font-medium">发布密钥
               <input type="password" name="releaseToken" className="mofu-input mt-2 font-mono !text-base sm:!text-sm" required autoComplete="off" placeholder="仅用于本次发布" />
             </label>
             <p className="text-xs leading-5 text-ink-secondary">{project?.buildMode === 'stage'
               ? '本次生成候选版本，确认后再手动上线。' : project ? '完成上传后将切换线上版本，原版本可回滚。' : '首次发布默认公开。请确认目录中只有可对外提供的站点文件。'}</p>
-            {unconfirmed && <button type="button" className="text-sm underline" onClick={() => onOpen(slug, unconfirmed.version)}>
-              查看 v{unconfirmed.version} 的发布状态
+            {unconfirmed && <button type="button" className="text-sm underline" onClick={() => onOpen(slug, unconfirmed.version, isPreviewId(unconfirmed.previewId) ? unconfirmed.previewId : undefined)}>
+              查看 {releaseLabel(unconfirmed)} 的发布状态
             </button>}
-            {error && <p role="alert" className="text-[13px] text-danger-text">{error}</p>}
+            {error && <p role="alert" className="text-[13px] text-danger-text">{formError(error)}</p>}
             {busy && progress != null && <progress className="block h-1 w-full accent-ink" max={100} value={progress} aria-label="上传进度" />}
-            <button type="submit" disabled={!folder || !valid || Boolean(duplicate && !unconfirmed) || busy}
+            <button type="submit" disabled={!folder || !valid || invalidTag || Boolean(duplicate && !unconfirmed) || busy}
               className="mofu-btn-primary h-11 w-full">
               {busy ? <><Loader2 size={15} className="animate-spin" />{progress === null && !unconfirmed ? '正在预留版本…' : progress === 100 || unconfirmed ? '正在确认版本…' : '上传中 ' + progress + '%'}</> :
                 unconfirmed ? '重新确认版本' : <>{project?.buildMode === 'stage' ? '上传候选版本' : '上传并发布'}<ArrowRight size={15} /></>}

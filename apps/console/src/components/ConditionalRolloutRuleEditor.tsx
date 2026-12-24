@@ -315,7 +315,11 @@ export default function ConditionalRolloutRuleEditor({
   const titleId = useId();
   const addRuleButtonRef = useRef<HTMLButtonElement>(null);
   const groupRefs = useRef(new Map<string, HTMLLIElement>());
-  const [announcement, setAnnouncement] = useState('');
+  const [lastChange, setLastChange] = useState<'up' | 'down' | { name?: string; position?: number } | null>(null);
+  const announcement = lastChange === 'up' ? '规则已上移。' : lastChange === 'down' ? '规则已下移。' :
+    !lastChange ? '' : lastChange.position == null
+      ? `规则“${lastChange.name || '未命名规则'}”已删除。`
+      : `规则“${lastChange.name || '未命名规则'}”的第 ${lastChange.position} 个条件已删除。`;
   const totalConditionCount = draft.rules.groups.reduce(
     (total, group) => total + group.conditions.length,
     0,
@@ -342,7 +346,7 @@ export default function ConditionalRolloutRuleEditor({
     const group = draft.rules.groups[removedIndex];
     const remainingGroups = draft.rules.groups.filter((item) => item.id !== groupId);
     updateGroups(remainingGroups);
-    setAnnouncement(`规则“${group?.name || '未命名规则'}”已删除。`);
+    setLastChange({ name: group?.name });
     window.setTimeout(() => {
       const nextGroup = remainingGroups[Math.min(removedIndex, remainingGroups.length - 1)];
       if (!nextGroup) {
@@ -362,7 +366,7 @@ export default function ConditionalRolloutRuleEditor({
       ...current,
       conditions: remainingConditions,
     }));
-    setAnnouncement(`规则“${group.name || '未命名规则'}”的第 ${conditionIndex + 1} 个条件已删除。`);
+    setLastChange({ name: group.name, position: conditionIndex + 1 });
     window.setTimeout(() => {
       const groupElement = groupRefs.current.get(group.id);
       const conditionSources = groupElement?.querySelectorAll<HTMLSelectElement>('[data-condition-source]');
@@ -376,7 +380,7 @@ export default function ConditionalRolloutRuleEditor({
 
   function moveRule(groupId: string, direction: 'up' | 'down') {
     updateGroups(moveRolloutRuleGroup(draft.rules.groups, groupId, direction));
-    setAnnouncement(direction === 'up' ? '规则已上移。' : '规则已下移。');
+    setLastChange(direction);
   }
 
   return (

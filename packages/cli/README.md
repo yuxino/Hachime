@@ -29,7 +29,20 @@ hachime deploy dist --project demo-site
 hachime versions demo-site
 ```
 
-`versions` 用 `*` 标记当前线上版本，时间使用 UTC。`uploaded` 既可能是待验收的候选，也可能是切换下来的旧版本。请看「未上线」或「曾上线」标记，并先打开对应预览链接。
+`versions` 用 `*` 标记当前线上版本，时间使用 UTC。`uploaded` 既可能是待验收的候选，也可能是切换下来的旧版本。请看「未上线」或「曾上线」标记，并在控制台打开对应的私密预览。
+
+### 识别一次发布
+
+例如 `spring-27 · pv-38c0187a4d`。左边优先显示标签或短提交号，右边是随机版本标识的前 10 位。CLI 会识别 GitLab、GitHub 的标签和当前 Git 提交的精确标签，也可以自己指定展示名称。
+
+```sh
+HACHIME_GIT_TAG=spring-27 hachime deploy dist --project demo-site
+hachime versions demo-site
+```
+
+`pv-` 网址需要控制台授权。直接打开可能返回 404。需要协作验收时，在控制台明确生成分享链接。CLI 和 CI 不会签发访问凭据。
+
+如果团队需要长期的测试地址，请先在生产项目设置的「高级设置 · 独立环境」中创建 `stg`。确认新项目 `demo-site-stg` 已标记为私有环境后，再运行 `hachime deploy dist --project demo-site-stg`。直接向未使用的名字发布会创建普通项目。详见[环境指南](https://github.com/yuxino/Hachime/blob/main/docs/environments.zh-CN.md)。
 
 ## 部署选项
 
@@ -56,13 +69,13 @@ hachime versions demo-site
 | --- | --- |
 | `hachime ls` | 列出项目、线上版本、发布来源和访问策略。 |
 | `hachime rollback demo-site` | 由配套服务端在切换时核对当前版本，选择最近一次上线过的其他版本。自动跳过仅上传的候选。 |
-| `hachime rollback demo-site v3` | 显式激活 v3，也可以写 `3`。即使 v3 从未上线也可激活。若 v3 已在线上，保留现有灰度设置。 |
+| `hachime rollback demo-site pv-38c0187a4d` | 将示例替换成目标版本的唯一标识。显式指定时允许激活从未上线的候选。目标已经在线时保留灰度设置。 |
 | `hachime pass demo-site on` | 启用口令访问。需先为网关配置共享口令。 |
 | `hachime pass demo-site off` | 恢复公开访问。 |
 | `hachime pass demo-site offline` | 暂停访问，网关返回 HTTP 503，保留已有版本。 |
 | `hachime rm demo-site` | 删除项目及其关联产物，无法撤销。交互模式输入项目名确认，非交互需要显式传入 `--force`。 |
 
-假设 v1 曾上线，v2 正在线上，v3 仅供预览，自动回滚目标是 v1。旧服务端不支持自动回滚或历史版本的上线时间相同时，先核对 `versions`，再明确指定目标版本。回滚会改变当前线上版本，连续执行两次可能回到原版。
+`versions` 列出最近 20 次构建。按标识切换时会检查全部历史，前缀重复就停止。此时请使用预览域名第一段的完整 `pv-` 标识，即 `pv-` 加 24 位十六进制数。标签和提交摘要仅供辨认。旧服务端缺少随机标识时，仍可用 `hachime rollback demo-site v3` 或 `hachime rollback demo-site 3`。自动回滚会改变当前线上版本，连续执行两次可能回到原版。
 
 ## 配置与 CI
 
@@ -72,6 +85,7 @@ hachime versions demo-site
 | --- | --- |
 | `HACHIME_API_BASE_URL` 或 `HACHIME_API_URL` | API 地址，例如 `https://hachime.example.com/api/v1`。同时设置时优先使用 `HACHIME_API_URL`。 |
 | `HACHIME_RELEASE_TOKEN` | 发布密钥，提供给部署步骤。 |
+| `HACHIME_GIT_TAG` | 可选标签。1 到 48 个字符，首位为字母或数字，后续可包含 `._+/-`。 |
 | `HACHIME_ADMIN_TOKEN` | 管理密钥，仅在需要管理权限时提供。 |
 | `HACHIME_CONFIG_PATH` | 指定本地登录配置文件。 |
 | `HACHIME_API_TIMEOUT_MS` | API 请求超时，默认 20,000 毫秒。 |
@@ -116,3 +130,23 @@ CLI 识别 [GitLab 预定义变量](https://docs.gitlab.com/ci/variables/predefi
 构建时需要最终资源地址的项目，也可以运行 `hachime init --dir dist`，生成 `.github/workflows/hachime-release.yml` 和 `package.json` 的 `release` 脚本。模板用 `reserve`、`release` 和 `fail-pending` 管理分步发布，默认面向 `main` 分支。生成前可设置 `HACHIME_GITHUB_ACTION` 指向自己审查过的 Action 提交。提交前检查工作流的分支、构建命令、产物目录、密钥作用域和 [Action 引用](https://github.com/yuxino/Hachime/blob/main/packages/cli/action.yml)。
 
 [MIT License](https://github.com/yuxino/Hachime/blob/main/LICENSE)
+
+## English quick reference
+
+Use the matching source CLI and gateway for private previews and random identifiers. Run `hachime login` in an interactive terminal. Deployments need a Release Token. Listing projects, inspecting history and switching versions require an Admin Token.
+
+```sh
+hachime login --api http://localhost:2003/api/v1
+HACHIME_GIT_TAG=spring-27 hachime deploy dist --project demo-site
+hachime ls
+hachime versions demo-site
+```
+
+A release such as `spring-27 · pv-38c0187a4d` shows a tag or short commit and a random selector. Open private previews from the console. A bare `pv-` URL may return 404. The CLI never issues share links.
+
+Choose **one** operation after checking the project and target.
+
+- `hachime rollback demo-site` switches to the previous activation. It skips untested uploads.
+- `hachime rollback demo-site pv-38c0187a4d` explicitly selects a build, including an unpublished candidate. Replace the sample with the selector in your history. If the prefix matches multiple builds, use the full `pv-` label from the preview hostname. Older gateways still accept `v3` or `3`.
+
+For a persistent staging site, create `stg` under **Advanced · Environments** in the production project first. Check the private project in `hachime ls`, then use `hachime deploy dist --project demo-site-stg`. Deploying to an unused name directly creates an ordinary project. See [Optional environments](https://github.com/yuxino/Hachime/blob/main/docs/environments.md).

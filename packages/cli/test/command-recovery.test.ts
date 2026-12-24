@@ -138,7 +138,7 @@ describe('upload consistency', () => {
     publicUrl: 'https://cdn.test/fe-build/demo/3/', ossRegion: 'local', ossBucket: 'local',
   };
   type Put = (path: string) => Promise<Response>;
-  async function setup(overrides: object, put: Put) {
+  async function setup(overrides: object, put: Put, labels: { previewId?: string; versionUrl?: string } = {}) {
     for (const key of ['OSS_ACCESS_KEY_ID', 'OSS_ACCESS_KEY_SECRET', 'OSS_REGION', 'OSS_BUCKET']) vi.stubEnv(key, '');
     await mkdir(path.join(dir, 'dist'));
     await writeFile(path.join(dir, 'dist', 'index.html'), '<p>Hi!</p>');
@@ -146,7 +146,7 @@ describe('upload consistency', () => {
     request.mockImplementation(async (url, init) => {
       const pathname = new URL(String(url)).pathname;
       events.push(pathname);
-      if (pathname.endsWith('/reserve')) return result(reservation);
+      if (pathname.endsWith('/reserve')) return result({ ...reservation, ...labels });
       if (pathname.endsWith('/readyz')) return new Response('ok');
       if (pathname.endsWith('/upload-urls')) {
         const { files } = JSON.parse(String(init?.body)) as { files: { path: string }[] };
@@ -160,11 +160,32 @@ describe('upload consistency', () => {
       }
       if (init?.method === 'PUT') return put(pathname);
       if (pathname.endsWith('/fail')) return result(null);
-      if (pathname.endsWith('/finalize')) return result(live);
+      if (pathname.endsWith('/finalize')) return result({ ...live, ...labels });
       throw new Error('Unexpected URL ' + pathname);
     });
     return events;
   }
+
+  it('deploys with a user-facing label and keeps internal IDs and authorization tickets out of output', async () => {
+    vi.stubEnv('HACHIME_GIT_TAG', 'spring-27');
+    const previewId = 'a7b3c41234eabbcdeff12345';
+    const events = await setup({}, async () => new Response(null, { status: 200 }), {
+      previewId, versionUrl: 'https://pv-' + previewId + '.test',
+    });
+    await runReleaseWorkflow(['deploy', 'dist', '--project', 'demo']);
+    const output = vi.mocked(console.log).mock.calls.flat().join('\n');
+    expect(output).toContain('spring-27 · pv-a7b3c41234');
+    expect(output).toContain('预览地址需要授权');
+    expect(output).not.toMatch(/fe-build|\/builds\/42\/|demo v3|#42/);
+    expect(events.join(' ')).not.toContain('/admin/previews');
+    const meta = request.mock.calls.find(([url]) => String(url).endsWith('/meta.json'))!;
+    const payload = JSON.parse(new TextDecoder().decode(meta[1]?.body as Uint8Array));
+    expect(payload.previewId).toBe(previewId);
+    expect(payload).not.toHaveProperty('version');
+    expect(payload).not.toHaveProperty('ossPrefix');
+    const reserve = request.mock.calls.find(([url]) => String(url).endsWith('/reserve'))!;
+    expect(JSON.parse(String(reserve[1]?.body)).buildInfo.gitTag).toBe('spring-27');
+  });
 
   it('refuses to silently deploy a build project source root when dist is missing', async () => {
     await writeFile(path.join(dir, 'index.html'), 'source');

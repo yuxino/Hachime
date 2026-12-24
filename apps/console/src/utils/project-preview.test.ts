@@ -54,4 +54,10 @@ describe('project live domain', () => {
   it('allows an explicit HTTP managed address', () => {
     expect(getProjectLivePage({ ...online, liveUrl: 'http://demo.example.com' })).toEqual({ href: 'http://demo.example.com/', domain: 'demo.example.com' });
   });
+
+  it('excludes private environments from public website shortcuts', () => {
+    const environment = { ...online, isEnvironment: true };
+    expect(getProjectLivePage(environment)).toBeNull();
+    expect(getProjectLivePage(environment, true)?.href).toBe('https://demo.example.com:8443/');
+  });
 });

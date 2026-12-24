@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectReleasePolicy, ReleaseBuild } from '../types';
 import ConditionalRolloutPanel from './ConditionalRolloutPanel';
+import { ApiError } from '../utils/api';
+import { setLocale } from '../i18n/locale';
 
 const builds: ReleaseBuild[] = [
   {
@@ -87,7 +89,142 @@ function openSettingsFromMore() {
   fireEvent.click(screen.getByRole('button', { name: '编辑分流' }));
 }
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); setLocale('zh-CN'); });
+
+const canary: ProjectReleasePolicy = {
+  ...policy,
+  rules: { schemaVersion: 1, groups: [{
+    id: 'existing-bucket', name: '试用人群', enabled: true, match: 'all', action: 'candidate',
+    conditions: [{ source: 'percentage', percent: 25 }],
+  }] },
+};
+
+describe('percentage rollout', () => {
+  it('re-renders the last rollout result when changing the console language', async () => {
+    const { onSave } = renderPanel(canary);
+    fireEvent.click(screen.getByRole('button', { name: '50%' }));
+    fireEvent.click(screen.getByRole('button', { name: '更新灰度比例' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认应用比例' }));
+    await screen.findByText('灰度目标已更新为 50%。');
+    act(() => setLocale('en'));
+    expect(screen.getByText('Rollout target updated to 50%.')).toBeTruthy();
+    act(() => setLocale('zh-CN'));
+    expect(screen.getByText('灰度目标已更新为 50%。')).toBeTruthy();
+    expect(onSave).toHaveBeenCalledOnce();
+  });
+  it('reviews both versions and requires explicit adoption and cache confirmation before starting', async () => {
+    const { onSave } = renderPanel({
+      ...policy, buildMode: 'immediate', candidateBuildId: null, enabled: false, rules: { schemaVersion: 1, groups: [] },
+    });
+    fireEvent.change(screen.getByLabelText('按比例发布的候选版本'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: '25%' }));
+    expect(onSave).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '按比例开始灰度' }));
+    const dialog = screen.getByRole('dialog', { name: '确认按比例灰度' });
+    expect(dialog.textContent).toMatch(/v11.*v12.*25%/);
+    const apply = within(dialog).getByRole('button', { name: '确认应用比例' });
+    expect(apply).toHaveProperty('disabled', true);
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /我确认开启候选发布/ }));
+    expect(apply).toHaveProperty('disabled', true);
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /我已完成上线前缓存检查/ }));
+    fireEvent.click(apply);
+    await waitFor(() => expect(onSave).toHaveBeenCalledExactlyOnceWith({
+      expectedRevision: 7, enabled: true, buildMode: 'stage', candidateBuildId: 12,
+      rules: { schemaVersion: 1, groups: [expect.objectContaining({
+        enabled: true, action: 'candidate', conditions: [{ source: 'percentage', percent: 25 }],
+      })] },
+    }));
+  });
+
+  it('updates just the percentage and keeps 100% separate from promotion', async () => {
+    const { onSave, onPromote } = renderPanel(canary);
+    const slider = screen.getByRole('slider', { name: '候选流量比例' });
+    expect(slider).toHaveProperty('value', '25');
+    expect(slider).toHaveProperty('min', '1');
+    expect(slider).toHaveProperty('max', '100');
+    fireEvent.change(slider, { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: '更新灰度比例' }));
+    expect(screen.getByRole('dialog').textContent).toContain('100% 仍是灰度');
+    fireEvent.click(screen.getByRole('button', { name: '确认应用比例' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledExactlyOnceWith({
+      expectedRevision: 7, enabled: true, buildMode: 'stage', candidateBuildId: 12,
+      rules: { schemaVersion: 1, groups: [{ ...canary.rules.groups[0], conditions: [{ source: 'percentage', percent: 100 }] }] },
+    }));
+    expect(onPromote).not.toHaveBeenCalled();
+  });
+
+  it('stops at zero with the existing pause endpoint, without writing a zero-percent rule', async () => {
+    const { onPause, onSave } = renderPanel(canary);
+    fireEvent.click(screen.getByRole('button', { name: /停止灰度.*0%/ }));
+    expect(onPause).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '确认暂停' }));
+    await waitFor(() => expect(onPause).toHaveBeenCalledExactlyOnceWith({ expectedRevision: 7 }));
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('never replaces advanced rules, even when the extra group is disabled', () => {
+    renderPanel({ ...canary, rules: { schemaVersion: 1, groups: [...canary.rules.groups, { ...policy.rules.groups[0], enabled: false }] } });
+    expect(screen.queryByRole('slider')).toBeNull();
+    expect(screen.getByText(/已保留高级规则/)).toBeTruthy();
+    expect(document.querySelector('[style*="72%"]')).toBeNull();
+  });
+
+  it('blocks stale resubmission after a revision conflict and offers a fresh read', async () => {
+    const onRefresh = vi.fn();
+    const onSave = vi.fn().mockRejectedValue(new ApiError('backend trace', 409));
+    renderPanel(canary, { onRefresh, onSave });
+    fireEvent.click(screen.getByRole('button', { name: '50%' }));
+    fireEvent.click(screen.getByRole('button', { name: '更新灰度比例' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认应用比例' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('策略已变化');
+    expect(screen.getByRole('button', { name: '确认应用比例' })).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('button', { name: '刷新策略' }));
+    expect(onRefresh).toHaveBeenCalledOnce();
+    expect(onSave).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [new ApiError('trace', 403), '管理员密钥'],
+    [new ApiError('trace', 0, null, true), '避免重复提交'],
+  ] as const)('does not blindly repeat an unauthorized or unconfirmed write', async (reason, prompt) => {
+    const onSave = vi.fn().mockRejectedValue(reason);
+    renderPanel(canary, { onSave });
+    fireEvent.click(screen.getByRole('button', { name: '10%' }));
+    fireEvent.click(screen.getByRole('button', { name: '更新灰度比例' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认应用比例' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(prompt);
+    expect(alert.textContent).not.toContain('trace');
+    expect(screen.getByRole('button', { name: '确认应用比例' })).toHaveProperty('disabled', true);
+    expect(onSave).toHaveBeenCalledOnce();
+  });
+
+  it('binds the reviewed percentage to the original policy and cancels if the policy changes', async () => {
+    const props = { policy: canary, builds, onSave: vi.fn(), onPause: vi.fn(), onResume: vi.fn(), onPromote: vi.fn(), onDiscard: vi.fn() };
+    const view = render(<ConditionalRolloutPanel {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: '50%' }));
+    fireEvent.click(screen.getByRole('button', { name: '更新灰度比例' }));
+    view.rerender(<ConditionalRolloutPanel {...props} policy={{ ...policy, revision: 8 }} />);
+    fireEvent.click(screen.getByRole('button', { name: '确认应用比例' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('策略已变化');
+    expect(props.onSave).not.toHaveBeenCalled();
+  });
+
+  it('shows a preselected tagged candidate without exposing the internal ID or starting a rollout', () => {
+    const previewId = 'fedcba9876543210abcdef12';
+    const onPreselectConsumed = vi.fn();
+    const { onSave } = renderPanel({ ...canary, enabled: false, candidateBuildId: null }, {
+      builds: [builds[0], { ...builds[1], id: 345678, versionLabel: 'v3.1.0', previewId }],
+      preselectedCandidateId: 345678, onPreselectConsumed,
+    });
+    expect(screen.getByLabelText('按比例发布的候选版本')).toHaveProperty('value', previewId);
+    expect(screen.getByRole('option', { name: /v3.1.0 · fedcba9876/ })).toBeTruthy();
+    expect(document.body.innerHTML).not.toContain('345678');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onPreselectConsumed).toHaveBeenCalledOnce();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+});
 
 describe('ConditionalRolloutPanel', () => {
   it('shows one compact status card and keeps the rule form out of the page', () => {

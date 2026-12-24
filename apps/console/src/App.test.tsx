@@ -1176,7 +1176,7 @@ describe('App history and draft navigation', () => {
       if (url.endsWith('/runtime') || url.endsWith('/rollout-policy')) data = null;
       if (url.endsWith('/runtime-settings')) data = runtimeSettings;
       if (url.endsWith('/builds?limit=10')) data = builds;
-      if (url.includes('/builds/version/')) data = builds.find(build => url.endsWith(`/version/${build.version}`)) ?? null;
+      if (url.includes('/builds/version/')) data = builds.find(build => url.endsWith(`/version/${build.version}`) || (build.previewId && url.endsWith(`/version/${build.previewId}`))) ?? null;
       return Promise.resolve(new Response(JSON.stringify({ code: 0, data }), { headers: { 'Content-Type': 'application/json' } }));
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -1189,6 +1189,34 @@ describe('App history and draft navigation', () => {
     render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
     return router;
   }
+
+  it('loads only the gate design on its own settings route and protects a modified draft', async () => {
+    const fetchMock = vi.fn(async (path: string) => {
+      const data = path.endsWith('/overview') ? [project('Sora')] : path.endsWith('/gate-brand') ? { brand: null } : [];
+      return Response.json({ code: 0, data });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const router = createMemoryRouter([{ path: '*', element: <App adminAuthRequired /> }], {
+      initialEntries: ['/projects/sora/settings/gate'],
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+    fireEvent.change(await screen.findByRole('textbox', { name: '中文标题' }), { target: { value: '保留草稿' } });
+    expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/runtime-settings'))).toBe(false);
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/gate-brand'))).toHaveLength(1);
+    fireEvent.click(screen.getAllByRole('button', { name: '项目信息' })[0]);
+    expect(await screen.findByRole('alertdialog')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
+    expect(screen.getByRole('textbox', { name: '中文标题' })).toHaveProperty('value', '保留草稿');
+    expect(router.state.location.pathname).toBe('/projects/sora/settings/gate');
+  });
+
+  it('keeps sign-in design unavailable in instances with admin authentication disabled', async () => {
+    const fetchMock = mockProjectRoutes([project('Sora')]);
+    mount(['/projects/sora/settings/gate']);
+    await screen.findByText(/请先启用管理员认证/);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/gate-brand'))).toBe(false);
+  });
 
   it('retries only the failed resource without losing the project workspace', async () => {
     const routes = mockProjectRoutes([project('Preview')]);
@@ -1246,6 +1274,27 @@ describe('App history and draft navigation', () => {
     expect((screen.getByPlaceholderText('搜索项目名称、标识或说明') as HTMLInputElement).value).toBe('Preview');
     expect((screen.getByRole('combobox', { name: '项目排序' }) as HTMLSelectElement).value).toBe('name');
     expect(within(screen.getByRole('group', { name: '筛选项目状态' })).getByRole('button', { name: /需关注/ }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('navigates by public preview ID while keeping numeric CI filters and release actions', async () => {
+    const newest = 'fedcba9876543210fedcba98';
+    const older = '012345678901234567890123';
+    const builds: ReleaseBuild[] = [
+      { id: 2485, project: 'sora', version: 42, versionLabel: 'v2.7.0', previewId: newest, status: 'active', createdAt: '2026-10-15T00:00:00Z', activatedAt: null, isCurrent: true },
+      { id: 2469, project: 'sora', version: 38, versionLabel: 'abcdef1', previewId: older, status: 'uploaded', createdAt: '2026-10-14T00:00:00Z', activatedAt: null, isCurrent: false },
+    ];
+    const routes = mockProjectRoutes([project('Sora', { currentVersion: 42, currentVersionLabel: 'v2.7.0', currentStatus: 'active' })], builds);
+    const router = mount(['/projects/sora']);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/projects/sora/versions/' + newest));
+    expect(await screen.findByRole('region', { name: 'v2.7.0 构建详情' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^abcdef1/ }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/projects/sora/versions/' + older));
+    const detail = await screen.findByRole('region', { name: 'abcdef1 构建详情' });
+    expect(routes.mock.calls.some(([url]) => String(url).endsWith('/builds/version/' + older))).toBe(true);
+    expect(routes.mock.calls.some(([url]) => String(url).includes('kind=release&version=38'))).toBe(true);
+    expect(document.body.textContent).not.toMatch(/v42|v38|2485|2469/);
+    fireEvent.click(within(detail).getByRole('button', { name: '回滚到 abcdef1' }));
+    expect(screen.getByRole('heading', { name: '回滚到 abcdef1' })).toBeTruthy();
   });
 
   it('keeps list return context through automatic version selection, another build and project settings', async () => {

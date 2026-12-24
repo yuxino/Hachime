@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { describeBuild, isPreviewId, previewHint, publicOrigin, safeTag } from './version-label.js';
 import path from 'node:path';
 import process from 'node:process';
 import { execFile, spawn } from 'node:child_process';
@@ -720,7 +721,7 @@ async function deployCommand(runtime: Runtime, cliConfig: HachimeCliConfig) {
     const state = await ensureReservedBuild(runtime);
     if (await skipCompletedBuild(state)) return;
     const publicUrl = requireReservedPublicUrl(state.reservedBuild);
-    logStep('Build', `执行本地构建 (BUILD_PUBLIC_BASE_URL=${publicUrl})`);
+    logStep('Build', '执行本地构建');
     try {
       await runLocalNpmBuild({
         BUILD_VERSION: String(state.reservedBuild.version),
@@ -881,16 +882,25 @@ export function validateArtifactOutput(
   }
 }
 
+function printReleaseResult(build: ReservedBuild, info: BuildInfo) {
+  const staged = build.status === 'uploaded' && !build.isCurrent;
+  console.log(`${staged ? '候选版本已就绪' : '版本已上线'}: ${build.project} ${describeBuild(build, info)}`);
+  const live = publicOrigin(build.liveUrl);
+  const preview = publicOrigin(build.versionUrl, build.previewId);
+  if (live) console.log(`项目地址: ${live}`);
+  if (preview) console.log(`版本地址: ${preview}`);
+  if (isPreviewId(build.previewId)) console.log(previewHint);
+}
+
 async function reserveOnly(runtime: Runtime) {
   const state = await ensureReservedBuild(runtime);
-  console.log(`已预留构建版本: ${runtime.project} v${state.reservedBuild.version}`);
-  console.log(`目标目录: ${state.reservedBuild.ossPrefix}`);
+  console.log(`已预留构建版本: ${runtime.project} ${describeBuild(state.reservedBuild, state.buildInfo)}`);
 }
 
 async function skipCompletedBuild({ reservedBuild: build }: ReleaseState) {
   if (build.status !== 'active' && build.status !== 'uploaded') return false;
   await clearReleaseState();
-  console.log(build.project + ' v' + build.version + ' 已完成发布，跳过重复上传和策略变更。');
+  console.log(build.project + ' ' + describeBuild(build) + ' 已完成发布，跳过重复上传和策略变更。');
   return true;
 }
 
@@ -922,7 +932,7 @@ async function failPending(runtime: Runtime) {
       state.finalizePayload,
     );
     await clearReleaseState();
-    console.log(`已确认构建产物: ${runtime.project} v${state.reservedBuild.version}`);
+    console.log(`已确认构建产物: ${runtime.project} ${describeBuild(state.reservedBuild, state.buildInfo)}`);
     return;
   }
 
@@ -937,7 +947,7 @@ async function failPending(runtime: Runtime) {
   });
 
   await clearReleaseState();
-  console.log(`已回写构建失败: ${runtime.project} v${state.reservedBuild.version}`);
+  console.log(`已回写构建失败: ${runtime.project} ${describeBuild(state.reservedBuild, state.buildInfo)}`);
 }
 
 async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
@@ -958,9 +968,7 @@ async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
       state.finalizePayload,
     );
     await clearReleaseState();
-    console.log(
-      `${recoveredBuild.status === 'uploaded' && !recoveredBuild.isCurrent ? '候选版本已就绪' : '版本已上线'}: ${runtime.project} v${recoveredBuild.version}`,
-    );
+    printReleaseResult(recoveredBuild, buildInfo);
     return true;
   }
 
@@ -984,9 +992,9 @@ async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
     validateArtifactOutput(files, !runtime.args.noIndexCheck);
     const metadata = {
       project: runtime.project,
-      version: runtime.reservedBuild.version,
-      ossPrefix: runtime.reservedBuild.ossPrefix,
-      publicUrl,
+      ...(isPreviewId(runtime.reservedBuild.previewId)
+        ? { previewId: runtime.reservedBuild.previewId }
+        : { version: runtime.reservedBuild.version, ossPrefix: runtime.reservedBuild.ossPrefix, publicUrl }),
       // meta.json can be publicly served. Keep private GitLab hosts and refs in the API.
       buildInfo: buildInfo.gitlab ? { deploySource: 'gitlab', createdAt: buildInfo.createdAt } : buildInfo,
       uploadedAt: new Date().toISOString(),
@@ -998,7 +1006,6 @@ async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
     } else {
       console.log(`存储桶: ${runtime.reservedBuild.ossBucket} (服务端预签名直传)`);
     }
-    console.log(`访问前缀: ${publicUrl}`);
 
     if (ossConfig) {
       const client = createOssClient(ossConfig);
@@ -1056,17 +1063,7 @@ async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
     );
   }
 
-  console.log(
-    `${finalizedBuild.status === 'uploaded' && !finalizedBuild.isCurrent ? '候选版本已就绪' : '版本已上线'}: ${runtime.project} v${finalizedBuild.version}`,
-  );
-  console.log(`版本目录: ${finalizedBuild.ossPrefix}`);
-  console.log(`访问前缀: ${publicUrl}`);
-  if (finalizedBuild.liveUrl) {
-    console.log(`线上地址: ${finalizedBuild.liveUrl}`);
-  }
-  if (finalizedBuild.versionUrl) {
-    console.log(`版本地址: ${finalizedBuild.versionUrl}`);
-  }
+  printReleaseResult(finalizedBuild, buildInfo);
   return true;
 }
 
@@ -1178,6 +1175,7 @@ export function validateReservedBuild(value: unknown, expectedProject: string): 
   if (
     !validId ||
     build.project !== expectedProject ||
+    (build.previewId != null && !isPreviewId(build.previewId)) ||
     !Number.isSafeInteger(version) ||
     version <= 0 ||
     typeof build.ossPrefix !== 'string' ||
@@ -1219,7 +1217,7 @@ async function ensureReservedBuild(runtime: Runtime) {
   }
   if (reserved.status === 'failed') {
     if (existingState) await clearReleaseState();
-    throw new Error(runtime.project + ' v' + reserved.version + ' 已标记失败，请修复后启动新流水线。');
+    throw new Error(runtime.project + ' ' + describeBuild(reserved) + ' 已标记失败，请修复后启动新流水线。');
   }
   if ((buildInfo.gitlab || reserved.status !== undefined) &&
       !['pending', 'active', 'uploaded'].includes(reserved.status || '')) {
@@ -1245,6 +1243,12 @@ async function collectBuildInfo(runtime: Runtime): Promise<BuildInfo> {
   const github = collectGitHubContext(gitlab ? {} : process.env);
   const gitBranch = gitlab?.ref ?? source?.ref ?? await safeGit(['rev-parse', '--abbrev-ref', 'HEAD']);
   const gitCommit = gitlab?.sha ?? source?.sha ?? await safeGit(['rev-parse', 'HEAD']);
+  const ref = source?.ref ?? github.ref;
+  const fromCI = gitlab ? process.env.CI_COMMIT_TAG : ref?.startsWith('refs/tags/') ? ref.slice(10) : null;
+  const explicit = readEnvValue(process.env, 'GIT_TAG');
+  if (explicit && !safeTag(explicit)) throw new Error('HACHIME_GIT_TAG 请使用 1 到 48 位字母、数字或 . _ + / -，以字母或数字开头。');
+  const gitTag = explicit || fromCI || (!gitlab && !source && !github.runId
+    ? await safeGit(['describe', '--tags', '--exact-match', 'HEAD']) : null);
   const deploySource: DeploySource = gitlab ? 'gitlab'
     : source || (github.repository && github.runId) ? 'github' : 'cli';
 
@@ -1255,6 +1259,7 @@ async function collectBuildInfo(runtime: Runtime): Promise<BuildInfo> {
     createdAt: new Date().toISOString(),
     gitBranch,
     gitCommit,
+    ...(safeTag(gitTag) ? { gitTag } : {}),
     deploySource,
     ...(source ? { sourceRepository: source.repository } : {}),
     ...(gitlab ? { gitlab } : {}),
@@ -1284,6 +1289,7 @@ async function finalizeBuild(runtime: Runtime, reserved: ReservedBuild, payload:
     const result = response.data as ReservedBuild | null;
     if (!result || String(result.id) !== String(reserved.id) || result.project !== runtime.project ||
         Number(result.version) !== Number(reserved.version) ||
+        (isPreviewId(reserved.previewId) && result.previewId !== reserved.previewId) ||
         !(result.status === 'active' && result.isCurrent !== false ||
           result.status === 'uploaded' && result.isCurrent !== true)) {
       throw new Error('服务端未返回对应版本的有效发布状态。');
@@ -1291,7 +1297,7 @@ async function finalizeBuild(runtime: Runtime, reserved: ReservedBuild, payload:
     return result;
   } catch (error) {
     throw new Error(
-      runtime.project + ' v' + reserved.version + ' 的发布结果尚未确认。' + formatError(error) +
+      runtime.project + ' ' + describeBuild(reserved) + ' 的发布结果尚未确认。' + formatError(error) +
       ' 已保留 .release-build.json，请在原目录重新执行相同命令，只会确认该版本，不会重复上传。',
       { cause: error },
     );
@@ -1370,7 +1376,7 @@ async function putPresignedFile(item: PresignedUploadItem, body: Buffer) {
     }
   }
 
-  throw lastError instanceof Error ? lastError : new Error(`上传 ${item.objectKey} 失败`);
+  throw lastError instanceof Error ? lastError : new Error(`上传 ${item.path} 失败`);
 }
 
 async function uploadViaPresignedUrls(
@@ -1436,7 +1442,7 @@ async function uploadViaPresignedUrls(
         const { item, job } = pairs[cursor++];
         try {
           await putPresignedFile(item, await job.readBody());
-          console.log('已上传 ' + item.objectKey);
+          console.log('已上传 ' + item.path);
         } catch (error) {
           stopped = true;
           throw error;
@@ -1481,7 +1487,6 @@ async function requestAdminJson<T>(
 
 async function requestJson(runtime: Runtime, url: string, init: RequestInit) {
   const targetUrl = `${runtime.releaseApiBaseUrl}${url}`;
-  console.log(`请求接口: ${init.method || 'GET'} ${targetUrl}`);
   const requestHeaders = {
     ...(init.headers as Record<string, string> | undefined),
     'Content-Type': 'application/json',
@@ -1608,7 +1613,8 @@ function buildFetchErrorReason(error: unknown) {
   return String(error);
 }
 
-function buildFetchErrorMessage(url: string, timeoutMs: number, error: unknown) {
+function buildFetchErrorMessage(targetUrl: string, timeoutMs: number, error: unknown) {
+  const url = new URL(targetUrl).origin;
   const code = getFetchErrorCode(error);
   const reason = buildFetchErrorReason(error);
 
@@ -1692,7 +1698,7 @@ async function uploadDirectory(
     await client.put(objectKey, file.absolutePath, {
       headers: buildHeaders(file.relativePath),
     });
-    console.log(`已上传 ${objectKey}`);
+    console.log(`已上传 ${file.relativePath}`);
   }
 }
 

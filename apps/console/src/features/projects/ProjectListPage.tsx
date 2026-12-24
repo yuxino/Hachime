@@ -1,3 +1,4 @@
+import { overviewRelease, releaseLabel } from '../../utils/release-identity';
 import { locale } from '../../i18n/locale';
 import { useState, type ReactNode } from 'react';
 import { AlertCircle, ArrowUpRight, BarChart3, ChevronLeft, ChevronRight, FlaskConical, FolderKanban, FolderUp, GitBranch, LayoutGrid, List, LockKeyhole, Pin, PowerOff, RefreshCw, Search } from 'lucide-react';
@@ -6,6 +7,7 @@ import { getProjectLivePage, getProjectPreview } from '../../utils/project-previ
 import { isProjectOffline, projectNeedsAttention, type ProjectSort, type ProjectStatusFilter } from '../../utils/project-list-state';
 import { Sparkline } from '../../components/ui/Sparkline';
 import { StatusBadge } from '../../components/ui/StatusBadge';
+import { PreviewActions } from './PreviewActions';
 
 type Props = {
   projects: readonly ProjectOverview[];
@@ -44,12 +46,16 @@ const sourceBadges = {
   gitlab: { label: 'GitLab', title: '由 GitLab CI 发布' },
 };
 
+function projectLabel(project: ProjectOverview, version: number) {
+  return releaseLabel(overviewRelease(project, version));
+}
+
 function deliveryNote(project: ProjectOverview, offline: boolean): string | null {
   if (offline) {
     return project.accessPolicy === 'offline' ? '已下线 · 暂停对外访问' : '已下线 · 自定义域名已停用';
   }
-  const v = project.lastBuildVersion == null ? '' : `v${project.lastBuildVersion} `;
-  if (project.lastBuildStatus === 'failed') return `${v}构建失败${project.currentVersion != null ? ` · 线上仍为 v${project.currentVersion}` : ''}`;
+  const v = project.lastBuildVersion == null ? '' : `${projectLabel(project, project.lastBuildVersion)} `;
+  if (project.lastBuildStatus === 'failed') return `${v}构建失败${project.currentVersion != null ? ` · 线上仍为 ${projectLabel(project, project.currentVersion)}` : ''}`;
   if (project.lastBuildStatus === 'pending') return `${v}正在构建`;
   if (project.lastBuildStatus === 'uploaded' && !project.lastBuildActivatedAt) return `${v}待发布`;
   if (project.currentVersion == null) return '等待首次发布';
@@ -149,7 +155,9 @@ export function ProjectListPage(props: Props) {
         const name = project.displayName || project.project;
         const offline = isProjectOffline(project);
         const preview = offline ? null : getProjectPreview(project);
-        const livePage = offline ? null : getProjectLivePage(project);
+        const livePage = offline ? null : getProjectLivePage(project, true);
+        const liveStyle = 'mt-0.5 flex min-h-6 w-fit max-w-full items-center gap-1 text-xs text-ink-secondary transition hover:text-ink hover:underline';
+        const liveLabel = livePage && <><span className="truncate">{livePage.domain}</span><ArrowUpRight aria-hidden="true" className="h-3 w-3 shrink-0" /></>;
         const sourceBadge = project.deploySource && project.deploySource !== 'github' ? sourceBadges[project.deploySource] : null;
         const repositoryUrl = sourceBadge ? null : props.repositoryUrl(project.project);
         const analytics = props.analyticsEnabled !== false && project.project !== 'mofu';
@@ -164,9 +172,10 @@ export function ProjectListPage(props: Props) {
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-center gap-1.5">
                 <span className="truncate text-[14px] font-semibold text-ink">{name}</span>
+                {project.isEnvironment && <span className="rounded-md bg-raised px-1.5 py-0.5 text-[11px] text-ink-secondary">私密环境</span>}
                 {offline ? <PowerOff aria-label="已下线" className="h-3 w-3 shrink-0 text-ink-tertiary" /> : project.accessPolicy === 'passcode' ? <LockKeyhole aria-label="口令访问" className="h-3 w-3 shrink-0 text-ink-tertiary" /> : null}
               </span>
-              <span className="mt-0.5 block truncate text-xs text-ink-secondary">{project.description || (project.displayName && project.displayName !== project.project ? project.project : project.accessPolicy === 'passcode' ? '口令访问' : offline ? '暂停访问' : '公开访问')}</span>
+              <span className="mt-0.5 block truncate text-xs text-ink-secondary">{project.description || (project.displayName && project.displayName !== project.project ? project.project : project.accessPolicy === 'passcode' ? '口令访问' : offline ? '暂停访问' : project.isEnvironment ? '凭预览链接访问' : '公开访问')}</span>
             </span>
           </button>
           <div className="mofu-project-production min-w-0">
@@ -174,12 +183,12 @@ export function ProjectListPage(props: Props) {
               {offline ? (
                 <span className="inline-flex items-center gap-1 rounded-md border border-edge/15 bg-canvas px-1.5 py-0.5 text-[11px] font-medium text-ink-tertiary">
                   <span className="h-1.5 w-1.5 rounded-full bg-ink/30" aria-hidden="true" />
-                  已下线{project.currentVersion != null ? ` · v${project.currentVersion}` : ''}
+                  已下线{project.currentVersion != null ? ` · ${projectLabel(project, project.currentVersion)}` : ''}
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-edge/15 bg-canvas px-1.5 py-0.5 font-mono text-[11px] font-medium text-ink">
+                <span className="inline-flex max-w-full items-center gap-1.5 break-all rounded-md border border-edge/15 bg-canvas px-1.5 py-0.5 font-mono text-[11px] font-medium text-ink">
                   <span className={`h-1.5 w-1.5 rounded-full ${project.currentVersion == null ? 'bg-ink/25' : attention ? 'bg-warning' : 'bg-success'}`} aria-hidden="true" />
-                  {project.currentVersion == null ? '未上线' : `v${project.currentVersion}`}
+                  {project.currentVersion == null ? '未上线' : `${projectLabel(project, project.currentVersion)}`}
                 </span>
               )}
               {sourceBadge ? (
@@ -195,14 +204,18 @@ export function ProjectListPage(props: Props) {
                     className="inline-flex items-center gap-1 rounded-md bg-ink px-1.5 py-0.5 text-[11px] font-medium text-panel transition hover:bg-ink/85"
                   >
                     <FlaskConical className="h-3 w-3" />
-                    灰度 v{project.rolloutCandidateVersion}
+                    灰度 {projectLabel(project, project.rolloutCandidateVersion)}
                   </button>
                 ) : (
-                  <StatusBadge tone="solid" dot>灰度 v{project.rolloutCandidateVersion}</StatusBadge>
+                  <StatusBadge tone="solid" dot>灰度 {projectLabel(project, project.rolloutCandidateVersion)}</StatusBadge>
                 )
               ) : null}
             </div>
-            {livePage ? <a href={livePage.href} target="_blank" rel="noopener" referrerPolicy="strict-origin" aria-label={`打开线上域名：${name}（新标签页）`} title={livePage.href} className="mt-0.5 flex min-h-6 w-fit max-w-full items-center gap-1 text-xs text-ink-secondary transition hover:text-ink hover:underline"><span className="truncate">{livePage.domain}</span><ArrowUpRight aria-hidden="true" className="h-3 w-3 shrink-0" /></a> : offline ? <span className="mt-0.5 block truncate text-[11px] text-ink-tertiary line-through">{project.liveDomain || project.project}</span> : <span className="mt-0.5 block truncate text-xs text-ink-secondary">{project.currentVersion == null ? '未发布' : project.liveDomain || '暂无域名'}</span>}
+            {livePage ? project.isEnvironment
+              ? <PreviewActions project={project.project} version={null} href={livePage.href} className={liveStyle}
+                aria-label={`预览环境：${name}（新标签页）`}>{liveLabel}</PreviewActions>
+              : <a href={livePage.href} target="_blank" rel="noopener" referrerPolicy="strict-origin" aria-label={`打开线上域名：${name}（新标签页）`} title={livePage.href} className={liveStyle}>{liveLabel}</a>
+              : offline ? <span className="mt-0.5 block truncate text-[11px] text-ink-tertiary line-through">{project.liveDomain || project.project}</span> : <span className="mt-0.5 block truncate text-xs text-ink-secondary">{project.currentVersion == null ? '未发布' : project.liveDomain || '暂无域名'}</span>}
           </div>
           <div className="mofu-project-delivery min-w-0">
             {note ? <p className={`text-xs leading-5 ${attention ? 'font-medium text-warning-text' : 'text-ink-tertiary'}`}>{note}</p> : null}
@@ -244,11 +257,11 @@ export function ProjectListPage(props: Props) {
               title="进入发布工作台" aria-label={`进入 ${name} 发布工作台`}>
               <ChevronRight size={16} />
             </button>
-            {preview && <a href={preview.href} target="_blank" rel="noopener noreferrer"
-              className="mofu-icon-button" aria-label={`打开 ${name} · v${preview.version}（新标签页）`}
-              title={`打开 ${name} · v${preview.version}（新标签页） · ${new URL(preview.href).host}`}>
+            {preview && <PreviewActions project={project.project} version={preview.version} href={preview.href} rel="noopener noreferrer"
+              className="mofu-icon-button" aria-label={`打开 ${name} · ${projectLabel(project, preview.version)}（新标签页）`}
+              title={`打开 ${name} · ${projectLabel(project, preview.version)}（新标签页） · ${new URL(preview.href).host}`}>
               <ArrowUpRight aria-hidden="true" size={16} />
-            </a>}
+            </PreviewActions>}
           </div>
         </article>;
       })}

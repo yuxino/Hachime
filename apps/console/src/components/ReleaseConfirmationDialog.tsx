@@ -1,3 +1,4 @@
+import { releaseLabel } from '../utils/release-identity';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Loader2, X } from 'lucide-react';
 import type { ReleaseBuild } from '../types';
@@ -38,7 +39,7 @@ export default function ReleaseConfirmationDialog({
   const inputRef = useRef<HTMLInputElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const [confirmation, setConfirmation] = useState({ buildId: build.id, text: '' });
-  const versionLabel = `v${build.version}`;
+  const versionLabel = releaseLabel(build);
   const confirmationText = confirmation.buildId === build.id ? confirmation.text : '';
   const canConfirm = !pending && confirmationText.trim() === versionLabel;
 

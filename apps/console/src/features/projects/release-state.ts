@@ -1,3 +1,4 @@
+import { releaseLabel, releaseAt } from '../../utils/release-identity';
 import type { ProjectOverview, ReleaseBuild, ProjectReleasePolicy, RuntimeConfig } from '../../types';
 import {
   hasBuildForWorkflowRun,
@@ -48,7 +49,7 @@ export type ProjectReleaseState = {
 export type ProjectReleaseStateInput = {
   overview: Pick<
     ProjectOverview,
-    'currentVersion' | 'currentStatus' | 'lastBuildVersion' | 'lastBuildStatus' | 'lastBuildAt'
+    'currentVersion' | 'currentPreviewId' | 'currentVersionLabel' | 'currentStatus' | 'lastBuildVersion' | 'lastBuildStatus' | 'lastBuildAt'
   > | null;
   runtime: Pick<RuntimeConfig, 'version' | 'status'> | null;
   builds: readonly ReleaseBuild[];
@@ -73,6 +74,7 @@ export function deriveProjectReleaseState({
   const orderedBuilds = [...builds].sort(compareBuildsNewestFirst);
   const pendingBuilds = orderedBuilds.filter((build) => build.status === 'pending');
   const production = deriveProduction(overview, runtime, orderedBuilds);
+  const productionLabel = production.version == null ? '' : releaseLabel(releaseAt(production.version, overview, production.build));
   const latestDelivery = deriveLatestDelivery(orderedBuilds);
   const observedDispatch = dispatchFeedback?.workflowRunId != null
     ? hasBuildForWorkflowRun(orderedBuilds, dispatchFeedback.workflowRunId)
@@ -85,7 +87,7 @@ export function deriveProjectReleaseState({
       title: '构建任务正在执行',
       description: production.version == null
         ? `GitHub Actions 正在执行首个版本构建。${outcome}`
-        : `线上仍为 v${production.version}。${outcome}`,
+        : `线上仍为 ${productionLabel}。${outcome}`,
       production,
       latestDelivery,
       pendingBuilds,
@@ -126,11 +128,11 @@ export function deriveProjectReleaseState({
     return createState({
       kind: 'building',
       title: pendingBuilds.length === 1
-        ? `版本 v${pending.version} 构建中`
+        ? `版本 ${releaseLabel(pending)} 构建中`
         : `${pendingBuilds.length} 个版本正在构建`,
       description: production.version == null
         ? `首个版本正在生成。${outcome}`
-        : `线上仍为 v${production.version}。${outcome}`,
+        : `线上仍为 ${productionLabel}。${outcome}`,
       production,
       latestDelivery: pending,
       pendingBuilds,
@@ -201,9 +203,9 @@ export function deriveProjectReleaseState({
       production.version !== latestDelivery.version;
     return createState({
       kind: 'failed',
-      title: `版本 v${latestDelivery.version} 构建失败`,
+      title: `版本 ${releaseLabel(latestDelivery)} 构建失败`,
       description: productionProtected
-        ? `线上仍为 v${production.version}，本次失败没有影响生产内容。`
+        ? `线上仍为 ${productionLabel}，本次失败没有影响生产内容。`
         : '当前没有可确认的线上版本，请先查看失败原因。',
       production,
       latestDelivery,
@@ -226,10 +228,10 @@ export function deriveProjectReleaseState({
   ) {
     return createState({
       kind: 'ready',
-      title: `版本 v${latestDelivery.version} 可切换`,
+      title: `版本 ${releaseLabel(latestDelivery)} 可切换`,
       description: production.version == null
         ? '该版本已有独立预览，可以检查后设为线上版本。'
-        : `线上仍为 v${production.version}，检查预览后再决定是否切换。`,
+        : `线上仍为 ${productionLabel}，检查预览后再决定是否切换。`,
       production,
       latestDelivery,
       pendingBuilds,
@@ -238,7 +240,7 @@ export function deriveProjectReleaseState({
       canDispatch: true,
       nextAction: {
         kind: 'inspect-version',
-        label: `检查 v${latestDelivery.version}`,
+        label: `检查 ${releaseLabel(latestDelivery)}`,
         description: '预览并比较目标版本与当前生产版本。',
         targetVersion: latestDelivery.version,
       },

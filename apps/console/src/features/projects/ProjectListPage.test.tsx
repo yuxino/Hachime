@@ -24,6 +24,35 @@ function show(project: ProjectOverview, repositoryUrl: string | null = null) {
 }
 
 describe('project list site links', () => {
+  it('keeps tags and commit labels distinct from numeric versions and private preview IDs', () => {
+    show(overview({
+      currentVersionLabel: 'v2.5.0', latestAvailableLabel: '02eeadac', lastBuildLabel: 'test-release',
+      rolloutEnabled: true, rolloutCandidateVersion: 6, rolloutCandidateLabel: 'v2.6.0-rc',
+      latestAvailableUrl: 'https://pv-abcdef123456abcdef123456.example.org/',
+    }));
+    expect(screen.getByText('v2.5.0')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '打开 Hachime · 02eeadac（新标签页）' })).toBeTruthy();
+    expect(screen.getByText('灰度 v2.6.0-rc')).toBeTruthy();
+    expect(screen.getByText('test-release 构建失败 · 线上仍为 v2.5.0')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/v4|v8|v9/);
+  });
+  it('never links directly to private versions or a separate environment in either layout', () => {
+    localStorage.clear();
+    show(overview({
+      project: 'sora-stg', isEnvironment: true, displayName: 'Sora',
+      liveUrl: 'https://sora-stg.example.org/',
+      latestAvailableUrl: 'https://pv-1234567890abcdef12345678.example.org/',
+    }));
+    for (const layout of ['网格视图', '列表视图']) {
+      fireEvent.click(screen.getByRole('button', { name: layout }));
+      expect(screen.queryByRole('link')).toBeNull();
+      expect(screen.getByRole('button', { name: /预览环境.*Sora/ })).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Sora · v8/ })).toBeTruthy();
+      expect(screen.queryByText('公开访问')).toBeNull();
+    }
+    localStorage.clear();
+  });
+
   it('identifies GitLab releases without guessing a GitHub repository', () => {
     show(overview({ deploySource: 'gitlab' }), 'https://github.com/example/mofu');
     expect(screen.getByText('GitLab')).toBeTruthy();

@@ -178,8 +178,6 @@
   "； 构建失败不会影响生产。要先预览或灰度，请先在项目工作台开启候选发布。": ". A failed build leaves production unchanged. Enable candidate mode first to preview or stage a rollout.",
   "发布策略尚未确认，暂不能确定本次构建是否自动上线。请先核对项目发布设置。": "Check deployment settings first. Automatic publishing has not been confirmed.",
   "确认构建": "Confirm build",
-  "全量发布 v{0}": "Promote v{0}",
-  "回滚到 v{0}": "Roll back to v{0}",
   "切换到 v{0}": "Switch to v{0}",
   "预览域名": "Preview domain",
   "当前生产": "Live version",
@@ -242,5 +240,7 @@
   "正在同步": "Syncing…",
   "当前进度": "Progress",
   "在 GitHub 查看 {0} 创建进度": "View creation progress for {0} on GitHub",
-  "查看步骤": "View steps"
+  "查看步骤": "View steps",
+  "全量发布 {0}": "Promote {0}",
+  "回滚到 {0}": "Roll back to {0}"
 }

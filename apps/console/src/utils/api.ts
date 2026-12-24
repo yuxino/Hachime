@@ -61,7 +61,7 @@ export type AdminSessionStatus = {
   authRequired?: boolean;
 };
 
-async function request<T>(
+export async function request<T>(
   url: string,
   init?: RequestInit,
   behavior?: RequestBehavior,
@@ -181,8 +181,13 @@ export async function getReleaseBuildPage(
   return page;
 }
 
-export function getReleaseBuildDetail(version: number, project = RELEASE_PROJECT) {
-  return request<ReleaseBuild>(`/releases/projects/${project}/builds/version/${version}`);
+export async function getReleaseBuildDetail(version: number | string, project = RELEASE_PROJECT) {
+  const build = await request<ReleaseBuild>(`/releases/projects/${encodeURIComponent(project)}/builds/version/${encodeURIComponent(version)}`);
+  if (typeof version === 'string' && (build?.previewId !== version || !Number.isSafeInteger(build.version) ||
+    build.version < 1 || (build.project != null && build.project !== project))) {
+    throw new ApiError('版本信息不匹配，请刷新项目后重试。', 409);
+  }
+  return build;
 }
 
 export function getRuntimeConfig(project = RELEASE_PROJECT) {

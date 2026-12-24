@@ -216,6 +216,19 @@ describe('ProjectWorkspace', () => {
     expect(within(detail).queryByText('To')).toBeNull();
   });
 
+  it('keeps a protected preview private and lets an offline project revoke existing access', () => {
+    const builds = [build(7, 'active', { versionUrl: 'https://pv-1234567890abcdef12345678.example.org/' })];
+    const view = render(<ProjectWorkspace {...props({ builds })} />);
+    expect(screen.queryByRole('link', { name: '预览版本' })).toBeNull();
+    expect(screen.getByRole('button', { name: '私密预览' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '管理 v7 预览' })).toBeTruthy();
+    view.rerender(<ProjectWorkspace {...props({ builds, overview: { ...currentOverview, accessPolicy: 'offline' } })} />);
+    expect(screen.queryByRole('button', { name: '私密预览' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '管理 v7 预览' }));
+    expect(screen.queryByRole('button', { name: /生成分享链接/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '撤销全部访问' })).toBeTruthy();
+  });
+
   it('shows full build details for the version already in production', () => {
     render(<ProjectWorkspace {...props({ selectedVersion: 7 })} />);
 
