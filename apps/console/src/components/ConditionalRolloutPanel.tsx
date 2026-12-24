@@ -70,6 +70,10 @@ export interface ConditionalRolloutPanelProps {
 
 function errorMessage(error: unknown) {
   if (error instanceof ApiError) {
+    if (error.status === 409 && error.data && typeof error.data === 'object'
+        && 'reason' in error.data && error.data.reason === 'artifact_mismatch') {
+      return '候选版本的文件不完整，流量未切换。请核对构建清单，重新上传后再试。';
+    }
     if (error.status === 409) return '策略已变化或候选版本不可用。请刷新策略，核对线上版本后再确认。';
     if (error.status === 401 || error.status === 403) return '没有发布权限或登录已失效。请使用管理员密钥重新登录。';
     if (error.outcomeUnknown) return '无法确认灰度是否已更新。请先刷新策略核对，避免重复提交。';

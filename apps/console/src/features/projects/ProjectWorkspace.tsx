@@ -99,6 +99,7 @@ export type ProjectWorkspaceProps = {
   onOpenRollout?: (candidateBuildId?: number) => void;
   analyticsEnabled?: boolean;
   onPublish?: () => void;
+  onResumeCleanup?: () => void;
   onDispatchBuild?: () => void;
   onRefresh?: () => void;
   onSelectVersion?: (version: number | null, previewId?: string) => void;
@@ -220,6 +221,7 @@ export function ProjectWorkspace({
   onOpenRollout,
   analyticsEnabled = true,
   onPublish,
+  onResumeCleanup,
   onDispatchBuild,
   onRefresh,
   onSelectVersion,
@@ -300,6 +302,21 @@ export function ProjectWorkspace({
         : releaseState.nextAction.kind === 'open-workflow'
           ? Boolean(onOpenWorkflow || resolvedWorkflowUrl)
           : false;
+
+  if (releaseState.kind === 'deleting') {
+    return (
+      <section className="mx-auto mt-8 w-full max-w-lg space-y-5 rounded-xl border border-edge/15 bg-panel px-6 py-6">
+        <div role="status" className="flex items-start gap-3">
+          <CircleAlert size={20} className="mt-1 shrink-0 text-warning-text" aria-hidden="true" />
+          <div>
+            <h2 className="font-semibold">{releaseState.title}</h2>
+            <p className="mt-1 text-sm text-ink-secondary">{releaseState.description}</p>
+          </div>
+        </div>
+        {onResumeCleanup && <button type="button" className="mofu-btn-ghost min-h-11 px-5 sm:ml-8" onClick={onResumeCleanup}>继续清理</button>}
+      </section>
+    );
+  }
 
   const candidateBuild = rolloutPolicy?.candidateBuild
     ?? builds.find((item) => item.id === rolloutPolicy?.candidateBuildId)
@@ -943,7 +960,7 @@ function BuildStatusBadge({ build, isProduction, offline }: { build: ReleaseBuil
 }
 
 function ReleaseStateIcon({ kind }: { kind: ProjectReleaseStateKind }) {
-  if (kind === 'failed') return <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger-text" />;
+  if (kind === 'failed' || kind === 'deleting') return <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger-text" />;
   if (kind === 'building' || kind === 'awaiting-record') {
     return <Clock3 className="mt-0.5 h-4 w-4 shrink-0 text-warning-text" />;
   }
@@ -977,6 +994,7 @@ function buildStatusLabel(build: ReleaseBuild, isProduction: boolean, offline: b
   if (isProduction) return offline ? '已下线' : '线上';
   if (build.status === 'uploaded') return '可切换';
   if (build.status === 'pending') return '构建中';
+  if (build.status === 'deleting') return '待清理';
   if (build.status === 'failed') return '失败';
   return '已发布';
 }

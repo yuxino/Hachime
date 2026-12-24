@@ -184,6 +184,7 @@ describe('percentage rollout', () => {
   });
 
   it.each([
+    [new ApiError('trace', 409, { reason: 'artifact_mismatch' }), '候选版本的文件不完整'],
     [new ApiError('trace', 403), '管理员密钥'],
     [new ApiError('trace', 0, null, true), '避免重复提交'],
   ] as const)('does not blindly repeat an unauthorized or unconfirmed write', async (reason, prompt) => {

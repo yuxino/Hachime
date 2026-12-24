@@ -44,6 +44,7 @@ function contentType(path: string, file: File) {
 
 class IncompleteResponse extends Error {}
 class CredentialError extends Error {}
+export class ArtifactMismatch extends Error {}
 
 function lostResponse(error: unknown) {
   return error instanceof TypeError || error instanceof DOMException || error instanceof IncompleteResponse;
@@ -57,6 +58,10 @@ async function releaseRequest<T>(path: string, token: string, body: object): Pro
   });
   const json = await res.json().catch(() => null) as ApiResponse<T> | null;
   if (res.status === 401 || res.status === 403) throw new CredentialError('请检查发布密钥和控制台访问权限。');
+  if (res.status === 409 && json?.code === 409 && json.data && typeof json.data === 'object'
+    && 'reason' in json.data && json.data.reason === 'artifact_mismatch') {
+    throw new ArtifactMismatch('构建文件不完整，未切换线上版本。请检查入口文件和构建结果，重新选择目录上传。');
+  }
   if (res.status >= 500 || (res.ok && !json)) throw new IncompleteResponse('服务未返回完整结果，请稍后重试。');
   if (!res.ok || json?.code !== 0) throw new Error(json?.message || '发布请求失败，HTTP ' + res.status);
   return json.data;
@@ -79,11 +84,12 @@ export class UnconfirmedRelease extends Error {
 export async function confirmRelease(id: number, version: number, token: string, fileCount: number, identity: ReleaseIdentity = {}) {
   try {
     const result = await releaseRequest<ReleaseBuild>(id + '/finalize', token, {
-      buildInfo: { fileCount, deploySource: 'console' },
+      buildInfo: { fileCount, deploySource: 'console', manifestRequired: true },
     });
     if (result?.id === id && result.version === version && (!identity.previewId || identity.previewId === result.previewId) &&
       ['active', 'uploaded'].includes(result.status)) return result;
   } catch (error) {
+    if (error instanceof ArtifactMismatch) throw error;
     // Never start a new upload if finalize may already have committed.
     if (error instanceof CredentialError) throw new UnconfirmedRelease(id, version, error.message, identity);
   }
@@ -117,7 +123,7 @@ export async function deployFolder(
   tag = '',
 ) {
   if (tag && !isVersionTag(tag)) throw new Error('请检查版本标签。');
-  const buildInfo = { deploySource: 'console', artifactDir: folder.name || '.', fileCount: folder.files.length };
+  const buildInfo = { deploySource: 'console', manifestRequired: true, artifactDir: folder.name || '.', fileCount: folder.files.length };
   // Keep labels and local folder names in the authenticated release record.
   const reserved = await reserve(project, folder, token, tag ? { ...buildInfo, tag } : buildInfo);
   const { id, version, previewId } = reserved;

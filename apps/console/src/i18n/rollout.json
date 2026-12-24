@@ -1,4 +1,5 @@
 {
+  "候选版本的文件不完整，流量未切换。请核对构建清单，重新上传后再试。": "The candidate is missing files. Traffic has not changed. Check the manifest and upload the build again.",
   "策略已变化或候选版本不可用。请刷新策略，核对线上版本后再确认。": "The policy changed or the candidate is unavailable. Refresh the policy and check the live version before confirming.",
   "没有发布权限或登录已失效。请使用管理员密钥重新登录。": "Your session expired or you lack release permissions. Sign in again with an admin key.",
   "无法确认灰度是否已更新。请先刷新策略核对，避免重复提交。": "We couldn't confirm the update. Refresh the policy and check it before trying again.",

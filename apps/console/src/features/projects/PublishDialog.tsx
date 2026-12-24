@@ -9,7 +9,7 @@ import type { ProjectOverview, ReleaseBuild } from '../../types';
 import { getProjectPreview, isPrivatePreview } from '../../utils/project-preview';
 import { isProjectOffline } from '../../utils/project-list-state';
 import { PreviewActions } from './PreviewActions';
-import { confirmRelease, deployFolder, prepareFolder, UnconfirmedRelease, type UploadFolder } from './browser-deploy';
+import { ArtifactMismatch, confirmRelease, deployFolder, prepareFolder, UnconfirmedRelease, type UploadFolder } from './browser-deploy';
 
 type Options = {
   project?: ProjectOverview;
@@ -91,6 +91,11 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
       setResult(build);
     } catch (err) {
       if (err instanceof UnconfirmedRelease) setUnconfirmed(err);
+      if (err instanceof ArtifactMismatch) {
+        setUnconfirmed(null);
+        setFolder(null);
+        if (picker.current) picker.current.value = '';
+      }
       setError(err instanceof TypeError || err instanceof DOMException
         ? '连接中断。请检查网络和存储桶的跨域配置。' : err instanceof Error ? err.message : '发布失败。');
     } finally {

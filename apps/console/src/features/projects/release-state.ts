@@ -9,6 +9,7 @@ export type ProjectReleaseStateKind =
   | 'empty'
   | 'awaiting-record'
   | 'dispatch-uncertain'
+  | 'deleting'
   | 'building'
   | 'failed'
   | 'ready'
@@ -80,6 +81,17 @@ export function deriveProjectReleaseState({
     ? hasBuildForWorkflowRun(orderedBuilds, dispatchFeedback.workflowRunId)
     : false;
   const unresolvedDispatch = dispatchFeedback != null && !observedDispatch;
+
+  if (overview?.lastBuildStatus === 'deleting' || builds.some(build => build.status === 'deleting')) {
+    return createState({
+      kind: 'deleting',
+      title: '待清理',
+      description: '站点已停止服务，请重试删除以完成清理。',
+      production: { version: null, build: null, consistency: 'missing' },
+      latestDelivery, pendingBuilds: [], orderedBuilds, productionProtected: false, canDispatch: false,
+      nextAction: { kind: 'none', label: '', description: '', targetVersion: null },
+    });
+  }
 
   if (hasActiveReleaseTask) {
     return createState({

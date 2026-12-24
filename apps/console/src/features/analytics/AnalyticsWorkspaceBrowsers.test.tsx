@@ -11,7 +11,14 @@ import type { BrowserSort } from './browser-directory-types';
 
 const clients: QueryClient[] = [];
 afterEach(() => { cleanup(); clients.splice(0).forEach(c => c.clear()); vi.unstubAllGlobals(); localStorage.clear(); sessionStorage.clear(); });
-function Location() { const navigate = useNavigate(); return <><output data-testid="directory-location">{useLocation().search}</output><button onClick={() => navigate(-1)}>浏览历史后退</button><button onClick={() => navigate(1)}>浏览历史前进</button></>; }
+function Location() {
+  const navigate = useNavigate();
+  return <nav aria-label="浏览历史">
+    <output data-testid="directory-location">{useLocation().search}</output>
+    <button onClick={() => navigate(-1)}>浏览历史后退</button>
+    <button onClick={() => navigate(1)}>浏览历史前进</button>
+  </nav>;
+}
 function show(initial = '/analytics?from=2026-10-06&to=2026-10-12', total = 136) {
   // These cases exercise the explicit visitor destination. The new default
   // overview has its own integration tests in AnalyticsWorkspace.test.tsx.
@@ -114,17 +121,19 @@ it('preserves the download question and committed search when narrowing to a sou
 it('preserves the reading position through detail, refresh, browser history and a copied link', async () => {
   const fetch = show('/analytics?from=2026-10-06&to=2026-10-12&browserPage=3&browserPageSize=25&browserSort=downloads&browserDensity=comfortable&browserActivity=download&browserSearch=github');
   await directory();
+  const pagination = () => within(screen.getByRole('navigation', { name: '访客目录分页' }));
   const reading = { browserPage: 3, browserPageSize: 25, browserSort: 'downloads', browserDensity: 'comfortable', browserActivity: 'download', browserSearch: 'github' };
   expect(currentView()).toMatchObject(reading);
-  expect(screen.getByText('51–75 / 136 个浏览器')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+  expect(pagination().getByText('51–75 / 136 个浏览器')).toBeTruthy();
+  fireEvent.click(pagination().getByRole('button', { name: '下一页' }));
   await waitFor(() => expect(currentView().browserPage).toBe(4));
-  await directory();
-  expect(screen.getByText('76–100 / 136 个浏览器')).toBeTruthy();
-  fireEvent.click(screen.getAllByRole('button', { name: /^查看浏览器记录：/ })[0]);
-  await screen.findByRole('button', { name: '返回访客目录' });
+  const list = await directory();
+  expect(pagination().getByText('76–100 / 136 个浏览器')).toBeTruthy();
+  const firstRow = within(list).getAllByRole('listitem')[0];
+  fireEvent.click(within(firstRow).getByRole('button', { name: /^查看浏览器记录：/ }));
+  const back = await screen.findByRole('button', { name: '返回访客目录' });
   expect(currentView()).toMatchObject({ ...reading, browserPage: 4 });
-  fireEvent.click(screen.getByRole('button', { name: '返回访客目录' }));
+  fireEvent.click(back);
   await directory();
   expect(currentView()).toMatchObject({ ...reading, browserPage: 4 });
   fetch.mockClear();
@@ -134,20 +143,22 @@ it('preserves the reading position through detail, refresh, browser history and 
     return request.pathname.endsWith('/analytics/browsers') && request.searchParams.get('offset') === '75' && request.searchParams.get('sort') === 'downloads';
   })).toBe(true));
   expect(currentView()).toMatchObject({ ...reading, browserPage: 4 });
-  fireEvent.click(screen.getByRole('button', { name: '浏览历史后退' }));
+  const history = within(screen.getByRole('navigation', { name: '浏览历史' }));
+  fireEvent.click(history.getByRole('button', { name: '浏览历史后退' }));
   await directory();
   expect(currentView()).toMatchObject(reading);
-  fireEvent.click(screen.getByRole('button', { name: '浏览历史前进' }));
+  fireEvent.click(history.getByRole('button', { name: '浏览历史前进' }));
   await directory();
   expect(currentView()).toMatchObject({ ...reading, browserPage: 4 });
   const copiedSearch = currentSearch();
   cleanup();
   show(`/analytics${copiedSearch}`);
   await directory();
-  expect(screen.getByText('76–100 / 136 个浏览器')).toBeTruthy();
+  expect(pagination().getByText('76–100 / 136 个浏览器')).toBeTruthy();
   expect((screen.getByRole('combobox', { name: '每页访客数量' }) as HTMLSelectElement).value).toBe('25');
   expect((screen.getByRole('combobox', { name: '访客排序' }) as HTMLSelectElement).value).toBe('downloads');
-  expect(screen.getByRole('button', { name: '详细' }).getAttribute('aria-pressed')).toBe('true');
+  const density = within(screen.getByRole('group', { name: '访客列表密度' }));
+  expect(density.getByRole('button', { name: '详细' }).getAttribute('aria-pressed')).toBe('true');
   expect(currentView()).toMatchObject({ ...reading, browserPage: 4 });
 });
 
