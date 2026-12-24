@@ -60,7 +60,7 @@ export function resolveGithubActionRef(env: NodeJS.ProcessEnv = process.env): st
   return value;
 }
 
-export const HARDENED_ACTION_SHA = '978c92dcea49f4c29a2fcc612a47623597f7d88e';
+export const HARDENED_ACTION_SHA = '4c6d43a8fd6837d9119f78af33a1e864096b448f';
 
 const VALID_COMMANDS = new Set<CliCommand>([
   'release',

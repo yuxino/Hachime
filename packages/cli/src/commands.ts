@@ -35,7 +35,7 @@ export function printCliHelp() {
   hachime rollback [project] [ver]   回到上次上线的版本，或切换到指定版本
   hachime pass [project] <on|off|offline>  切换口令门禁 / 公开 / 下线状态
   hachime rm [project] [--force]     删除项目并清理关联版本文件
-  hachime init [--dir dist]          生成极简 GitHub Actions 发布工作流
+  hachime init [--project NAME] [--dir dist]  为可信 main 分支生成 GitHub Actions 发布工作流
 
 兼容 CI 命令:
   hachime reserve / release / fail-pending

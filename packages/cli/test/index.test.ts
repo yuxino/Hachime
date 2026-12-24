@@ -28,7 +28,7 @@ import {
 } from '../src/index.js';
 
 const originalEnv = { ...process.env };
-const EXPECTED_HARDENED_ACTION_SHA = '978c92dcea49f4c29a2fcc612a47623597f7d88e';
+const EXPECTED_HARDENED_ACTION_SHA = '4c6d43a8fd6837d9119f78af33a1e864096b448f';
 const EXPECTED_HARDENED_ACTION_REFERENCE =
   `uses: yuxino/Hachime/packages/cli@${EXPECTED_HARDENED_ACTION_SHA}`;
 
