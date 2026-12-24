@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isGitLabBuild } from '../../utils/gitlab';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, Loader2, Search } from 'lucide-react';
 import { getReleaseBuildPage, type ReleaseBuildHistoryStatus } from '../../utils/api';
@@ -53,7 +54,7 @@ export function BuildHistoryBrowser({ project, selectedVersion, currentVersion, 
             const label = current ? (offline ? '保留版本' : '当前线上') : build.status === 'failed' ? '失败' : build.status === 'pending' ? '构建中' : '已完成';
             const commit = ['commit', 'sha', 'gitCommit'].map((key) => build.buildInfo?.[key]).find((value) => typeof value === 'string');
             return <li key={build.version}><button type="button" onClick={() => onSelectVersion?.(build.version)} aria-pressed={selected} className={`flex min-h-16 w-full items-center justify-between gap-2 px-4 py-3 text-left ${selected ? 'bg-ink text-canvas' : 'text-ink hover:bg-ink/[0.04]'}`}>
-              <span className="min-w-0"><span className="text-sm font-semibold">v{build.version} <span className={`ml-1 text-xs font-normal ${!selected && build.status === 'failed' ? 'text-danger-text' : 'opacity-70'}`}>{label}</span></span><span className="mt-1 block truncate text-xs opacity-65">{formatTimestamp(build.createdAt)}{typeof commit === 'string' ? ` · ${commit.slice(0, 7)}` : ''}</span></span>
+              <span className="min-w-0"><span className="text-sm font-semibold">v{build.version} <span className={`ml-1 text-xs font-normal ${!selected && build.status === 'failed' ? 'text-danger-text' : 'opacity-70'}`}>{label}{isGitLabBuild(build) ? ' · GitLab' : ''}</span></span><span className="mt-1 block truncate text-xs opacity-65">{formatTimestamp(build.createdAt)}{typeof commit === 'string' ? ` · ${commit.slice(0, 7)}` : ''}</span></span>
               <ArrowRight className="h-4 w-4 shrink-0 opacity-50" />
             </button></li>;
           })}

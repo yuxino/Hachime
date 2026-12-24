@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BuildRelease } from '../src/entities/build-release.entity';
 
 const mocks = vi.hoisted(() => ({ getRepository: vi.fn(), resolveReleaseIconUrl: vi.fn() }));
-vi.mock('../src/config/database', () => ({ AppDataSource: { getRepository: mocks.getRepository }, ensureDataSourceInitialized: vi.fn(async () => undefined) }));
+vi.mock('../src/config/database', () => ({ AppDataSource: { getRepository: mocks.getRepository }, ensureDataSourceInitialized: vi.fn(async () => undefined), isSqliteDataSource: () => false }));
 vi.mock('../src/config/env', () => ({ getEnvironment: () => ({ releaseRootDomain: 'sites.example.com', storage: { publicBaseUrl: 'https://cdn.example.com' } }) }));
 vi.mock('../src/services/oss-cleanup.service', () => ({ ossCleanupService: {} }));
 vi.mock('../src/utils/release-icon', () => ({ resolveReleaseIconUrl: mocks.resolveReleaseIconUrl }));
@@ -81,6 +81,21 @@ describe('release history cursor paging', () => {
     expect(commits.items.map((row) => row.version)).toEqual([3, 1]);
     expect(queries.at(-1)?.params).toMatchObject({ project: 'mofu', commit: 'abcd%' });
     expect(queries.at(-1)?.clauses.join(' ')).toContain('JSON_EXTRACT');
+    expect(queries.at(-1)?.clauses.join(' ')).toContain("JSON_UNQUOTE(JSON_EXTRACT(release.buildInfo, '$.gitCommit'))");
+  });
+
+  it('searches up to ten digits as versions and longer numeric hashes as text', async () => {
+    const gitCommit = '0123456789'.repeat(4);
+    const { service, queries } = historyHarness([build(1, { buildInfo: { gitCommit } }), build(1234567890)]);
+    for (const query of ['1234567890', 'v1234567890']) {
+      const page = await service.listBuildHistory('mofu', { query });
+      expect(page.items.map((row) => row.version)).toEqual([1234567890]);
+    }
+    for (const query of [gitCommit.slice(0, 11), gitCommit]) {
+      const page = await service.listBuildHistory('mofu', { query });
+      expect(page.items.map((row) => row.version)).toEqual([1]);
+      expect(queries.at(-1)?.params).toMatchObject({ commit: query + '%' });
+    }
   });
 
   it('marks the last page correctly when the row count equals the limit', async () => {

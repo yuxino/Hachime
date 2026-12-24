@@ -158,6 +158,14 @@ describe('oss upload presign service', () => {
 });
 
 describe('deploySource resolution', () => {
+  it('keeps GitLab CI independent of the CLI transport and legacy GitHub records', () => {
+    expect(resolveDeploySource({
+      deploySource: 'gitlab',
+      releaseRequestKey: 'cli:demo:123456',
+      github: { runId: null },
+    })).toBe('gitlab');
+  });
+
   it('distinguishes cli builds from github and legacy builds', () => {
     expect(resolveDeploySource({ deploySource: 'cli' })).toBe('cli');
     expect(resolveDeploySource({ releaseRequestKey: 'cli:demo:123456' })).toBe('cli');

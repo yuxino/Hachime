@@ -24,6 +24,12 @@ function show(project: ProjectOverview, repositoryUrl: string | null = null) {
 }
 
 describe('project list site links', () => {
+  it('identifies GitLab releases without guessing a GitHub repository', () => {
+    show(overview({ deploySource: 'gitlab' }), 'https://github.com/example/mofu');
+    expect(screen.getByText('GitLab')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /GitHub/ })).toBeNull();
+  });
+
   it('opens the live domain and newest completed candidate as separate destinations without entering the workspace', () => {
     const { onOpen } = show(overview());
     const live = screen.getByRole('link', { name: '打开线上域名：Hachime（新标签页）' });

@@ -114,6 +114,33 @@ function props(overrides: Partial<ProjectWorkspaceProps> = {}): ProjectWorkspace
 afterEach(cleanup);
 
 describe('ProjectWorkspace', () => {
+  it('shows the selected GitLab pipeline and artifacts without offering GitHub actions', () => {
+    const projectUrl = 'https://git.example:8443/gitlab/team/web/mofu';
+    const pipelineUrl = `${projectUrl}/-/pipelines/115`;
+    const buildInfo = {
+      deploySource: 'gitlab', gitBranch: 'release/2026', gitCommit: 'fbee3320f1b7',
+      gitlab: {
+        serverUrl: 'https://git.example:8443/gitlab', repository: 'team/web/mofu',
+        projectUrl, pipelineId: '115', pipelineUrl,
+      },
+    };
+    render(<ProjectWorkspace {...props({
+      overview: { ...currentOverview, deploySource: 'gitlab' },
+      builds: [build(7, 'active', { deploySource: 'gitlab', buildInfo })],
+      releaseTasks: [{ ...activeReleaseTask, version: 7 }],
+    })} />);
+    const detail = within(screen.getByTestId('project-build-detail'));
+    expect(detail.getByText('GitLab CI')).toBeTruthy();
+    expect(detail.getByText('release/2026')).toBeTruthy();
+    expect(detail.getByText('fbee332')).toBeTruthy();
+    const pipeline = detail.getByRole('link', { name: /流水线 #115/ });
+    expect(pipeline.getAttribute('href')).toBe(pipelineUrl);
+    expect(pipeline.getAttribute('rel')).toContain('noreferrer');
+    expect(detail.queryByText('构建过程')).toBeNull();
+    expect(screen.queryByText(/Run #772/)).toBeNull();
+    expect(screen.queryByRole('button', { name: '构建新版本' })).toBeNull();
+  });
+
   it('moves production and project context into the compact page header summary', () => {
     const onOpenSettings = vi.fn();
     render(

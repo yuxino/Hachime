@@ -2,7 +2,7 @@ import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import process from 'node:process';
 import { getCliConfigPath, maskToken, normalizeApiBaseUrl, readCliConfig, writeCliConfig } from './config.js';
-import type { AccessPolicyFlag, ParsedArgs } from './types.js';
+import type { AccessPolicyFlag, DeploySource, ParsedArgs } from './types.js';
 
 export class AdminRequestError extends Error {
   constructor(readonly status: number, message: string) {
@@ -38,6 +38,7 @@ export function printCliHelp() {
 
 兼容 CI 命令:
   hachime reserve / release / fail-pending
+  GitLab CI 和 GitHub Actions 可直接运行 hachime deploy dist --project demo-site
 
 常用选项:
   --project <name>                显式指定项目名
@@ -126,7 +127,7 @@ type ProjectOverviewItem = {
   displayName?: string | null;
   currentVersion: number | null;
   accessPolicy: string;
-  deploySource?: 'github' | 'cli' | 'console';
+  deploySource?: DeploySource | 'console';
   liveUrl?: string | null;
   liveDomain?: string | null;
   lastBuildAt?: string | null;
@@ -164,8 +165,8 @@ type BuildHistoryItem = {
   createdAt?: string;
   activatedAt?: string | null;
   versionUrl?: string | null;
-  deploySource?: 'github' | 'cli' | 'console';
-  buildInfo?: { deploySource?: 'github' | 'cli' | 'console' | null } | null;
+  deploySource?: DeploySource | 'console';
+  buildInfo?: { deploySource?: DeploySource | 'console' | null } | null;
 };
 
 export async function runListVersionsCommand(ctx: AdminContext, project: string) {

@@ -554,6 +554,7 @@ export class CiTaskService {
     projectInput: string,
     buildInfo?: Record<string, unknown>,
   ): Promise<CiTaskView | null> {
+    if (buildInfo?.deploySource === 'gitlab') return null;
     const github = buildInfo?.github;
     if (!github || typeof github !== 'object') return null;
     const value = github as Record<string, unknown>;

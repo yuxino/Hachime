@@ -33,6 +33,7 @@ export function createLiveLogReporter(options: LiveLogReporterOptions = {}) {
     ''
   ).replace(/\/$/, '');
   const enabled = Boolean(
+    env.GITLAB_CI !== 'true' &&
     REPOSITORY_PATTERN.test(repository) &&
     RUN_ID_PATTERN.test(workflowRunId) &&
     BigInt(workflowRunId || '0') > 0n &&

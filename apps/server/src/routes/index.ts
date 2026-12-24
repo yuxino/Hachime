@@ -8,7 +8,7 @@ import { authGateService } from '../services/auth-gate.service';
 import { bootstrapDispatchService } from '../services/bootstrap-dispatch.service';
 import { projectRuntimeConfigService } from '../services/project-runtime-config.service';
 import { projectReleasePolicyService } from '../services/project-release-policy.service';
-import { buildDomainPayload, releaseService } from '../services/release.service';
+import { buildDomainPayload, parseBuildHistoryVersion, releaseService } from '../services/release.service';
 import {
   normalizeUploadRelativePath,
   UploadUrlValidationError,
@@ -1321,16 +1321,16 @@ router.get('/releases/projects/:project/builds', async (req, res, next) => {
         return;
       }
       const query = req.query.query;
-      if (query !== undefined && (typeof query !== 'string' || (query.trim() && !/^(v?\d{1,10}|[a-f\d]{4,40})$/i.test(query.trim())))) {
-        res.status(400).json({ code: 400, message: '请输入版本号或 4 到 40 位提交号', data: null });
+      const search = typeof query === 'string' ? query.trim() : '';
+      const version = parseBuildHistoryVersion(search);
+      if ((query !== undefined && typeof query !== 'string') ||
+          (search && version == null && !/^[a-f\d]{4,64}$/i.test(search))) {
+        res.status(400).json({ code: 400, message: '请输入版本号或 4 到 64 位提交号', data: null });
         return;
       }
-      if (query && /^v?\d+$/i.test(query.trim())) {
-        const version = Number(query.trim().replace(/^v/i, ''));
-        if (!Number.isSafeInteger(version) || version < 1) {
-          res.status(400).json({ code: 400, message: '版本号必须是正整数', data: null });
-          return;
-        }
+      if (version != null && version < 1) {
+        res.status(400).json({ code: 400, message: '版本号必须是正整数', data: null });
+        return;
       }
       const page = await releaseService.listBuildHistory(req.params.project, {
         limit,

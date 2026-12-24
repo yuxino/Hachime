@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/images/logo.png" width="96" alt="">
+  <img src="docs/images/logo.svg" width="96" alt="">
   <h1>Hachime</h1>
   <p><strong>Host static sites on your own server. Preview every release and roll back without rebuilding.</strong></p>
   <p><a href="https://hachime.yuxino.cn">Website</a> · <a href="#quick-start">Quick start</a> · <a href="docs/usage.md">User guide</a> · <a href="docs/deployment.md">Deployment and upgrades</a> · <a href="README.md">简体中文</a></p>
@@ -78,6 +78,7 @@ The [npm release](https://www.npmjs.com/package/hachime) provides a global comma
 
 | Task | Guide |
 | --- | --- |
+| Publish after a merge | [GitLab CI template](packages/cli/examples/gitlab-ci.yml) · [GitHub Actions and other CI systems](docs/usage.md#deploy-from-ci) |
 | Bind domains, protect previews, roll out changes or roll back | [Publishing and access policies](docs/usage.md) |
 | Share scripts across sites and customize parameters and injection points | [Shared scripts](docs/usage.md#shared-scripts) |
 | Explore traffic sources, devices and visitor journeys | [Visit analytics](docs/usage.md#visit-analytics) requires MySQL 8 and is off by default |

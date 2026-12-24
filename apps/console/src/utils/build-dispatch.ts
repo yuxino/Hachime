@@ -42,6 +42,7 @@ export function hasBuildForWorkflowRun(
   workflowRunId: number,
 ) {
   return builds.some((build) => {
+    if (build.buildInfo?.deploySource === 'gitlab') return false;
     const github = build.buildInfo?.github;
     if (!github || typeof github !== 'object') return false;
     const buildRunId = Reflect.get(github, 'runId');

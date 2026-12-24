@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Eye, EyeOff, KeyRound, Loader2 } from 'lucide-react';
-import mofuAvatar from '../assets/mofu-mark.png';
 import { ThemeToggle } from './ui/ThemeToggle';
 import { ApiError, verifyAdminSession } from '../utils/api';
 import {
@@ -173,7 +172,7 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
         </div>
         <div className="flex flex-col items-center gap-4" role="status">
           <div className="flex h-20 w-20 items-center justify-center rounded-3xl border border-edge/10 bg-panel p-2 shadow-[var(--sheet-shadow)]">
-            <img src={mofuAvatar} alt="" width={68} height={68} className="h-[68px] w-[68px] object-contain" />
+            <img src={import.meta.env.BASE_URL + 'favicon.svg'} alt="" width={68} height={68} className="h-[68px] w-[68px] object-contain" />
           </div>
           <div className="flex items-center gap-2.5 text-sm text-ink-secondary">
             <Loader2 className="h-4 w-4 animate-spin text-ink" />
@@ -193,7 +192,7 @@ export default function AdminUnlock({ children }: AdminUnlockProps) {
       <div className="w-full max-w-[400px]">
         <div className="mb-7 flex flex-col items-center text-center">
           <div className="flex h-[88px] w-[88px] items-center justify-center rounded-[26px] border border-edge/10 bg-panel p-2 shadow-[var(--sheet-shadow)]">
-            <img src={mofuAvatar} alt="" width={74} height={74} className="h-[74px] w-[74px] object-contain" />
+            <img src={import.meta.env.BASE_URL + 'favicon.svg'} alt="" width={74} height={74} className="h-[74px] w-[74px] object-contain" />
           </div>
           <p className="mt-4 max-w-full truncate font-mono text-xs tracking-wide text-ink-tertiary">
             {window.location.host}

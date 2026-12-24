@@ -1,6 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, Check, ChevronDown, Database, HardDrive, KeyRound, Loader2, Terminal } from 'lucide-react';
-import mark from '../assets/mofu-mark.png';
 import { saveAdminToken } from '../utils/admin-session';
 import { CopyValue } from './ui/CopyValue';
 import { ThemeToggle } from './ui/ThemeToggle';
@@ -155,7 +154,7 @@ function SetupForm({ status, onDone }: { status: Status; onDone: () => void }) {
     <div className="w-full max-w-[880px]">
       <header className="mb-5 flex items-center justify-between px-1">
         <div className="flex items-center gap-2.5">
-          <img src={mark} alt="" className="h-10 w-10 object-contain" />
+          <img src={import.meta.env.BASE_URL + 'favicon.svg'} alt="" className="h-10 w-10 object-contain" />
           <span className="text-[23px] font-bold tracking-[-.05em]">hachime<span className="text-ink-tertiary">.</span></span>
           <span className="ml-2 hidden border-l border-edge/15 pl-4 font-mono text-xs text-ink-secondary sm:block">{window.location.host}</span>
         </div>

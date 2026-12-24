@@ -37,6 +37,12 @@ type Props = {
   renderAvatar: (project: ProjectOverview) => ReactNode;
 };
 
+const sourceBadges = {
+  cli: { label: 'CLI', title: '由 Hachime CLI 发布' },
+  console: { label: '控制台', title: '由控制台发布' },
+  gitlab: { label: 'GitLab', title: '由 GitLab CI 发布' },
+};
+
 function deliveryNote(project: ProjectOverview, offline: boolean): string | null {
   if (offline) {
     return project.accessPolicy === 'offline' ? '已下线 · 暂停对外访问' : '已下线 · 自定义域名已停用';
@@ -142,7 +148,8 @@ export function ProjectListPage(props: Props) {
         const offline = isProjectOffline(project);
         const preview = offline ? null : getProjectPreview(project);
         const livePage = offline ? null : getProjectLivePage(project);
-        const repositoryUrl = project.deploySource && project.deploySource !== 'github' ? null : props.repositoryUrl(project.project);
+        const sourceBadge = project.deploySource && project.deploySource !== 'github' ? sourceBadges[project.deploySource] : null;
+        const repositoryUrl = sourceBadge ? null : props.repositoryUrl(project.project);
         const analytics = props.analyticsEnabled !== false && project.project !== 'mofu';
         const recent = analytics ? project.recentAnalytics : null;
         const pinned = props.pinned.includes(project.project);
@@ -173,9 +180,9 @@ export function ProjectListPage(props: Props) {
                   {project.currentVersion == null ? '未上线' : `v${project.currentVersion}`}
                 </span>
               )}
-              {project.deploySource && project.deploySource !== 'github' ? (
-                <span className="inline-flex items-center rounded-md border border-edge/15 bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wide text-ink-secondary" title={project.deploySource === 'cli' ? '由 Hachime CLI 发布' : '由控制台发布'}>
-                  {project.deploySource === 'cli' ? 'CLI' : '控制台'}
+              {sourceBadge ? (
+                <span className="inline-flex items-center rounded-md border border-edge/15 bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wide text-ink-secondary" title={sourceBadge.title}>
+                  {sourceBadge.label}
                 </span>
               ) : null}
               {!offline && project.rolloutEnabled && project.rolloutCandidateVersion != null ? (

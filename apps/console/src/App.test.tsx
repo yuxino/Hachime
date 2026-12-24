@@ -588,6 +588,47 @@ describe('App admin session controls', () => {
     expect(screen.getByRole('button', { name: /版本分配中.*Run #773/ }).getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('uses the selected GitLab candidate repository when the live release came from GitHub', async () => {
+    const projectUrl = 'https://forge.example/team/apps/site';
+    const gitCommit = 'deadbeef'.repeat(5);
+    const candidate: ReleaseBuild = {
+      id: 7, project: 'site', version: 7, status: 'uploaded', isCurrent: false,
+      createdAt: '2026-06-01T10:00:00Z', activatedAt: null, deploySource: 'gitlab',
+      buildInfo: {
+        deploySource: 'gitlab', gitCommit, gitBranch: 'release',
+        gitlab: { serverUrl: 'https://forge.example', repository: 'team/apps/site', projectUrl, pipelineId: '110' },
+      },
+    };
+    const live: ReleaseBuild = {
+      ...candidate, id: 6, version: 6, status: 'active', isCurrent: true, deploySource: 'github',
+      buildInfo: { deploySource: 'github', repository: 'org/site' },
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      let data: unknown = [];
+      if (url.endsWith('/releases/projects/overview')) data = [{
+        project: 'site', displayName: 'Site', currentVersion: 6, currentStatus: 'active',
+        deploySource: 'github', lastBuildVersion: 7, lastBuildStatus: 'uploaded',
+      }];
+      if (url.endsWith('/site/builds?limit=10')) data = [candidate, live];
+      if (url.endsWith('/site/builds/version/7')) data = candidate;
+      if (url.endsWith('/site/runtime')) data = live;
+      if (url.endsWith('/site/runtime-settings') || url.endsWith('/site/rollout-policy')) data = null;
+      return new Response(JSON.stringify({ code: 0, data }), { headers: { 'Content-Type': 'application/json' } });
+    }));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/projects/site/versions/7']}><App adminAuthRequired={false} /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const link = await screen.findByRole('link', { name: '打开 Site 仓库' });
+    expect(link.getAttribute('href')).toBe(projectUrl);
+    expect(screen.getByRole('link', { name: 'deadbee' }).getAttribute('href')).toBe(projectUrl + '/-/commit/' + gitCommit);
+    expect(screen.getByRole('link', { name: /流水线 #110/ }).getAttribute('href')).toBe(projectUrl + '/-/pipelines/110');
+    expect(screen.queryByText('构建过程')).toBeNull();
+  });
+
   it.each([
     { entry: '/projects/mofu', selectedVersion: 4, label: 'defaults to the latest build while keeping the older production version separate' },
     { entry: '/projects/mofu/versions/3', selectedVersion: 3, label: 'preserves an explicit older version deep link outside the recent build list' },

@@ -17,6 +17,7 @@ import {
   runRollbackCommand,
 } from './commands.js';
 import { normalizeApiBaseUrl, readCliConfig, readEnvValue } from './config.js';
+import { collectGitLabContext, gitLabRepository, gitLabRequestKey } from './gitlab.js';
 import type {
   AccessPolicyFlag,
   BuildInfo,
@@ -603,6 +604,16 @@ function sanitizeProjectSlug(raw: string): string {
   return slug;
 }
 
+function resolveCiProject() {
+  const gitlab = gitLabRepository(process.env);
+  if (gitlab) {
+    const project = sanitizeProjectSlug(gitlab.split('/').at(-1) || '');
+    if (!project) throw new Error('无法从 CI_PROJECT_PATH 推断项目名，请通过 --project 显式传入。');
+    return project;
+  }
+  return process.env.GITHUB_REPOSITORY?.trim().split('/').pop()?.trim();
+}
+
 export async function resolveCliProject(explicitProject: string): Promise<string> {
   if (explicitProject.trim()) {
     return explicitProject.trim();
@@ -625,13 +636,8 @@ export async function resolveCliProject(explicitProject: string): Promise<string
     }
   }
 
-  const githubRepository = process.env.GITHUB_REPOSITORY?.trim();
-  if (githubRepository) {
-    const projectFromRepo = githubRepository.split('/').pop()?.trim();
-    if (projectFromRepo) {
-      return projectFromRepo;
-    }
-  }
+  const ciProject = resolveCiProject();
+  if (ciProject) return ciProject;
 
   const pkgRaw = await fs
     .readFile(path.join(process.cwd(), 'package.json'), 'utf8')
@@ -712,6 +718,7 @@ async function deployCommand(runtime: Runtime, cliConfig: HachimeCliConfig) {
   }
   if (runtime.args.build && pending?.phase !== 'finalize-attempted') {
     const state = await ensureReservedBuild(runtime);
+    if (await skipCompletedBuild(state)) return;
     const publicUrl = requireReservedPublicUrl(state.reservedBuild);
     logStep('Build', `执行本地构建 (BUILD_PUBLIC_BASE_URL=${publicUrl})`);
     try {
@@ -750,8 +757,8 @@ async function deployCommand(runtime: Runtime, cliConfig: HachimeCliConfig) {
   };
   // A failed policy update must not leave a newly published private build public.
   const restrict = runtime.args.pass === 'on' || runtime.args.pass === 'offline';
-  await release(runtime, restrict ? applyAccess : undefined);
-  if (runtime.args.pass === 'off') {
+  const published = await release(runtime, restrict ? applyAccess : undefined);
+  if (published && runtime.args.pass === 'off') {
     try {
       await applyAccess();
     } catch (error) {
@@ -766,15 +773,10 @@ export async function resolveProject(explicitProject: string) {
     return explicitProject.trim();
   }
 
-  const githubRepository = process.env.GITHUB_REPOSITORY?.trim();
-  if (githubRepository) {
-    const projectFromRepo = githubRepository.split('/').pop()?.trim();
-    if (projectFromRepo) {
-      return projectFromRepo;
-    }
-  }
+  const ciProject = resolveCiProject();
+  if (ciProject) return ciProject;
 
-  throw new Error('无法推断项目名，请通过 --project 显式传入，或在 CI 中提供 GITHUB_REPOSITORY');
+  throw new Error('无法推断项目名，请通过 --project 显式传入，或检查 GitLab CI_PROJECT_PATH / GitHub GITHUB_REPOSITORY');
 }
 
 export function collectGitHubContext(env: NodeJS.ProcessEnv = process.env): GitHubContext {
@@ -857,6 +859,7 @@ export function resolveSourceMetadata(env: NodeJS.ProcessEnv = process.env): Sou
 }
 
 export function createReleaseRequestKey(buildInfo: BuildInfo) {
+  if (buildInfo.gitlab) return gitLabRequestKey(buildInfo.gitlab, buildInfo.project);
   const { repository, runId } = buildInfo.github;
   if (repository && runId) {
     return `github:${repository}:${runId}`;
@@ -884,19 +887,30 @@ async function reserveOnly(runtime: Runtime) {
   console.log(`目标目录: ${state.reservedBuild.ossPrefix}`);
 }
 
+async function skipCompletedBuild({ reservedBuild: build }: ReleaseState) {
+  if (build.status !== 'active' && build.status !== 'uploaded') return false;
+  await clearReleaseState();
+  console.log(build.project + ' v' + build.version + ' 已完成发布，跳过重复上传和策略变更。');
+  return true;
+}
+
 async function failPending(runtime: Runtime) {
   let state = await readReleaseState(runtime);
   if (!state?.reservedBuild?.id) {
+    const gitlab = collectGitLabContext();
     const github = collectGitHubContext();
-    if (!github.repository || !github.runId) {
+    if (!gitlab && (!github.repository || !github.runId)) {
       console.log('没有待回写失败状态的构建记录');
       return;
     }
 
-    console.log('本地发布状态缺失，正在用当前 GitHub Run 恢复预留记录');
+    console.log('本地发布状态缺失，正在用当前 CI 作业恢复预留记录');
+    state = await ensureReservedBuild(runtime);
+  } else if (state.buildInfo.gitlab && state.phase !== 'finalize-attempted') {
     state = await ensureReservedBuild(runtime);
   }
 
+  if (await skipCompletedBuild(state)) return;
   if (state.phase === 'finalize-attempted') {
     if (!state.finalizePayload) {
       throw new Error('发布状态已进入 finalize-attempted，但缺少 finalize payload；已保留状态文件供人工检查');
@@ -928,6 +942,7 @@ async function failPending(runtime: Runtime) {
 
 async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
   const state = await ensureReservedBuild(runtime);
+  if (await skipCompletedBuild(state)) return false;
   runtime.reservedBuild = state.reservedBuild;
   const buildInfo = state.buildInfo;
 
@@ -946,7 +961,7 @@ async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
     console.log(
       `${recoveredBuild.status === 'uploaded' && !recoveredBuild.isCurrent ? '候选版本已就绪' : '版本已上线'}: ${runtime.project} v${recoveredBuild.version}`,
     );
-    return;
+    return true;
   }
 
   const ossConfig = runtime.ossConfig;
@@ -972,7 +987,8 @@ async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
       version: runtime.reservedBuild.version,
       ossPrefix: runtime.reservedBuild.ossPrefix,
       publicUrl,
-      buildInfo,
+      // meta.json can be publicly served. Keep private GitLab hosts and refs in the API.
+      buildInfo: buildInfo.gitlab ? { deploySource: 'gitlab', createdAt: buildInfo.createdAt } : buildInfo,
       uploadedAt: new Date().toISOString(),
       files: files.map((file) => file.relativePath),
     };
@@ -1051,6 +1067,7 @@ async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
   if (finalizedBuild.versionUrl) {
     console.log(`版本地址: ${finalizedBuild.versionUrl}`);
   }
+  return true;
 }
 
 export function buildFinalizePayload(buildInfo: BuildInfo, fileCount: number): ReleaseFinalizePayload {
@@ -1184,17 +1201,35 @@ function formatError(error: unknown) {
 
 async function ensureReservedBuild(runtime: Runtime) {
   const existingState = await readReleaseState(runtime);
-  if (existingState?.reservedBuild?.project === runtime.project) {
+  // A runner may restore a stale reservation after a different attempt finished.
+  // Recheck the server before uploading, including with direct OSS credentials.
+  if (existingState && (!existingState.buildInfo.gitlab || runtime.reservedBuild ||
+      existingState.phase === 'finalize-attempted')) {
     runtime.reservedBuild = existingState.reservedBuild;
     return existingState;
   }
 
   const buildInfo = await collectBuildInfo(runtime);
+  const requestKey = createReleaseRequestKey(buildInfo);
   logStep('Step 1/4', '预留构建版本');
-  runtime.reservedBuild = await reserveBuild(runtime, buildInfo);
+  const reserved = await reserveBuild(runtime, buildInfo, requestKey);
+  if (existingState && (String(existingState.reservedBuild.id) !== String(reserved.id) ||
+      Number(existingState.reservedBuild.version) !== Number(reserved.version))) {
+    throw new Error('服务端返回的版本与 .release-build.json 不符，已停止发布，请核对项目版本。');
+  }
+  if (reserved.status === 'failed') {
+    if (existingState) await clearReleaseState();
+    throw new Error(runtime.project + ' v' + reserved.version + ' 已标记失败，请修复后启动新流水线。');
+  }
+  if ((buildInfo.gitlab || reserved.status !== undefined) &&
+      !['pending', 'active', 'uploaded'].includes(reserved.status || '')) {
+    throw new Error('无法确认服务端返回的构建状态，请核对版本后再发布。');
+  }
+  runtime.reservedBuild = reserved;
 
   const state: ReleaseState = {
     apiBaseUrl: runtime.releaseApiBaseUrl,
+    ...(buildInfo.gitlab ? { requestKey } : {}),
     project: runtime.project,
     reservedBuild: runtime.reservedBuild,
     buildInfo,
@@ -1205,12 +1240,13 @@ async function ensureReservedBuild(runtime: Runtime) {
 }
 
 async function collectBuildInfo(runtime: Runtime): Promise<BuildInfo> {
-  const source = resolveSourceMetadata();
-  const github = collectGitHubContext();
-  const gitBranch = source?.ref ?? await safeGit(['rev-parse', '--abbrev-ref', 'HEAD']);
-  const gitCommit = source?.sha ?? await safeGit(['rev-parse', 'HEAD']);
-  const deploySource: DeploySource =
-    source || (github.repository && github.runId) ? 'github' : 'cli';
+  const gitlab = collectGitLabContext();
+  const source = gitlab ? null : resolveSourceMetadata();
+  const github = collectGitHubContext(gitlab ? {} : process.env);
+  const gitBranch = gitlab?.ref ?? source?.ref ?? await safeGit(['rev-parse', '--abbrev-ref', 'HEAD']);
+  const gitCommit = gitlab?.sha ?? source?.sha ?? await safeGit(['rev-parse', 'HEAD']);
+  const deploySource: DeploySource = gitlab ? 'gitlab'
+    : source || (github.repository && github.runId) ? 'github' : 'cli';
 
   return {
     project: runtime.project,
@@ -1221,16 +1257,17 @@ async function collectBuildInfo(runtime: Runtime): Promise<BuildInfo> {
     gitCommit,
     deploySource,
     ...(source ? { sourceRepository: source.repository } : {}),
+    ...(gitlab ? { gitlab } : {}),
     github,
   };
 }
 
-async function reserveBuild(runtime: Runtime, buildInfo: BuildInfo) {
+async function reserveBuild(runtime: Runtime, buildInfo: BuildInfo, requestKey: string) {
   const response = await requestJson(runtime, '/releases/builds/reserve', {
     method: 'POST',
     body: JSON.stringify({
       project: runtime.project,
-      requestKey: createReleaseRequestKey(buildInfo),
+      requestKey,
       buildInfo,
     }),
   });
@@ -1735,6 +1772,11 @@ async function readReleaseState(runtime: Runtime) {
   if (state.reservedBuild.project !== runtime.project || state.project !== runtime.project ||
       (state.apiBaseUrl && state.apiBaseUrl !== runtime.releaseApiBaseUrl)) {
     throw new Error('当前目录有其他项目或实例未完成的发布，请先核对 .release-build.json');
+  }
+  const gitlab = collectGitLabContext();
+  if ((gitlab || state.buildInfo.gitlab) && (!gitlab || !state.buildInfo.gitlab ||
+      state.requestKey !== gitLabRequestKey(gitlab, runtime.project))) {
+    throw new Error('.release-build.json 不属于当前 GitLab 作业，请在原流水线重试，或使用独立工作目录。');
   }
   return state;
 }

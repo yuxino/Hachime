@@ -10,6 +10,22 @@ function response(status = 200) {
 }
 
 describe('live log reporter', () => {
+  it('does not mirror a GitLab job even if the runner inherited GitHub variables', async () => {
+    const fetchImpl = vi.fn();
+    const consoleTarget = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const reporter = createLiveLogReporter({
+      env: {
+        GITLAB_CI: 'true', GITHUB_REPOSITORY: 'org/site', GITHUB_RUN_ID: '100',
+        HACHIME_API_BASE_URL: 'https://hachime.example.com/api/v1', HACHIME_RELEASE_TOKEN: 'publisher',
+      },
+      fetchImpl, consoleTarget,
+    });
+    reporter.install();
+    consoleTarget.log('GitLab output');
+    await reporter.close();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('mirrors scrubbed console output with the immutable GitHub run identity', async () => {
     const fetchMock = vi.fn().mockImplementation(() => response());
     const consoleTarget = {

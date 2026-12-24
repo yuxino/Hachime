@@ -25,6 +25,7 @@ import type {
   RuntimeConfig,
 } from '../../types';
 import type { BuildDispatchFeedback } from '../../utils/build-dispatch';
+import { getGitLabRelease, isGitLabBuild } from '../../utils/gitlab';
 import { isProjectOffline } from '../../utils/project-list-state';
 import { getProjectPreview, getProjectLivePage } from '../../utils/project-preview';
 import { isReleaseBuildPublishable } from '../../utils/release-build';
@@ -232,8 +233,8 @@ export function ProjectWorkspace({
   const selectedBuild = selectedVersion == null
     ? releaseState.orderedBuilds[0] || releaseState.productionBuild || null
     : releaseState.orderedBuilds.find((build) => build.version === selectedVersion) ?? null;
-  const direct = selectedBuild?.deploySource === 'cli' || selectedBuild?.deploySource === 'console'
-    || selectedBuild?.buildInfo?.deploySource === 'cli' || selectedBuild?.buildInfo?.deploySource === 'console';
+  const direct = selectedBuild != null && directSourceLabel(selectedBuild) != null;
+  const gitLabSelected = isGitLabBuild(selectedBuild);
   const unresolvedActiveTask = activeReleaseTask && !releaseState.orderedBuilds.some((build) => (
     activeReleaseTask.version != null && build.version === activeReleaseTask.version
   ))
@@ -246,13 +247,13 @@ export function ProjectWorkspace({
     : activityTask == null && selectedVersion == null
       ? unresolvedActiveTask
       : null;
-  const selectedBuildCiTask = selectedBuild == null
+  const selectedBuildCiTask = selectedBuild == null || gitLabSelected
     ? null
     : getReleaseCiTaskForVersion(releaseTasks, project, selectedBuild.version);
   const detailTab = detailChoice === 'telemetry' && analyticsEnabled ? 'telemetry'
     : detailChoice === 'artifact' || (direct && (!selectedBuildCiTask || detailChoice !== 'process')) ? 'artifact' : 'process';
-  const resolvedWorkflowUrl = dispatchFeedback?.workflowUrl || workflowUrl ||
-    getBuildText(releaseState.latestDelivery?.buildInfo, ['workflowRunUrl', 'runUrl', 'pipelineUrl']);
+  const resolvedWorkflowUrl = dispatchFeedback?.workflowUrl || workflowUrl;
+  const showDispatch = onDispatchBuild && !gitLabSelected && !isGitLabBuild(releaseState.latestDelivery);
   const recentBuilds = releaseState.orderedBuilds;
   const taskCount = releaseState.orderedBuilds.length + (unresolvedActiveTask ? 1 : 0);
   const unresolvedActiveTaskLabel = unresolvedActiveTask?.version == null
@@ -351,7 +352,7 @@ export function ProjectWorkspace({
               {!showHistory ? <span className="rounded-md bg-ink/[0.06] px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-ink-tertiary" title="当前已读取的构建任务">{taskCount}</span> : null}
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              {releaseState.nextAction.kind !== 'none' && (releaseState.nextAction.kind !== 'dispatch' || onDispatchBuild) ? (
+              {releaseState.nextAction.kind !== 'none' && (releaseState.nextAction.kind !== 'dispatch' || showDispatch) ? (
                 releaseState.nextAction.kind === 'open-workflow' && resolvedWorkflowUrl && !onOpenWorkflow ? (
                   <a
                     href={resolvedWorkflowUrl}
@@ -442,7 +443,8 @@ export function ProjectWorkspace({
                   ? standaloneActivityTask.version === build.version
                   : standaloneActivityTask == null && selectedBuild?.id === build.id;
                 const isProduction = isSameReleaseVersion(build.version, releaseState.productionVersion);
-                const ciTask = getReleaseCiTaskForVersion(releaseTasks, project, build.version);
+                const gitLab = isGitLabBuild(build);
+                const ciTask = gitLab ? null : getReleaseCiTaskForVersion(releaseTasks, project, build.version);
                 return (
                   <li
                     key={build.id}
@@ -469,6 +471,7 @@ export function ProjectWorkspace({
                       <span className="min-w-0">
                         <span className="flex flex-wrap items-center gap-1.5">
                           <span className="font-mono text-sm font-semibold tabular-nums">v{build.version}</span>
+                          {gitLab && <span className="text-[11px] opacity-75">GitLab</span>}
                           {isProduction ? (
                             <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${selected ? 'bg-panel/15 text-panel' : offline ? 'bg-ink/10 text-ink-secondary' : 'bg-success/15 text-success-text'}`}>
                               {offline ? '保留' : '线上'}
@@ -482,7 +485,7 @@ export function ProjectWorkspace({
                         <span className={`mt-1 block truncate text-xs ${selected ? 'text-panel/80' : 'text-ink-secondary'}`}>
                           {ciTask
                             ? `${getCiTaskStateLabel(normalizeCiTaskState(ciTask))} · Run #${ciTask.workflowRunId}`
-                            : (isProduction && directSourceLabel(build)) || buildStatusLabel(build, isProduction, offline)}
+                            : (isProduction && !gitLab && directSourceLabel(build)) || buildStatusLabel(build, isProduction, offline)}
                         </span>
                         <span className={`mt-0.5 block truncate text-[11px] ${selected ? 'text-panel/70' : 'text-ink-tertiary'}`}>
                           {formatTimestamp(build.createdAt)}{getShortCommit(build) ? ` · ${getShortCommit(build)}` : ''}
@@ -786,8 +789,9 @@ function BuildDetailHeader({
   const previewUrl = !offline && getProjectPreview({
     currentStatus: build.status, currentVersion: build.version, currentVersionUrl: build.versionUrl ?? null,
   }) ? build.versionUrl : null;
-  const branch = getBuildText(build.buildInfo, ['branch', 'gitBranch']);
-  const commit = getShortCommit(build);
+  const gitLab = getGitLabRelease(build);
+  const branch = gitLab?.branch || getBuildText(build.buildInfo, ['branch', 'gitBranch']);
+  const commit = gitLab?.commit?.slice(0, 7) || getShortCommit(build);
   const actionLabel = isProduction
     ? offline ? '当前保留版本' : '当前线上版本'
     : isRollback
@@ -807,8 +811,18 @@ function BuildDetailHeader({
           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-ink/70">
             <span>{formatTimestamp(build.createdAt)}</span>
             {direct && <span>{directSourceLabel(build)}</span>}
-            {branch ? <span>{branch}</span> : null}
-            {commit ? <span className="font-mono">{commit}</span> : null}
+            {branch ? <span className="max-w-full truncate" title={branch}>{branch}</span> : null}
+            {gitLab?.commitUrl ? (
+              <a href={gitLab.commitUrl} target="_blank" rel="noopener noreferrer" title={gitLab.commit ?? undefined}
+                className="font-mono underline underline-offset-2 hover:text-ink">{commit}</a>
+            ) : commit ? <span className="font-mono">{commit}</span> : null}
+            {gitLab?.pipelineUrl ? (
+              <a href={gitLab.pipelineUrl} target="_blank" rel="noopener noreferrer" title={gitLab.pipelineUrl}
+                className="inline-flex items-center gap-1 font-medium underline underline-offset-2 hover:text-ink">
+                流水线 #{gitLab.pipelineId}
+                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            ) : null}
             {ciTask ? (
               <span className="font-mono">Run #{ciTask.workflowRunId} · {getCiTaskStateLabel(normalizeCiTaskState(ciTask))}</span>
             ) : null}
@@ -934,6 +948,7 @@ function timelineDotClass(status: ReleaseBuild['status'], isProduction: boolean)
 }
 
 function directSourceLabel(build: ReleaseBuild) {
+  if (isGitLabBuild(build)) return 'GitLab CI';
   const source = build.deploySource || build.buildInfo?.deploySource;
   return source === 'console' ? '控制台上传' : source === 'cli' ? 'CLI 发布' : null;
 }

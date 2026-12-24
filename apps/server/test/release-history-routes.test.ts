@@ -32,7 +32,17 @@ describe('release history route contract', () => {
     expect(response.body.data).toEqual(page);
     expect(history).toHaveBeenCalledWith('mofu', { beforeVersion: 96, status: 'ready', query: 'abcd', limit: 25 });
   });
-  it.each(['beforeVersion=0', 'beforeVersion=nan', 'beforeVersion[]=12', 'status=unknown', 'limit=101', 'query=%25', 'query=v0', 'query=9999999999999999999999999999999999999999'])('rejects invalid history input: %s', async (query) => {
+  it.each([11, 40, 64])('passes a %i-digit commit prefix intact to history search', async (length) => {
+    const query = '9'.repeat(length);
+    const history = vi.spyOn(releases, 'listBuildHistory').mockResolvedValue({ items: [], hasMore: false, nextCursor: null });
+    await request(app).get('/api/v1/releases/projects/mofu/builds?pagination=cursor&query=' + query)
+      .set('Authorization', 'Bearer ' + ADMIN).expect(200);
+    expect(history).toHaveBeenCalledWith('mofu', expect.objectContaining({ query }));
+  });
+  it.each([
+    'beforeVersion=0', 'beforeVersion=nan', 'beforeVersion[]=12', 'status=unknown', 'limit=101',
+    'query=%25', 'query=v0', 'query=0000000000', 'query=v12345678901', 'query=v' + '9'.repeat(40), 'query=' + '9'.repeat(65),
+  ])('rejects invalid history input: %s', async (query) => {
     const history = vi.spyOn(releases, 'listBuildHistory');
     await request(app).get(`/api/v1/releases/projects/mofu/builds?pagination=cursor&${query}`).set('Authorization', `Bearer ${ADMIN}`).expect(400);
     expect(history).not.toHaveBeenCalled();

@@ -61,7 +61,7 @@ npm run build
 hachime deploy dist --project demo-site
 ```
 
-- `--project` 显式指定项目名，脚本和 CI 中推荐始终填写。省略时，CLI 会依次参考 `.hachime.json`、`GITHUB_REPOSITORY`、`package.json` 的包名和当前目录名。
+- `--project` 显式指定项目名，脚本和 CI 中推荐始终填写。省略时，CLI 会依次参考 `.hachime.json`、GitLab 的 `CI_PROJECT_PATH` 或 GitHub 的 `GITHUB_REPOSITORY`、`package.json` 的包名和当前目录名。
 - `--dir` 指定其他产物目录，也可以把目录写成位置参数，例如 `hachime deploy out --project demo-site`。省略目录时优先使用 `dist/`。如果项目配置了构建脚本而 `dist/` 不存在，CLI 会停止。无构建脚本的纯静态站点可使用含 `index.html` 的当前目录。
 - 产物目录必须包含入口 HTML（默认 `index.html`）。只有确实不需要入口检查时才使用 `--no-index-check`。
 - 上传只使用发布密钥。`hachime ls`、`versions`、`rollback`、`pass`、`rm` 等管理命令需要管理员密钥。
@@ -220,6 +220,14 @@ docker compose -f docker-compose.mysql.yml run --rm \
 采集脚本由服务端自动注入到符合条件的已托管 HTML，不需要重新构建站点。工作台按北京时间展示数据。统计使用项目内的匿名浏览器标识，尊重 `DNT` 与 `GPC`，不会为退出者写入标识。机器人、隐私设置、存储不可用和旧 HTML 缓存都会影响数字，因此 PV/UV 适合观察趋势，不适合作为计费或安全审计依据。完整的数据口径、保留期和地区查询配置见[统计实现说明](../apps/server/docs/analytics.md)。
 
 ## 在 CI 中发布
+
+### GitLab CI
+
+[示例流水线](../packages/cli/examples/gitlab-ci.yml)会在受保护的默认分支构建站点，将 `dist/` 交给发布作业。按[配置步骤](../packages/cli/README.md#gitlab-ci)锁定源码版 CLI，提交锁文件并配置受保护的变量。已有 `.gitlab-ci.yml` 时合并这两个作业，保留原本的流水线。
+
+从版本历史可以打开对应的 GitLab 流水线。重试同一流水线的同名作业时，已经完成的版本会跳过上传。需要换一份构建产物时请新建流水线。
+
+### GitHub Actions 与其他 CI
 
 先在站点仓库运行 `npm install --save-dev --save-exact hachime` 并提交依赖锁文件。将服务端 API 地址保存为仓库变量 `HACHIME_API_BASE_URL`，发布密钥保存为 Actions Secret `HACHIME_RELEASE_TOKEN`。构建完成后再向发布步骤提供密钥。
 

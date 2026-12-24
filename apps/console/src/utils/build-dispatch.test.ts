@@ -57,6 +57,12 @@ describe('build dispatch polling deadline', () => {
 });
 
 describe('build dispatch record detection', () => {
+  it('never counts a GitLab upload as a GitHub Actions run', () => {
+    expect(hasBuildForWorkflowRun([
+      { buildInfo: { deploySource: 'gitlab', github: { runId: '101' } } },
+    ], 101)).toBe(false);
+  });
+
   it('matches the exact GitHub run instead of any later version', () => {
     const builds = [
       { buildInfo: { github: { runId: '100' } } },

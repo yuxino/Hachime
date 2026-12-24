@@ -32,6 +32,7 @@
   "description": "Hachime CLI for deploying static sites to a self-hosted Hachime gateway",
   "files": [
     "dist",
+    "examples/gitlab-ci.yml",
     "action.yml",
     "README.md"
   ],

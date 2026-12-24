@@ -61,7 +61,7 @@ npm run build
 hachime deploy dist --project demo-site
 ```
 
-- `--project` sets the project name explicitly. Use it in scripts and CI. Without it, the CLI checks `.hachime.json`, `GITHUB_REPOSITORY`, the `package.json` name and finally the current directory name.
+- `--project` sets the project name explicitly. Use it in scripts and CI. Without it, the CLI checks `.hachime.json`, GitLab’s `CI_PROJECT_PATH` or GitHub’s `GITHUB_REPOSITORY`, the `package.json` name and finally the current directory name.
 - `--dir` selects another artifact directory, or pass it positionally with `hachime deploy out --project demo-site`. With no path, the CLI prefers `dist/`. If a project has a build script and no `dist/`, it stops. Plain static sites without a build script may use the current directory when it contains `index.html`.
 - The artifact must contain an entry document (`index.html` by default). Use `--no-index-check` only when you have arranged a different entry setup.
 - Deploy only needs the Release Token. `ls`, `versions`, `rollback`, `pass` and `rm` need the Admin Token.
@@ -225,6 +225,25 @@ security auditing. For definitions, retention and optional geography lookups, se
 [analytics implementation notes](../apps/server/docs/analytics.md).
 
 ## Deploy from CI
+
+### GitLab CI
+
+The [GitLab CI template](../packages/cli/examples/gitlab-ci.yml) builds the protected default branch, transfers `dist/` to the deployment job and serializes releases. Merge these jobs into your existing pipeline if you have one. Replace both occurrences of `demo-site`. Use the CLI from this checkout to record GitLab metadata.
+
+Run `npm ci` at the Hachime root. Then, in a site repository with a package lock, run the following commands, substituting your checkout path.
+
+```sh
+mkdir -p vendor
+npm pack /path/to/Hachime/packages/cli --pack-destination "$PWD/vendor"
+npm install --save-dev --save-exact ./vendor/hachime-*.tgz
+cp -n node_modules/hachime/examples/gitlab-ci.yml .gitlab-ci.yml
+```
+
+Commit the tarball, package files and workflow. Set protected GitLab variables `HACHIME_API_BASE_URL` (including `/api/v1`) and `HACHIME_RELEASE_TOKEN` for the production environment. Mask the release token and disable variable expansion. Keep admin credentials out of CI. Your runner must be able to reach the gateway.
+
+Open a release to follow its GitLab pipeline. Retrying a completed job in the same pipeline skips the upload. Start a new pipeline for changed output or a failed release.
+
+### GitHub Actions and other runners
 
 Run `npm install --save-dev --save-exact hachime` in the site repository and commit the lockfile. Set the repository variable `HACHIME_API_BASE_URL` and Actions secret `HACHIME_RELEASE_TOKEN`. Only the publish step needs the token.
 

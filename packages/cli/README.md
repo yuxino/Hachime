@@ -37,7 +37,7 @@ hachime versions demo-site
 | --- | --- |
 | `hachime deploy dist --project demo-site` | 上传已有构建目录。默认需要 `index.html`，根目录的 `meta.json` 留给发布清单。 |
 | `hachime deploy --build --dir out -p demo-site` | 先预留版本，再执行 `npm run build` 并上传 `out/`。构建进程可读取 `BUILD_VERSION`、`RELEASE_PROJECT`、`BUILD_PUBLIC_BASE_URL`。 |
-| `--project` 或 `-p` | 指定小写项目名。省略时依次参考 `.hachime.json` 的 `project`、`GITHUB_REPOSITORY`、`package.json` 的名称和当前目录名。自动化中请明确传入。 |
+| `--project` 或 `-p` | 指定小写项目名。`deploy` 省略时依次参考 `.hachime.json` 的 `project`、GitLab 或 GitHub 仓库名、`package.json` 的名称和当前目录名。自动化中请明确传入。 |
 | `--dir` 或 `-d` | 指定产物目录，路径相对当前工作目录解析。也可以直接用位置参数。 |
 | `--no-index-check` | 跳过 `index.html` 检查，适用于已经配置其他入口的项目。 |
 | `--pass on`、`--pass off`、`--pass offline` | 需要两枚密钥。`on` 和 `offline` 在上传后、确认前应用，`off` 在确认成功后应用。策略覆盖整个项目，包括旧版本。 |
@@ -78,6 +78,30 @@ hachime versions demo-site
 | `HACHIME_API_RETRIES` | 允许重试的请求的总尝试次数，默认 3 次。 |
 
 命令行兼容旧的 `MOFU_*` 变量，同名设置优先读取 `HACHIME_*`。服务端优先使用 `MOFU_*`。建议同一项只设置一种名称。
+
+### GitLab CI
+
+在站点仓库中使用 [GitLab CI 模板](./examples/gitlab-ci.yml)。模板适用于有 `package-lock.json`、构建命令为 `npm run build`、产物在 `dist/` 的站点。Runner 需要能通过 HTTPS 访问网关。GitLab.com 和自托管实例都可以使用，发布无需 GitLab 访问令牌。
+
+1. 在 Hachime 源码根目录运行 `npm ci`。进入**站点仓库**，用下列命令打包并锁定同一份 CLI。替换第一行的路径，确保 `vendor/` 里只有一个版本的 Hachime 包。
+
+   ```bash
+   HACHIME_SRC=/绝对路径/Hachime
+   mkdir -p vendor
+   npm pack "$HACHIME_SRC/packages/cli" --pack-destination "$PWD/vendor"
+   npm install --save-dev --save-exact ./vendor/hachime-*.tgz
+   cp -n node_modules/hachime/examples/gitlab-ci.yml .gitlab-ci.yml
+   ```
+
+2. 已有流水线时手动合并两个作业，`cp -n` 会保留原文件。将模板中的 `demo-site` 换成目标项目名，同时修改 `resource_group`。提交 `vendor/` 下的包、`package.json`、锁文件和流水线文件。
+3. 将默认分支设为受保护分支。在 GitLab 项目的 [CI/CD 变量](https://docs.gitlab.com/ci/variables/) 中设置 `HACHIME_API_BASE_URL` 和 `HACHIME_RELEASE_TOKEN`，均选择 **Protected**，环境范围限定为 `production`。发布密钥另选 **Masked** 或 **Masked and hidden**，关闭变量展开。不要在 YAML 中写入密钥，也无需管理员密钥。
+4. 默认分支的构建作业生成产物，发布作业取回产物并运行 `./node_modules/.bin/hachime deploy dist --project demo-site`。检查 GitLab 作业输出和 Hachime 版本记录里的流水线链接。生产凭据只交给受信任的发布作业，请审查流水线和依赖变动。
+
+CLI 识别 [GitLab 预定义变量](https://docs.gitlab.com/ci/variables/predefined_variables/) 中的 `GITLAB_CI=true`，用 `CI_SERVER_URL` 和完整的 `CI_PROJECT_PATH` 生成链接，兼容子组、端口和实例路径前缀。省略项目名时只取仓库名，例如 `group/team/Docs_UI` 会推断为 `docs-ui`。同名仓库和单仓多站点请用不同的 `--project`。
+
+同一流水线内重试同名作业会复用预留版本。已完成的版本直接跳过，不覆盖文件或重新上线旧版本。已标记失败时，修复后新建流水线。不同作业、并行编号和目标项目各自预留版本。使用 [资源组](https://docs.gitlab.com/ci/resource_groups/) 让同一站点的发布串行执行。手动分步发布时，在同一个作业、同一个目录执行 `reserve` 和 `release`，不要跨作业缓存 `.release-build.json`。
+
+### GitHub Actions
 
 在站点仓库运行 `npm install --save-dev --save-exact hachime` 并提交锁文件。GitHub Actions 在 `npm ci`、`npm run build` 之后执行以下步骤。
 

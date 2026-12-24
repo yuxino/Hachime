@@ -184,6 +184,38 @@ describe('zero-config setup wizard + SQLite + local storage end-to-end', () => {
       .expect(404);
   });
 
+  it('exposes GitLab CI metadata in the overview, version detail, timeline and commit search', async () => {
+    const buildInfo = {
+      deploySource: 'gitlab',
+      gitBranch: 'main',
+      gitCommit: 'abc12345'.repeat(8),
+      gitlab: {
+        serverUrl: 'https://forge.example',
+        repository: 'org/team/site',
+        pipelineId: '9',
+        pipelineUrl: 'https://forge.example/org/team/site/-/pipelines/9',
+      },
+    };
+    await request(app).post('/api/v1/releases/builds/reserve')
+      .set('Authorization', 'Bearer ' + releaseToken)
+      .send({ project: 'gitlab-demo', requestKey: 'gitlab:demo-1234', buildInfo })
+      .expect(200);
+
+    const read = async (path: string) => (await request(app)
+      .get('/api/v1/releases/projects/' + path)
+      .set('Authorization', 'Bearer ' + adminToken).expect(200)).body.data;
+    expect(await read('overview')).toContainEqual(expect.objectContaining({
+      project: 'gitlab-demo', deploySource: 'gitlab',
+    }));
+    const metadata = { deploySource: 'gitlab', buildInfo };
+    expect(await read('gitlab-demo/builds/version/1')).toMatchObject(metadata);
+    expect((await read('gitlab-demo/builds?limit=10'))[0]).toMatchObject(metadata);
+    for (const query of ['ABC1234', buildInfo.gitCommit]) {
+      const history = await read('gitlab-demo/builds?pagination=cursor&query=' + query);
+      expect(history.items).toMatchObject([metadata]);
+    }
+  });
+
   it('generates S3-compatible presigned PUT URLs for Tencent COS', async () => {
     const envMod = await import('../src/config/env');
     vi.stubEnv('MOFU_INSTANCE_CONFIG_PATH', path.join(tempDataDir, 'nonexistent.json'));

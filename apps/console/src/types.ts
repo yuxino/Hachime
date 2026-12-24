@@ -4,6 +4,8 @@ export interface ApiResponse<T = unknown> {
   data: T;
 }
 
+export type ProjectDeploySource = 'github' | 'gitlab' | 'cli' | 'console';
+
 export interface ReleaseBuild {
   id: number;
   project?: string;
@@ -20,11 +22,12 @@ export interface ReleaseBuild {
   createdAt: string;
   activatedAt: string | null;
   isCurrent: boolean;
-  deploySource?: 'github' | 'cli' | 'console';
+  deploySource?: ProjectDeploySource;
   buildInfo?: Record<string, unknown> | null;
 }
 
 export interface RuntimeConfig {
+  deploySource?: ProjectDeploySource;
   project: string;
   version: number;
   status?: string;
@@ -151,7 +154,7 @@ export interface ProjectOverview {
   lastBuildStatus: ReleaseBuild['status'] | null;
   lastBuildActivatedAt?: string | null;
   lastBuildAt: string | null;
-  deploySource?: 'github' | 'cli' | 'console';
+  deploySource?: ProjectDeploySource;
   latestAvailableVersion?: number | null;
   latestAvailableUrl?: string | null;
   buildMode?: 'immediate' | 'stage';

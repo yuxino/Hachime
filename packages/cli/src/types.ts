@@ -41,7 +41,20 @@ export type GitHubContext = {
   runUrl: string | null;
 };
 
-export type DeploySource = 'github' | 'cli';
+export type GitLabContext = {
+  serverUrl: string;
+  repository: string;
+  projectId: string;
+  projectUrl: string;
+  ref: string | null;
+  sha: string | null;
+  pipelineId: string;
+  pipelineUrl: string;
+  jobId: string | null;
+  jobUrl: string | null;
+};
+
+export type DeploySource = 'github' | 'gitlab' | 'cli';
 
 export type BuildInfo = {
   project: string;
@@ -53,6 +66,7 @@ export type BuildInfo = {
   deploySource?: DeploySource;
   sourceRepository?: string;
   github: GitHubContext;
+  gitlab?: GitLabContext;
 };
 
 export type SourceMetadata = {
@@ -112,6 +126,7 @@ export type ReleaseFinalizePayload = {
 
 export type ReleaseState = {
   apiBaseUrl?: string;
+  requestKey?: string;
   project: string;
   reservedBuild: ReservedBuild;
   buildInfo: BuildInfo;

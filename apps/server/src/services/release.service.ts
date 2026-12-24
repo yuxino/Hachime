@@ -1,5 +1,5 @@
 import { In, IsNull, Not, Repository } from 'typeorm';
-import { AppDataSource, ensureDataSourceInitialized } from '../config/database';
+import { AppDataSource, ensureDataSourceInitialized, isSqliteDataSource } from '../config/database';
 import {
   assertManagedReleasePrefix,
   buildDomainUrl,
@@ -117,7 +117,7 @@ function normalizePresentationStatus(release: Pick<BuildRelease, 'status' | 'isC
   return release.status;
 }
 
-export type ProjectDeploySource = 'github' | 'cli' | 'console';
+export type ProjectDeploySource = 'github' | 'gitlab' | 'cli' | 'console';
 
 export function resolveDeploySource(
   buildInfo: Record<string, unknown> | null | undefined,
@@ -125,6 +125,7 @@ export function resolveDeploySource(
   if (!buildInfo || typeof buildInfo !== 'object') {
     return 'github';
   }
+  if (buildInfo.deploySource === 'gitlab') return 'gitlab';
   if (buildInfo.deploySource === 'console') return 'console';
   if (buildInfo.deploySource === 'cli') {
     return 'cli';
@@ -190,6 +191,11 @@ type ProjectOverview = {
 };
 
 const PROJECT_OVERVIEW_CONCURRENCY = 3;
+
+// An all-numeric commit prefix can start with zero. Keep it as text beyond the version limit.
+export function parseBuildHistoryVersion(search: string): number | null {
+  return /^v?\d{1,10}$/i.test(search) ? Number(search.replace(/^v/i, '')) : null;
+}
 
 export type BuildHistoryOptions = {
   limit?: number;
@@ -516,6 +522,7 @@ export class ReleaseService {
     return enriched.map((release) => ({
       ...release,
       status: normalizePresentationStatus(release),
+      deploySource: resolveDeploySource(release.buildInfo),
       publicUrl: resolveReleasePublicUrl(release),
       iconUrl: typeof release.buildInfo?.iconUrl === 'string' ? release.buildInfo.iconUrl : null,
       ...buildDomainPayload(release.project, release.version),
@@ -539,14 +546,18 @@ export class ReleaseService {
     }
     const search = options.query?.trim();
     if (search) {
-      if (/^v?\d+$/i.test(search)) {
-        query.andWhere('release.version = :version', { version: Number(search.replace(/^v/i, '')) });
+      const version = parseBuildHistoryVersion(search);
+      if (version != null) {
+        query.andWhere('release.version = :version', { version });
       } else {
-        query.andWhere(`(
-          LOWER(JSON_UNQUOTE(JSON_EXTRACT(release.buildInfo, '$.commit'))) LIKE :commit OR
-          LOWER(JSON_UNQUOTE(JSON_EXTRACT(release.buildInfo, '$.sha'))) LIKE :commit OR
-          LOWER(JSON_UNQUOTE(JSON_EXTRACT(release.buildInfo, '$.gitCommit'))) LIKE :commit
-        )`, { commit: `${search.toLowerCase()}%` });
+        // SQLite already returns text for JSON strings and has no JSON_UNQUOTE function.
+        const sqlite = isSqliteDataSource();
+        const matches = ['commit', 'sha', 'gitCommit'].map((field) => {
+          const value = `JSON_EXTRACT(release.buildInfo, '$.${field}')`;
+          const text = sqlite ? value : `JSON_UNQUOTE(${value})`;
+          return `LOWER(${text}) LIKE :commit`;
+        });
+        query.andWhere(`(${matches.join(' OR ')})`, { commit: `${search.toLowerCase()}%` });
       }
     }
     const releases = await query.getMany();
@@ -561,6 +572,7 @@ export class ReleaseService {
       return {
         ...release,
         status: normalizePresentationStatus(release),
+        deploySource: resolveDeploySource(release.buildInfo),
         publicUrl,
         iconUrl: typeof release.buildInfo?.iconUrl === 'string' ? release.buildInfo.iconUrl : null,
         ...buildDomainPayload(release.project, release.version),

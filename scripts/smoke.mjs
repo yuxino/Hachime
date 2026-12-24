@@ -118,9 +118,46 @@ try {
     assert.match(asset.headers.get('content-type'), /javascript|css/);
     await asset.body.cancel();
   }
+
+  // A self-managed GitLab runner publishes with the release token alone. No GitLab network access.
+  const gitlabCommit = 'ab12'.repeat(16);
+  const gitlabDeploy = jobId => execute(process.execPath, [cliPath, 'deploy', 'dist'], {
+    cwd: dir, timeout: 30_000, env: {
+      ...base, HACHIME_API_BASE_URL: api, HACHIME_RELEASE_TOKEN: data.releaseToken,
+      CI: 'true', GITLAB_CI: 'true', CI_SERVER_URL: 'https://gitlab.example.com:8443/scm',
+      CI_PROJECT_ID: '42', CI_PROJECT_PATH: 'team/platform/docs-site', CI_PIPELINE_ID: '321',
+      CI_COMMIT_REF_NAME: 'main', CI_COMMIT_SHA: gitlabCommit, CI_JOB_NAME: 'publish',
+      CI_JOB_ID: jobId, CI_REPOSITORY_URL: 'https://gitlab-ci-token:private-placeholder@gitlab.example.com',
+    },
+  });
+  await writeFile('dist/index.html', '<!doctype html><html><body>GitLab build</body></html>');
+  await gitlabDeploy('7001');
+  await writeFile('dist/index.html', '<!doctype html><html><body>Retry</body></html>');
+  await gitlabDeploy('7002');
+  assert.match(await site('docs-site'), /GitLab build/);
+  const buildsEndpoint = api + '/releases/projects/docs-site/builds';
+  const builds = await fetch(buildsEndpoint, { headers: admin });
+  assert.equal(builds.status, 200);
+  const { data: versions } = await builds.json();
+  assert.equal(versions.length, 1);
+  assert.equal(versions[0].deploySource, 'gitlab');
+  const info = versions[0].buildInfo;
+  assert.equal(info.deploySource, 'gitlab');
+  assert.equal(info.gitCommit, gitlabCommit);
+  assert.equal(info.gitlab.pipelineUrl, 'https://gitlab.example.com:8443/scm/team/platform/docs-site/-/pipelines/321');
+  assert.equal(info.gitlab.jobId, '7001');
+  assert.doesNotMatch(JSON.stringify(info), /private-placeholder/);
+  assert.doesNotMatch(await readFile('releases/fe-build/docs-site/1/meta.json', 'utf8'), /gitlab\.example|private-placeholder/);
+  const filtered = await fetch(buildsEndpoint + '?pagination=cursor&query=' + gitlabCommit, { headers: admin });
+  assert.equal(filtered.status, 200);
+  const { data: page } = await filtered.json();
+  assert.equal(page.items.length, 1);
+  assert.equal(page.items[0].deploySource, 'gitlab');
+  assert.match(await cli('ls'), /docs-site\s+v1\s+gitlab/);
+  assert.match(await cli('versions', 'docs-site'), /gitlab/);
   await cli('pass', 'demo', 'offline');
   await site('demo', '/', 503);
-  console.log('Smoke test passed: setup, CLI deploy, assets, history, rollback, deep links and offline policy.');
+  console.log('Smoke test passed: setup, CLI deploy, assets, history, rollback, deep links, GitLab retries and offline policy.');
 } finally {
   server?.closeAllConnections();
   server?.close();

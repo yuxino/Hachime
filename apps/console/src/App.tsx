@@ -99,7 +99,6 @@ import {
 import { getProjectScriptTarget } from './utils/project-script-target';
 import { WorkspaceNavigation, type WorkspaceSection } from './components/workspace/WorkspaceNavigation';
 import { ThemeToggle } from './components/ui/ThemeToggle';
-import mofuAvatar from './assets/mofu-mark.png';
 import { ProjectReleaseHeaderSummary, ProjectWorkspace } from './features/projects/ProjectWorkspace';
 import { ProjectSubNav, type ProjectPrimaryTab } from './features/projects/ProjectSubNav';
 import { RolloutComparisonCard } from './features/rollout/RolloutComparisonCard';
@@ -144,6 +143,7 @@ import type {
 import { PublishDialog } from './features/projects/PublishDialog';
 import { ProjectListPage } from './features/projects/ProjectListPage';
 import { getProjectLivePage } from './utils/project-preview';
+import { getGitLabRelease } from './utils/gitlab';
 import { isProjectOffline, projectNeedsAttention, readProjectListState, sortProjects, type ProjectSort, type ProjectStatusFilter } from './utils/project-list-state';
 import { getProjectListReturnPath, getProjectNavigationState } from './utils/project-navigation';
 import { useProjectShortcuts } from './components/workspace/useProjectShortcuts';
@@ -849,7 +849,7 @@ function App({ adminAuthRequired = true }: AppProps) {
   const selectedProjectOverview =
     projectOverviews.find((item) => item.project === selectedProject) || null;
   const useDirectPublish = capabilities.githubIntegrationEnabled === false ||
-    selectedProjectOverview?.deploySource === 'cli' || selectedProjectOverview?.deploySource === 'console';
+    (selectedProjectOverview?.deploySource != null && selectedProjectOverview.deploySource !== 'github');
   const ciTasks = ciTasksQuery.data ?? EMPTY_CI_TASKS;
   const selectedVersionCiTasks = selectedVersionCiTasksQuery.data ?? EMPTY_CI_TASKS;
   const cachedScopedCiTasks = selectCiTasksForTarget(ciTasks, ciActivityTarget);
@@ -2584,14 +2584,12 @@ function App({ adminAuthRequired = true }: AppProps) {
     !activationIsCandidatePromotion &&
     currentVersion != null &&
     activationConfirmBuild.version < currentVersion;
-  const projectRepositoryUrl = buildProjectRepositoryUrl(
-    selectedProject,
-    selectedBuildDetail?.buildInfo || currentBuild?.buildInfo || runtime?.buildInfo || null,
-  );
-  const projectActionsUrl = buildRepositoryActionsUrl(
-    selectedProject,
-    selectedBuildDetail?.buildInfo || currentBuild?.buildInfo || runtime?.buildInfo || null,
-  );
+  const repositoryBuild = selectedBuildDetail ?? currentBuild ?? runtime ?? builds[0];
+  const gitLabRelease = getGitLabRelease(repositoryBuild ?? selectedProjectOverview);
+  const projectRepositoryUrl = gitLabRelease
+    ? gitLabRelease.projectUrl
+    : buildProjectRepositoryUrl(selectedProject, repositoryBuild?.buildInfo);
+  const projectActionsUrl = gitLabRelease ? null : buildRepositoryActionsUrl(selectedProject, repositoryBuild?.buildInfo);
   const projectWorkspaceContext = {
     routingMode: runtimeSettings?.routingMode ?? selectedProjectOverview?.routingMode,
     accessPolicy: runtimeSettings?.accessPolicy ?? selectedProjectOverview?.accessPolicy,
@@ -3036,7 +3034,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                     <ArrowLeft className="h-4 w-4" />
                   </button>
                 ) : (
-                  <img src={mofuAvatar} alt="" width={40} height={40} className="h-10 w-10 shrink-0 rounded-xl object-contain xl:hidden" />
+                  <img src={import.meta.env.BASE_URL + 'favicon.svg'} alt="" width={40} height={40} className="h-10 w-10 shrink-0 rounded-xl object-contain xl:hidden" />
                 )}
 
                 {isProjectScopedPage ? (

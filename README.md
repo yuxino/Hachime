@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/images/logo.png" width="96" alt="">
+  <img src="docs/images/logo.svg" width="96" alt="">
   <h1>Hachime</h1>
   <p><strong>在自己的服务器上发布静态站点，预览每一版，随时切回上一版。</strong></p>
   <p><a href="https://hachime.yuxino.cn">官网</a> · <a href="#快速开始">快速开始</a> · <a href="docs/usage.zh-CN.md">使用指南</a> · <a href="docs/deployment.zh-CN.md">部署与升级</a> · <a href="README.en.md">English</a></p>
@@ -78,6 +78,7 @@ node packages/cli/dist/cli.js versions demo-site
 
 | 我想做什么 | 去哪里看 |
 | --- | --- |
+| 在主分支合并后自动发布 | [GitLab CI](packages/cli/README.md#gitlab-ci) · [GitHub Actions](packages/cli/README.md#github-actions) · [其他 CI](docs/usage.zh-CN.md#在-ci-中发布) |
 | 绑定域名、设置口令、分批上线或回滚 | [日常发布与访问控制](docs/usage.zh-CN.md) |
 | 跨站点管理脚本，按项目覆盖参数与注入位置 | [共享脚本](docs/usage.zh-CN.md#共享脚本) |
 | 查看来源、设备和访客路径 | [访问统计](docs/usage.zh-CN.md#访问统计) 需 MySQL 8，默认关闭 |

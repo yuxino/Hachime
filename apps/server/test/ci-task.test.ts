@@ -801,6 +801,14 @@ describe('ci task service', () => {
     expect(repository.update).not.toHaveBeenCalled();
   });
 
+  it('does not create a GitHub task from mixed GitLab CI metadata', async () => {
+    const mixed = new CiTaskService({ getRepository: async () => createRepository([]) });
+    await expect(mixed.upsertReleaseFromBuildInfo('mofu', {
+      deploySource: 'gitlab',
+      github: { repository: 'acme-labs/mofu', runId: RUN_ID },
+    })).resolves.toBeNull();
+  });
+
   it('upserts legacy and central release tasks without trusting a forged identity', async () => {
     const repository = createRepository([]);
     const service = new CiTaskService({

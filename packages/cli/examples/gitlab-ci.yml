@@ -1,0 +1,30 @@
+# Copy to the site's .gitlab-ci.yml after locking the matching hachime CLI as a devDependency.
+# Use protected GitLab variables scoped to production. Mask HACHIME_RELEASE_TOKEN.
+stages: [build, deploy]
+
+build-site:
+  stage: build
+  image: node:22-bookworm-slim
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+  script:
+    - npm ci --include=dev
+    - npm run build
+  artifacts:
+    paths: [dist/]
+    expire_in: 1 day
+
+publish-site:
+  stage: deploy
+  image: node:22-bookworm-slim
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+  needs:
+    - job: build-site
+      artifacts: true
+  environment: production
+  resource_group: hachime-demo-site
+  script:
+    - 'test -n "$HACHIME_API_BASE_URL" && test -n "$HACHIME_RELEASE_TOKEN" || { echo "Set HACHIME_API_BASE_URL and HACHIME_RELEASE_TOKEN for production."; exit 1; }'
+    - npm ci --ignore-scripts --include=dev
+    - ./node_modules/.bin/hachime deploy dist --project demo-site
