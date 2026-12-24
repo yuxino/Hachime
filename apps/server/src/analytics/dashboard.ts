@@ -27,15 +27,17 @@ const date = (value: number) => new Date(value).toISOString().slice(0, 10);
 export function measuredUniqueVisitors(pageViews: number, identifiedPageViews: number, uniqueVisitors: number): number | null {
   return pageViews === 0 ? 0 : identifiedPageViews === 0 ? null : uniqueVisitors;
 }
-export function parseDashboardQuery(input: Record<string, unknown>, now = new Date()): DashboardQuery {
-  const today = Date.parse(beijingToday(now));
+export function parseDashboardQuery(input: Record<string, unknown>, now = new Date(), timezone: 'Asia/Shanghai' | 'UTC' = 'Asia/Shanghai'): DashboardQuery {
+  // The shared picker can include Beijing today even when that UTC date has yet to start.
+  const latestSelectable = Date.parse(beijingToday(now));
+  const today = timezone === 'UTC' ? Date.parse(now.toISOString().slice(0, 10)) : latestSelectable;
   const from = input.from ?? date(today - 6 * DAY);
   const to = input.to ?? date(today);
   for (const value of [from, to]) {
     if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) || date(Date.parse(value)) !== value) throw new Error('日期格式必须为有效的 YYYY-MM-DD');
   }
   const fromTime = Date.parse(from as string), toTime = Date.parse(to as string);
-  if (fromTime > toTime || fromTime < today - 89 * DAY || toTime > today || toTime - fromTime >= 90 * DAY) throw new Error('统计日期必须位于最近 90 天且开始日期不晚于结束日期');
+  if (fromTime > toTime || fromTime < today - 89 * DAY || toTime > latestSelectable || toTime - fromTime >= 90 * DAY) throw new Error('统计日期必须位于最近 90 天且开始日期不晚于结束日期');
   if (Object.keys(input).some((key) => !['from', 'to', 'breakdownMetric', ...DASHBOARD_FILTERS].includes(key))) throw new Error('未知的统计筛选条件');
   if (input.breakdownMetric !== undefined && input.breakdownMetric !== 'pv' && input.breakdownMetric !== 'uv') throw new Error('分布指标必须为 pv 或 uv');
   const filters: DashboardQuery['filters'] = {};

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { AnalyticsAppContainer } from './enrichment';
-import type { DashboardQuery } from './dashboard';
+import { measuredUniqueVisitors, type DashboardQuery } from './dashboard';
+import { BEIJING_OFFSET_MS } from './timezone';
 import {
   VITALS_THRESHOLDS,
   type AnalyticsColorScheme,
@@ -292,7 +293,8 @@ export async function cleanupTelemetryTables(db: Queryable, cutoff: string): Pro
 
 export type AcquisitionReport = {
   enabled: boolean;
-  timezone: 'Asia/Shanghai';
+  timezone: 'UTC';
+  unavailableReason?: 'schema';
   range: { from: string; to: string };
   filters: DashboardQuery['filters'];
   generatedAt: string;
@@ -313,9 +315,12 @@ export type AcquisitionReport = {
 export function emptyAcquisitionReport(query: DashboardQuery, enabled: boolean, now = new Date()): AcquisitionReport {
   return {
     enabled,
-    timezone: 'Asia/Shanghai',
+    timezone: 'UTC',
     range: { from: query.from, to: query.to },
-    filters: query.filters,
+    filters: {
+      ...(query.filters.project && { project: query.filters.project }),
+      ...(query.filters.referrer && { referrer: query.filters.referrer }),
+    },
     generatedAt: now.toISOString(),
     totals: { pageViews: 0, entries: 0, utmPageViews: 0, appContainerPageViews: 0, referrerUrlPageViews: 0, overflowPageViews: 0 },
     utmSources: [],
@@ -325,17 +330,12 @@ export function emptyAcquisitionReport(query: DashboardQuery, enabled: boolean, 
   };
 }
 
-function beijingDaySpan(from: string, to: string): [string, string] {
-  const fromUtc = new Date(Date.parse(`${from}T00:00:00+08:00`)).toISOString().slice(0, 10);
-  const toUtc = new Date(Date.parse(`${to}T23:59:59+08:00`)).toISOString().slice(0, 10);
-  return [fromUtc, toUtc];
-}
-
+// Daily telemetry has no hour column. Compare the exact stored UTC dates;
+// expanding either end to the UTC days touched by a Beijing day adds a whole day.
 export async function readAcquisitionReport(db: Queryable, query: DashboardQuery, now = new Date()): Promise<AcquisitionReport> {
   const result = emptyAcquisitionReport(query, true, now);
-  const [fromDay, toDay] = beijingDaySpan(query.from, query.to);
   const where: string[] = ['`day` BETWEEN ? AND ?'];
-  const params: unknown[] = [fromDay, toDay];
+  const params: unknown[] = [query.from, query.to];
   if (query.filters.project) {
     where.push('`project` = ?');
     params.push(query.filters.project);
@@ -355,7 +355,7 @@ export async function readAcquisitionReport(db: Queryable, query: DashboardQuery
       params,
     );
   } catch (error) {
-    if (isMissingTableError(error)) return result;
+    if (isMissingTableError(error)) return { ...result, enabled: false, unavailableReason: 'schema' };
     throw error;
   }
 
@@ -434,7 +434,8 @@ export type QualityErrorItem = {
 
 export type QualityReport = {
   enabled: boolean;
-  timezone: 'Asia/Shanghai';
+  timezone: 'UTC';
+  unavailableReason?: 'schema';
   range: { from: string; to: string };
   filters: DashboardQuery['filters'];
   generatedAt: string;
@@ -459,9 +460,13 @@ const emptyVital = (): VitalSummary => ({ samples: 0, p50: null, p75: null, p95:
 export function emptyQualityReport(query: DashboardQuery, enabled: boolean, now = new Date()): QualityReport {
   return {
     enabled,
-    timezone: 'Asia/Shanghai',
+    timezone: 'UTC',
     range: { from: query.from, to: query.to },
-    filters: query.filters,
+    filters: {
+      ...(query.filters.project && { project: query.filters.project }),
+      ...(query.filters.path && { path: query.filters.path }),
+      ...(query.filters.device && { device: query.filters.device }),
+    },
     generatedAt: now.toISOString(),
     engagement: {
       pageViews: 0,
@@ -491,7 +496,6 @@ function summarizeQualityRows(rows: readonly any[]) {
 
   const vitalCounts = { ttfb: 0, fcp: 0, lcp: 0, cls: 0, inp: 0 };
   const vitalGoods = { ttfb: 0, fcp: 0, lcp: 0, cls: 0, inp: 0 };
-  const vitalSums = { ttfb: 0, fcp: 0, lcp: 0, cls: 0, inp: 0 };
   const vitalSamples: Record<'ttfb' | 'fcp' | 'lcp' | 'cls' | 'inp', number[]> = { ttfb: [], fcp: [], lcp: [], cls: [], inp: [] };
 
   for (const row of rows) {
@@ -503,15 +507,12 @@ function summarizeQualityRows(rows: readonly any[]) {
     scroll90 += Number(row.scroll90Count || 0);
     bounce += Number(row.bounceCount || 0);
 
-    vitalCounts.ttfb += Number(row.ttfbCount || 0); vitalSums.ttfb += Number(row.ttfbSum || 0); vitalGoods.ttfb += Number(row.ttfbGood || 0);
-    vitalCounts.fcp += Number(row.fcpCount || 0); vitalSums.fcp += Number(row.fcpSum || 0); vitalGoods.fcp += Number(row.fcpGood || 0);
-    vitalCounts.lcp += Number(row.lcpCount || 0); vitalSums.lcp += Number(row.lcpSum || 0); vitalGoods.lcp += Number(row.lcpGood || 0);
-    vitalCounts.cls += Number(row.clsCount || 0); vitalSums.cls += Number(row.clsSumScaled || 0) / 10000; vitalGoods.cls += Number(row.clsGood || 0);
-    vitalCounts.inp += Number(row.inpCount || 0); vitalSums.inp += Number(row.inpSum || 0); vitalGoods.inp += Number(row.inpGood || 0);
-
     const parsed = parseSamples(row.vitalsSamples);
     for (const metric of ['ttfb', 'fcp', 'lcp', 'cls', 'inp'] as const) {
-      if (Array.isArray(parsed[metric])) vitalSamples[metric].push(...parsed[metric]!);
+      vitalCounts[metric] += Number(row[metric + 'Count'] || 0);
+      vitalGoods[metric] += Number(row[metric + 'Good'] || 0);
+      const samples = parsed[metric];
+      if (Array.isArray(samples)) vitalSamples[metric].push(...samples.filter(Number.isFinite));
     }
   }
 
@@ -519,12 +520,11 @@ function summarizeQualityRows(rows: readonly any[]) {
     const samples = vitalCounts[metric];
     if (samples <= 0) return emptyVital();
     const list = vitalSamples[metric];
-    const fallbackAvg = metric === 'cls' ? Math.round((vitalSums[metric] / samples) * 10000) / 10000 : Math.round(vitalSums[metric] / samples);
     return {
       samples,
-      p50: list.length ? computePercentile(list, 50) : fallbackAvg,
-      p75: list.length ? computePercentile(list, 75) : fallbackAvg,
-      p95: list.length ? computePercentile(list, 95) : fallbackAvg,
+      p50: computePercentile(list, 50),
+      p75: computePercentile(list, 75),
+      p95: computePercentile(list, 95),
       goodRate: Math.round((vitalGoods[metric] / samples) * 1000) / 10,
     };
   };
@@ -555,9 +555,8 @@ export async function readQualityReport(
   now = new Date(),
 ): Promise<QualityReport> {
   const result = emptyQualityReport(query, true, now);
-  const [fromDay, toDay] = beijingDaySpan(query.from, query.to);
   const where: string[] = ['`day` BETWEEN ? AND ?'];
-  const params: unknown[] = [fromDay, toDay];
+  const params: unknown[] = [query.from, query.to];
   if (query.filters.project) {
     where.push('`project` = ?');
     params.push(query.filters.project);
@@ -574,7 +573,7 @@ export async function readQualityReport(
   try {
     rows = await db.query(`SELECT * FROM \`analytics_quality_daily\` WHERE ${where.join(' AND ')}`, params);
     const errWhere: string[] = ['`day` BETWEEN ? AND ?'];
-    const errParams: unknown[] = [fromDay, toDay];
+    const errParams: unknown[] = [query.from, query.to];
     if (query.filters.project) { errWhere.push('`project` = ?'); errParams.push(query.filters.project); }
     else { errWhere.push("`project` <> 'mofu'"); }
     if (query.releaseVersion) { errWhere.push('`releaseVersion` = ?'); errParams.push(query.releaseVersion); }
@@ -589,7 +588,7 @@ export async function readQualityReport(
       errParams,
     );
   } catch (error) {
-    if (isMissingTableError(error)) return result;
+    if (isMissingTableError(error)) return { ...result, enabled: false, unavailableReason: 'schema' };
     throw error;
   }
 
@@ -680,7 +679,8 @@ export type ReleaseVariantMetrics = {
 
 export type ReleaseComparisonReport = {
   enabled: boolean;
-  timezone: 'Asia/Shanghai';
+  timezone: 'UTC';
+  unavailableReason?: 'schema';
   project: string;
   range: { from: string; to: string };
   generatedAt: string;
@@ -708,7 +708,7 @@ function emptyVariant(variant: string, version: number | null = null): ReleaseVa
 export function emptyReleaseComparison(project: string, from: string, to: string, enabled: boolean, now = new Date()): ReleaseComparisonReport {
   return {
     enabled,
-    timezone: 'Asia/Shanghai',
+    timezone: 'UTC',
     project,
     range: { from, to },
     generatedAt: now.toISOString(),
@@ -751,38 +751,34 @@ export async function readReleaseComparison(
   now = new Date(),
 ): Promise<ReleaseComparisonReport> {
   const result = emptyReleaseComparison(query.project, query.from, query.to, true, now);
-  const [fromDay, toDay] = beijingDaySpan(query.from, query.to);
   let qualityRows: any[] = [];
   let errorRows: any[] = [];
   try {
     qualityRows = await db.query(
       'SELECT * FROM `analytics_quality_daily` WHERE `project` = ? AND `day` BETWEEN ? AND ?',
-      [query.project, fromDay, toDay],
+      [query.project, query.from, query.to],
     );
     errorRows = await db.query(
       'SELECT `releaseVersion`,`rolloutVariant`,`occurrences`,`affectedSessions` FROM `analytics_error_groups` WHERE `project` = ? AND `day` BETWEEN ? AND ?',
-      [query.project, fromDay, toDay],
+      [query.project, query.from, query.to],
     );
   } catch (error) {
-    if (isMissingTableError(error)) return result;
+    if (isMissingTableError(error)) return { ...result, enabled: false, unavailableReason: 'schema' };
     throw error;
   }
 
-  const stableQ = qualityRows.filter((row) =>
-    query.stableVersion ? Number(row.releaseVersion) === query.stableVersion : row.rolloutVariant === 'stable',
-  );
-  const stableE = errorRows.filter((row) =>
-    query.stableVersion ? Number(row.releaseVersion) === query.stableVersion : row.rolloutVariant === 'stable',
-  );
-  const candQ = qualityRows.filter((row) =>
-    query.candidateVersion ? Number(row.releaseVersion) === query.candidateVersion : row.rolloutVariant === 'candidate',
-  );
-  const candE = errorRows.filter((row) =>
-    query.candidateVersion ? Number(row.releaseVersion) === query.candidateVersion : row.rolloutVariant === 'candidate',
-  );
-
-  result.stable = buildVariantMetrics('stable', query.stableVersion ?? (stableQ[0] ? Number(stableQ[0].releaseVersion) || null : null), stableQ, stableE);
-  result.candidate = buildVariantMetrics('candidate', query.candidateVersion ?? (candQ[0] ? Number(candQ[0].releaseVersion) || null : null), candQ, candE);
+  // A candidate can later become stable. Preview visits are never rollout traffic.
+  const cohort = (variant: 'stable' | 'candidate', version?: number | null) => {
+    const matches = (row: { rolloutVariant: string; releaseVersion: number }) =>
+      row.rolloutVariant === variant && (version == null || Number(row.releaseVersion) === version);
+    const quality = qualityRows.filter(matches);
+    const errors = errorRows.filter(matches);
+    const observed = new Set([...quality, ...errors].map(row => Number(row.releaseVersion)));
+    const singleVersion = observed.size === 1 ? [...observed][0] || null : null;
+    return buildVariantMetrics(variant, version ?? singleVersion, quality, errors);
+  };
+  result.stable = cohort('stable', query.stableVersion);
+  result.candidate = cohort('candidate', query.candidateVersion);
 
   const versionKeys = new Set<number>();
   for (const row of qualityRows) if (Number(row.releaseVersion) > 0) versionKeys.add(Number(row.releaseVersion));
@@ -804,8 +800,8 @@ export async function readReleaseComparison(
 export type ProjectRecentAnalytics = {
   days: number;
   pageViews: number;
-  uniqueVisitors: number;
-  errorCount: number;
+  uniqueVisitors: number | null;
+  errorCount: number | null;
   daily: number[];
 };
 
@@ -816,7 +812,7 @@ export async function readProjectRecentAnalyticsMap(
   now = new Date(),
 ): Promise<Record<string, ProjectRecentAnalytics>> {
   if (!projects.length) return {};
-  const endMs = now.getTime() + 8 * 3600_000;
+  const endMs = now.getTime() + BEIJING_OFFSET_MS;
   const dates: string[] = [];
   for (let i = days - 1; i >= 0; i--) {
     dates.push(new Date(endMs - i * 86_400_000).toISOString().slice(0, 10));
@@ -824,6 +820,9 @@ export async function readProjectRecentAnalyticsMap(
   const fromUtc = new Date(Date.parse(`${dates[0]}T00:00:00+08:00`)).toISOString().slice(0, 10);
   const toUtc = new Date(Date.parse(`${dates[dates.length - 1]}T23:59:59+08:00`)).toISOString().slice(0, 10);
 
+  const fromErrorDay = new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10);
+  const toErrorDay = now.toISOString().slice(0, 10);
+  const identified = new Map<string, number>();
   const output: Record<string, ProjectRecentAnalytics> = {};
   for (const project of projects) {
     output[project] = { days, pageViews: 0, uniqueVisitors: 0, errorCount: 0, daily: dates.map(() => 0) };
@@ -832,16 +831,21 @@ export async function readProjectRecentAnalyticsMap(
   try {
     const placeholders = projects.map(() => '?').join(',');
     const pvRows: any[] = await db.query(
-      `SELECT \`project\`, DATE_FORMAT(DATE_ADD(TIMESTAMP(\`day\`, MAKETIME(\`hour\`, 0, 0)), INTERVAL 8 HOUR), '%Y-%m-%d') AS \`bjDay\`, SUM(\`pageViews\`) AS \`pv\`
+      `SELECT \`project\`, DATE_FORMAT(DATE_ADD(TIMESTAMP(\`day\`, MAKETIME(\`hour\`, 0, 0)), INTERVAL 8 HOUR), '%Y-%m-%d') AS \`bjDay\`, SUM(\`pageViews\`) AS \`pv\`, SUM(\`identifiedPageViews\`) AS identified
        FROM \`analytics_buckets\` WHERE \`project\` IN (${placeholders}) AND \`day\` BETWEEN ? AND ?
        GROUP BY \`project\`, \`bjDay\``,
       [...projects, fromUtc, toUtc],
     );
+    // Visitor memberships have no hour. Join the exact UTC bucket, then bound
+    // both edges at 16:00 UTC so the UV and PV ranges cover the same local days.
     const uvRows: any[] = await db.query(
-      `SELECT \`project\`, COUNT(DISTINCT \`visitorHash\`) AS \`uv\`
-       FROM \`analytics_visitors\` WHERE \`project\` IN (${placeholders}) AND \`day\` BETWEEN ? AND ?
-       GROUP BY \`project\``,
-      [...projects, fromUtc, toUtc],
+      `SELECT b.project, COUNT(DISTINCT v.visitorHash) AS uv
+       FROM analytics_buckets b JOIN analytics_visitors v
+         ON v.project = b.project AND v.day = b.day AND v.bucketHash = b.bucketHash
+       WHERE b.project IN (${placeholders}) AND b.day BETWEEN ? AND ?
+         AND (b.day > ? OR b.hour >= 16) AND (b.day < ? OR b.hour < 16)
+       GROUP BY b.project`,
+      [...projects, fromUtc, toUtc, fromUtc, toUtc],
     );
     const dateIdx = new Map(dates.map((d, idx) => [d, idx]));
     for (const row of pvRows) {
@@ -851,18 +855,23 @@ export async function readProjectRecentAnalyticsMap(
         const pv = Number(row.pv || 0);
         target.daily[idx] += pv;
         target.pageViews += pv;
+        identified.set(row.project, (identified.get(row.project) ?? 0) + Number(row.identified || 0));
       }
     }
     for (const row of uvRows) {
       const target = output[row.project];
       if (target) target.uniqueVisitors = Number(row.uv || 0);
     }
+    for (const project of projects) {
+      const item = output[project];
+      item.uniqueVisitors = measuredUniqueVisitors(item.pageViews, identified.get(project) ?? 0, item.uniqueVisitors ?? 0);
+    }
     try {
       const errRows: any[] = await db.query(
         `SELECT \`project\`, SUM(\`occurrences\`) AS \`err\`
          FROM \`analytics_error_groups\` WHERE \`project\` IN (${placeholders}) AND \`day\` BETWEEN ? AND ?
          GROUP BY \`project\``,
-        [...projects, fromUtc, toUtc],
+        [...projects, fromErrorDay, toErrorDay],
       );
       for (const row of errRows) {
         const target = output[row.project];
@@ -870,6 +879,7 @@ export async function readProjectRecentAnalyticsMap(
       }
     } catch (error) {
       if (!isMissingTableError(error)) throw error;
+      for (const project of projects) output[project].errorCount = null;
     }
   } catch (error) {
     if (isMissingTableError(error)) return {};

@@ -210,7 +210,7 @@ export function normalizeServerReferrerUrl(input: unknown, currentHost: string):
 }
 
 export function normalizeAnalyticsReleaseVersion(input: unknown): number | null {
-  if (input === undefined || input === null || input === '') return null;
+  if (typeof input !== 'number' && !(typeof input === 'string' && /^[1-9]\d{0,6}$/.test(input))) return null;
   const num = Number(input);
   return Number.isSafeInteger(num) && num >= 1 && num <= 1_000_000 ? num : null;
 }

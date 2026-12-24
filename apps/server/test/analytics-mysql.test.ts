@@ -9,6 +9,7 @@ import { AnalyticsService } from '../src/analytics/service';
 import { assertAnalyticsSchema, migrateAnalytics } from '../src/migrations/analytics';
 import { migrateAnalyticsDashboard, assertAnalyticsDashboardSchema, ANALYTICS_BUCKET_SCHEMA_SQL } from '../src/migrations/analytics-dashboard';
 import { migrateAnalyticsVisitors, assertAnalyticsVisitorsSchema } from '../src/migrations/analytics-visitors';
+import { migrateAnalyticsTelemetry } from '../src/migrations/analytics-telemetry';
 
 const enabled = process.env.MOFU_ANALYTICS_TEST_DATABASE === '1';
 const NOW = new Date('2026-09-07T12:00:00Z');
@@ -27,6 +28,7 @@ describe.skipIf(!enabled)('disposable MySQL analytics integration', () => {
     await migrateAnalytics(pool);
     await migrateAnalyticsDashboard(pool);
     await migrateAnalyticsVisitors(pool);
+    await migrateAnalyticsTelemetry(pool);
     await pool.query('TRUNCATE TABLE `analytics_visitors`');
     await pool.query('TRUNCATE TABLE `page_view_aggregates`');
     await pool.query('TRUNCATE TABLE `analytics_buckets`');
@@ -195,4 +197,109 @@ describe.skipIf(!enabled)('disposable MySQL analytics integration', () => {
     const [retained] = await pool.query<mysql.RowDataPacket[]>("SELECT DATE_FORMAT(day,'%Y-%m-%d') AS day FROM analytics_visitors WHERE project='visitor-retention'");
     expect(retained.map(row => row.day)).toEqual(['2026-06-10']);
   });
+
+  it('separates Beijing visitor windows, UTC telemetry days and preview traffic across a rollout', async () => {
+    const project = 'midnight-cohorts';
+    for (const table of ['analytics_acquisition_daily', 'analytics_quality_daily', 'analytics_error_groups']) {
+      await pool.query(`DELETE FROM \`${table}\` WHERE project = ?`, [project]);
+    }
+    const a = 'b5212af3-bd94-40b1-ae3f-b6141dc0a8e2';
+    const b = '94bedb7a-f05a-46d2-8455-8cdd8ccaa555';
+    const c = 'e1c77a1e-8a50-4f3e-bde2-31a4311f7e22';
+    const dimensions = {
+      country: 'CN', region: 'CN-BJ', city: '北京市', operator: 'Example Network',
+      device: 'mobile', browser: 'safari', os: 'ios', language: 'zh',
+    };
+    for (const [time, visitor, releaseVersion, rolloutVariant] of [
+      ['2026-09-06T15:59:59Z', a, 1, 'stable'],
+      ['2026-09-06T16:00:00Z', b, 1, 'stable'],
+      ['2026-09-07T00:00:00Z', b, 2, 'candidate'],
+      ['2026-09-07T01:00:00Z', c, 2, 'preview'],
+      ['2026-09-07T02:00:00Z', c, 1, 'candidate'],
+      ['2026-09-07T16:00:00Z', a, 3, 'stable'],
+    ] as const) {
+      await service.record(project, '/guide', 'direct', new Date(time), dimensions, visitor, undefined, {
+        releaseVersion, rolloutVariant, utm: { source: 'newsletter' },
+      });
+    }
+    const day = '2026-09-07';
+    await service.recordSignal({
+      project, day, path: '/guide', occurredAt: Date.parse('2026-09-07T01:00:05Z'),
+      device: 'mobile', releaseVersion: 2, rolloutVariant: 'preview', viewportBucket: 'unknown', colorScheme: 'unknown',
+      vitals: { lcp: 1450 },
+      error: { name: 'TypeError', message: 'Test only', fingerprint: 'f'.repeat(64), firstInSession: true },
+    });
+    const filters = { from: day, to: day, filters: { project } };
+    const dashboard = await service.dashboard(filters, NOW);
+    expect(dashboard.metrics).toMatchObject({ pageViews: 4, uniqueVisitors: 2 });
+    expect(dashboard.breakdowns.cities).toEqual([{ value: '北京市', pageViews: 4 }]);
+    const recent = await service.recentProjectStats([project], 1, NOW);
+    expect(recent[project]).toEqual({ days: 1, pageViews: 4, uniqueVisitors: 2, daily: [4], errorCount: 1 });
+    const acquisition = await service.acquisition(filters, NOW);
+    expect(acquisition.totals).toMatchObject({ pageViews: 4, utmPageViews: 4 });
+    const quality = await service.quality({ ...filters, releaseVersion: 2 }, NOW);
+    expect(quality.engagement.pageViews).toBe(2);
+    expect(quality.vitals.lcp.p75).toBe(1450);
+    expect(quality.errors[0]).toMatchObject({ rolloutVariant: 'preview', occurrences: 1 });
+    const comparison = await service.releaseComparison({
+      project, from: day, to: day, stableVersion: 3, candidateVersion: 2,
+    }, NOW);
+    expect(comparison.stable).toMatchObject({ pageViews: 1, errorOccurrences: 0 });
+    expect(comparison.candidate).toMatchObject({ pageViews: 1, errorOccurrences: 0, vitals: { lcpP75: null } });
+  });
+
+  it('reports the synthetic sora SPA rollout using only live cohort denominators', async () => {
+    const project = 'sora';
+    const now = new Date();
+    const from = new Date(now.getTime() - 6 * 86_400_000).toISOString().slice(0, 10);
+    const to = now.toISOString().slice(0, 10);
+    for (const table of ['analytics_acquisition_daily', 'analytics_quality_daily', 'analytics_error_groups']) {
+      await pool.query(`DELETE FROM \`${table}\` WHERE project = ?`, [project]);
+    }
+    const dimensions = {
+      country: 'CN', region: 'CN-SH', city: '上海市', operator: 'Example Network',
+      device: 'desktop', browser: 'chrome', os: 'macos', language: 'zh',
+    };
+    for (const [rolloutVariant, releaseVersion, count] of [
+      ['stable', 3, 90], ['candidate', 4, 10], ['preview', 4, 1],
+    ] as const) {
+      for (let i = 0; i < count; i++) {
+        // Two paths keep each sample bucket below the reservoir's 64-value limit.
+        const path = i % 2 === 0 ? '/' : '/pricing';
+        const context = { releaseVersion, rolloutVariant, viewportBucket: 'lg', colorScheme: 'light' } as const;
+        await service.record(project, path, 'direct', now, dimensions, undefined, undefined, context);
+        const stable = rolloutVariant === 'stable';
+        const preview = rolloutVariant === 'preview';
+        const bounced = !stable && !preview && i < 2;
+        const lcp = stable ? (i < 60 ? 1650 : i < 80 ? 1900 : 3000) : preview ? 7000 : i < 6 ? 2000 : 3400;
+        const signal = { project, path, day: to, occurredAt: now.getTime(), device: dimensions.device, ...context };
+        await service.recordSignal({
+          ...signal,
+          engagement: {
+            activeDurationMs: stable ? 42_000 : bounced ? 4000 : 19_000,
+            maxScrollDepth: stable ? 70 : 40,
+            bounced,
+          },
+          vitals: { ttfb: stable ? 260 : 350, fcp: stable ? 900 : 1250, lcp, cls: stable ? 0.04 : 0.12, inp: stable ? 135 : 245 },
+        });
+        if (bounced || preview) {
+          await service.recordSignal({
+            ...signal,
+            error: { name: 'TypeError', message: 'Synthetic test', fingerprint: 'a'.repeat(64), firstInSession: true },
+          });
+        }
+      }
+    }
+    const report = await service.releaseComparison({ project, from, to, stableVersion: 3, candidateVersion: 4 }, now);
+    expect(report.stable).toMatchObject({
+      version: 3, pageViews: 90, engagementSamples: 90, avgActiveDurationMs: 42_000, bounceRate: 0,
+      errorOccurrences: 0, errorRate: 0, vitals: { lcpP75: 1900, lcpGoodRate: 88.9, inpP75: 135 },
+    });
+    expect(report.candidate).toMatchObject({
+      version: 4, pageViews: 10, engagementSamples: 10, avgActiveDurationMs: 16_000, bounceRate: 20,
+      errorOccurrences: 2, errorRate: 20, vitals: { lcpP75: 3400, lcpGoodRate: 60, inpP75: 245 },
+    });
+    expect(report.versions[0]).toMatchObject({ version: 4, pageViews: 11, errorOccurrences: 3 });
+    console.log('SPA report ' + JSON.stringify(report));
+  }, 30_000);
 });

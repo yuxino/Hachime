@@ -302,7 +302,7 @@ export function createAnalyticsRouter(options: AnalyticsRouterOptions): Router {
       res.status(401).json(errorResponse('未授权', 401)); return;
     }
     let query;
-    try { query = parseDashboardQuery(req.query as Record<string, unknown>); }
+    try { query = parseDashboardQuery(req.query as Record<string, unknown>, new Date(), 'UTC'); }
     catch (error) { res.status(400).json(errorResponse(error instanceof Error ? error.message : '来源筛选条件无效', 400)); return; }
     try {
       res.json(successResponse(enabled() && service.acquisition ? await service.acquisition(query) : emptyAcquisitionReport(query, false)));
@@ -315,7 +315,7 @@ export function createAnalyticsRouter(options: AnalyticsRouterOptions): Router {
     }
     const { releaseVersion: rawVersion, rolloutVariant: rawVariant, ...scope } = req.query as Record<string, unknown>;
     let query;
-    try { query = parseDashboardQuery(scope); }
+    try { query = parseDashboardQuery(scope, new Date(), 'UTC'); }
     catch (error) { res.status(400).json(errorResponse(error instanceof Error ? error.message : '体验质量筛选条件无效', 400)); return; }
     const releaseVersion = normalizeAnalyticsReleaseVersion(rawVersion);
     if (rawVersion !== undefined && releaseVersion === null) { res.status(400).json(errorResponse('版本号无效', 400)); return; }
@@ -336,7 +336,7 @@ export function createAnalyticsRouter(options: AnalyticsRouterOptions): Router {
     }
     const { stableVersion: rawStable, candidateVersion: rawCandidate, ...scope } = req.query as Record<string, unknown>;
     let query;
-    try { query = parseDashboardQuery(scope); }
+    try { query = parseDashboardQuery(scope, new Date(), 'UTC'); }
     catch (error) { res.status(400).json(errorResponse(error instanceof Error ? error.message : '版本对比条件无效', 400)); return; }
     if (!query.filters.project) {
       res.status(400).json(errorResponse('版本对比必须指定项目', 400)); return;
