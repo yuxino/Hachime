@@ -38,7 +38,54 @@ Hachime records the policy when it reserves a version. Changing the policy leave
 | Immediate (`immediate`) | The new release goes live | Personal sites and documentation |
 | Staged (`stage`) | The preview becomes available and the live version stays in place | Reviews and targeted rollouts |
 
-Choose **开启候选发布** (Enable staged releases) in the project's rollout settings and confirm. **This change is permanent.** For subsequent releases, check the version preview, refresh a deep link and inspect static assets before activation. Activate a version to switch all traffic. To test with a subset of visitors, select a candidate and define rules by path, domain, query parameter, cookie, request header, device class or IP range. Enabling staged releases alone keeps traffic on the live version.
+Choose **开启候选发布** (Enable staged releases) in the project's rollout settings and confirm. **This change is permanent.** For subsequent releases, check the version preview, refresh a deep link and inspect static assets before activation. Activate a version to switch all traffic. To test with a subset of visitors, select a candidate and define rules by path, domain, query parameter, cookie, request header, device class, IP range or traffic percentage. Enabling staged releases alone keeps traffic on the live version.
+
+### Try a rollout link
+
+1. Start with a working live release. Enable staging under **Conditional rollout** and upload a visibly different build. Check the entry page, deep links and assets at its fixed preview URL.
+2. Select the candidate and add the **Preview link ?preview=yes** rule with the candidate as its target. Save the settings. Starting traffic is a separate action.
+3. Use HTTPS with cookies enabled. Check that neither build has an active service worker, purge old shared caches and verify that the proxy and CDN honor `private, no-store`. Use an Admin Token of at least 32 characters. The gateway uses it to sign rollout cookies and falls back to stable if signing fails.
+4. Confirm the cache check and start the rollout. Replace the hostname below and open the two project URLs in independent browser sessions. With only this rule, the first should get the candidate and the second should get the stable release.
+
+```text
+https://demo-site.example.com/?preview=yes
+https://demo-site.example.com/
+```
+
+**Rules route traffic. They cannot enforce access control.** Anyone with the link can trigger the query rule. Fixed version previews bypass traffic selection.
+
+### Roll out by percentage
+
+On a separate test project, choose **Random 10%**. If you already have a preview rule, pause the rollout and edit the advanced rules first. Saving changes during a running rollout affects traffic immediately. Percentages must be integers from 1 to 100. To stop sending traffic, pause the rollout.
+
+- Enabled groups run in order. The first matching group chooses stable or candidate. Unmatched visits get stable. Within a group, **Match all** requires every condition, while **Match any** requires just one.
+- To reach a sample of mobile visitors, put mobile device and 10% in the same candidate group with **Match all**. Two separate candidate groups would include more people.
+- The gateway randomly assigns each browser a number from 0 to 99. At 10%, numbers 0 through 9 match. At 20%, numbers 0 through 19 match. With the same build pair, other conditions and a valid cookie, the first 10% stay in the cohort. Percentage conditions use the same number, so their percentages do not add up.
+- The signed, host-only `__Host-mofu_rollout` cookie uses `Secure`, `HttpOnly`, `SameSite=Lax` and `Path=/`. Each signature lasts 12 hours. The browser session may end sooner. Clearing cookies, changing hostnames or changing the stable and candidate build pair can reassign the browser. The gateway checks all rules on each document navigation. Resource requests use the valid cookie to follow the selected build.
+
+The percentage is a sampling threshold. Actual page views depend on sample size, repeat visits, other filters and browser settings. At 100% earlier rules still apply. Promotion remains a separate action.
+
+### Check the split
+
+Open the project domain in a browser. Check the HTML response's `X-Release-Version` header and the page's `meta[name="mofu:rolloutVariant"]`. Expect `stable` or `candidate`. A fixed preview shows `preview`. Inspect scripts, styles and images for mismatched versions. Refreshing the same browser repeatedly does not produce independent samples.
+
+Only `GET` requests recognized as top-level document navigations trigger rule evaluation. `HEAD` requests, bots, `/robots.txt` and sitemap requests skip traffic selection. A simple `curl -I` cannot reproduce browser navigation.
+
+Administrators can send this JSON to `POST /api/v1/releases/projects/demo-site/rollout-policy/evaluate` with `Authorization: Bearer <Admin Token>`. It evaluates saved, enabled rules without changing a browser's assignment. Set credentials in a trusted API client and keep them out of public scripts.
+
+```json
+{ "bucket": 9, "device": "mobile", "path": "/" }
+```
+
+With only the mobile 10% rule above, expect `data.action` to be `candidate`. Change `bucket` to `10` or the device to `desktop` and expect `stable`. Also check `data.version` and `data.matchedRuleId`. Without a bucket, percentage conditions do not match.
+
+### Compare and release
+
+[Visit analytics](usage.md#visit-analytics) requires MySQL 8. Rollout quality reports use UTC dates and compare the selected versions by the stable or candidate group recorded at visit time. Fixed previews contribute only to per-version totals. The JS error rate counts occurrences per 100 page views. Test critical paths directly when samples are small, collection is blocked or data is missing.
+
+- **Pause** sends new visits to stable and keeps the candidate and rules.
+- **End** keeps the current live version. The candidate stays in history. End the active rollout before changing candidates.
+- **Promote** activates the candidate for everyone and ends the rollout. If a regression appears, [roll back](usage.md#activate-roll-back-and-remove).
 
 ### Sign in with the CLI
 
@@ -193,7 +240,7 @@ Create a script on the console's **Scripts** page. It starts disabled. Choose th
 - Editing the shared script affects every project using it. Per-project on/off state, position and values override the defaults and take effect immediately.
 - Scripts are inserted into HTML served by Hachime. Third-party code from the library runs with your site's browser privileges. Enable only scripts you trust.
 
-[`version-update.html`](../apps/server/scripts/library/version-update.html) is an optional example that notices when the live version changes and asks visitors to refresh. It is not installed or enabled automatically. Add it to the library and enable it where needed.
+Follow [Page scripts](scripts.md) to add a test marker, configure a release notice or write your own help panel.
 
 ## Visit analytics
 

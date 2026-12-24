@@ -1,8 +1,8 @@
 <div align="center">
   <img src="docs/images/logo.svg" width="96" alt="">
   <h1>Hachime</h1>
-  <p><strong>在自己的服务器上发布静态站点，预览每一版，随时切回上一版。</strong></p>
-  <p><a href="https://hachime.yuxino.cn">官网</a> · <a href="#快速开始">快速开始</a> · <a href="docs/usage.zh-CN.md">使用指南</a> · <a href="docs/deployment.zh-CN.md">部署与升级</a> · <a href="README.en.md">English</a></p>
+  <p><strong>在自己的服务器上发布单页应用，按比例灰度，对比两版表现，随时回滚。</strong></p>
+  <p><a href="https://hachime.yuxino.cn">官网</a> · <a href="https://hachime.yuxino.cn/docs/zh/deployment.html">站内文档</a> · <a href="#快速开始">快速开始</a> · <a href="docs/usage.zh-CN.md">使用指南</a> · <a href="docs/deployment.zh-CN.md">部署与升级</a> · <a href="README.en.md">English</a></p>
   <p>
     <a href="https://github.com/yuxino/Hachime/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/yuxino/Hachime/ci.yml?branch=main&amp;label=CI" alt="main 分支 CI 状态"></a>
     <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A522.12-417e38" alt="Node.js 22.12+"></a>
@@ -61,6 +61,16 @@ npm start
 | [demo-site-v1.localhost:2003](http://demo-site-v1.localhost:2003) | 固定预览 v1 |
 
 在版本时间线上选回 v1，切换后刷新第一个地址。若希望后续版本先预览再上线，可在项目的灰度设置中选择 **开启候选发布**。这项设置不能撤销，试用时可保持默认值。访问本机子域名遇到问题可查[域名与 HTTPS](docs/usage.zh-CN.md#域名与-https)。
+
+## 下一版先开放 10%
+
+开启候选发布后，用 HTTPS 和签名 Cookie 给一部分浏览器试用新版。对同一对版本把 10% 扩到 20%，原先的试用组仍会命中。比例是目标值，浏览量会波动。可随时停掉灰度，判断稳定后再全量切换。
+
+![隔离测试的版本对比，候选版 10 次浏览、2 次 JS 异常](docs/images/rollout.png)
+
+这是 [MySQL 回归测试](https://github.com/yuxino/Hachime/actions/runs/51602331962/job/159493910271)的数据。10 次浏览就出现两次异常，可以先暂停、检查报错。统计需要 MySQL 8 和显式开启采集，默认的 SQLite 不运行这组报告。
+
+已经打开的页面也能感知更新。用[自定义页面脚本](docs/scripts.zh-CN.md)按自己的界面风格提醒用户，等对方保存后再刷新。也可以添加自己写的帮助入口或业务事件。
 
 ## 从终端发布
 

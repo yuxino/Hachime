@@ -1,8 +1,8 @@
 <div align="center">
   <img src="docs/images/logo.svg" width="96" alt="">
   <h1>Hachime</h1>
-  <p><strong>Host static sites on your own server. Preview every release and roll back without rebuilding.</strong></p>
-  <p><a href="https://hachime.yuxino.cn">Website</a> · <a href="#quick-start">Quick start</a> · <a href="docs/usage.md">User guide</a> · <a href="docs/deployment.md">Deployment and upgrades</a> · <a href="README.md">简体中文</a></p>
+  <p><strong>Self-host your SPA. Test a release with a sample of visitors, compare builds and roll back without rebuilding.</strong></p>
+  <p><a href="https://hachime.yuxino.cn/en.html">Website</a> · <a href="https://hachime.yuxino.cn/docs/en/deployment.html">Docs</a> · <a href="#quick-start">Quick start</a> · <a href="docs/usage.md">User guide</a> · <a href="docs/deployment.md">Deployment and upgrades</a> · <a href="README.md">简体中文</a></p>
   <p>
     <a href="https://github.com/yuxino/Hachime/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/yuxino/Hachime/ci.yml?branch=main&amp;label=CI" alt="CI on main"></a>
     <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A522.12-417e38" alt="Node.js 22.12+"></a>
@@ -13,7 +13,7 @@
 
 Build a blog, documentation site or single-page app and select its `dist/` folder in your browser. Each release gets its own URL. Share v2 with teammates while visitors still see v1, then switch when ready. Hachime keeps previous files available for rollback.
 
-![Project workspace showing each site's live version and release status](docs/images/projects.png)
+![Project workspace showing each site's live version and release status](docs/images/projects-en.png)
 
 One Node.js process serves the console and gateway. SQLite and local disk work out of the box, so you can try your first deployment without a domain, cloud storage or GitHub account. Hachime serves static files. Run any API or server-side rendering your site needs separately.
 
@@ -61,6 +61,16 @@ Change the heading to v2, open the project and choose **发布新版本** (Publi
 | [demo-site-v1.localhost:2003](http://demo-site-v1.localhost:2003) | Always previews v1 |
 
 Activate v1 from the timeline and refresh the first URL. To preview future releases first, choose **开启候选发布** (Enable staged releases) in the project's rollout settings. This change is permanent. Keep the default for a trial. See [Domains and HTTPS](docs/usage.md#domains-and-https) if local subdomains fail to resolve.
+
+## Try a release with 10% of browsers
+
+Enable staged releases and use HTTPS. A signed cookie keeps browsers in their sample as you expand from 10% to 20% for the same two builds. Actual pageview shares vary. Stop the rollout or promote the candidate when ready.
+
+![Console showing ten candidate views and two JavaScript errors from a test run](docs/images/rollout-en.png)
+
+This [isolated MySQL test](https://github.com/yuxino/Hachime/actions/runs/51602331962/job/159493910271) recorded two errors in ten candidate pageviews. Pause and investigate before expanding. These reports require MySQL 8 and explicit collection. The default SQLite setup runs without them.
+
+An open tab can check for updates too. [Customize a page script](docs/scripts.md) to match your app and let visitors save before reloading. You can also write your own help widget or business event.
 
 ## Deploy from a terminal
 

@@ -79,7 +79,7 @@ it('preserves the admin key field and validation feedback without sending anothe
 });
 
 it('keeps unsaved setup values when storage is blocked and renders the English first-run controls', async () => {
-  const request = vi.fn(async () => Response.json({code:0, data: {setupRequired:true, providers:[{driver:'local'}]}}));
+  const request = vi.fn(async () => Response.json({code:0, data: {setupRequired:true, providers:[{driver:'local'}, {driver:'aliyun-oss',label:'阿里云 OSS'}]}}));
   vi.stubGlobal('fetch', request);
   mount(<SetupGate>ready</SetupGate>);
   const field = await screen.findByLabelText('一次性 Setup Token');
@@ -88,6 +88,7 @@ it('keeps unsaved setup values when storage is blocked and renders the English f
   fireEvent.click(screen.getByRole('button', {name: 'Switch to English'}));
   expect(screen.getByLabelText('One-time setup token')).toBe(field);
   expect(field).toHaveProperty('value','setup-token');
+  expect(screen.getByText('Alibaba Cloud OSS')).toBeTruthy();
   expect(screen.getByRole('button',{name:'Set up and generate keys'})).toBeTruthy();
   expect(request).toHaveBeenCalledOnce();
 });

@@ -38,8 +38,7 @@ async function readStatus(signal: AbortSignal, allowLegacy = false): Promise<Sta
 }
 
 export default function SetupGate({ children }: { children: ReactNode }) {
-  useLocale();
-  const [attempt, setAttempt] = useState(0);
+  useLocale();  const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<Status | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -88,6 +87,13 @@ function SetupForm({ status, onDone }: { status: Status; onDone: () => void }) {
   const [uncertain, setUncertain] = useState(false);
   const [alreadySetUp, setAlreadySetUp] = useState(false);
   const [completed, setCompleted] = useState<Credentials | null>(null);
+  const language = useLocale();
+  const providerLabel = (item: Provider) => {
+    if (item.driver === 'local') return '本地磁盘';
+    if (language !== 'en') return item.label;
+    return { 'aliyun-oss': 'Alibaba Cloud OSS', 'tencent-cos': 'Tencent Cloud COS', 'cloudflare-r2': 'Cloudflare R2', s3: 'Custom S3 (MinIO / AWS / B2)' }[item.driver] ?? item.label;
+  };
+
   const preset = status.providers.find(item => item.driver === driver)!;
 
   async function recheck() {
@@ -182,7 +188,7 @@ function SetupForm({ status, onDone }: { status: Status; onDone: () => void }) {
           </div>
           {!alreadySetUp && <div className="hidden space-y-3 text-[13px] md:block">
             <div className="flex items-center gap-2 text-ink-secondary"><Database size={15} />{db === 'sqlite' ? 'SQLite' : 'MySQL 8'}</div>
-            <div className="flex items-center gap-2 text-ink-secondary"><HardDrive size={15} />{driver === 'local' ? '本地磁盘' : preset.label}</div>
+            <div className="flex items-center gap-2 text-ink-secondary"><HardDrive size={15} />{providerLabel(preset)}</div>
             <div className="border-t border-edge/10 pt-3 text-xs leading-5 text-ink-tertiary">{db === 'sqlite' ? '访问统计需配置 MySQL 8。' : '请提前导入 MySQL 表结构。'}</div>
           </div>}
         </aside>
@@ -210,7 +216,7 @@ function SetupForm({ status, onDone }: { status: Status; onDone: () => void }) {
                   </label>
                   <label className="min-w-0"><span className={labelClass}>文件存储</span>
                     <select className={inputClass} value={driver} onChange={e => setDriver(e.target.value)}>
-                      {status.providers.map(item => <option key={item.driver} value={item.driver}>{item.driver === 'local' ? '本地磁盘' : item.label}</option>)}
+                      {status.providers.map(item => <option key={item.driver} value={item.driver}>{providerLabel(item)}</option>)}
                     </select>
                   </label>
                 </div>
