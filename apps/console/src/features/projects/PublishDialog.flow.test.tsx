@@ -65,8 +65,10 @@ describe('first deploy', () => {
     fireEvent.click(toggle);
     expect(screen.queryByText(/默认切换到新版本|首次发布默认公开/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '命令行' }));
-    expect(screen.getByLabelText('创建预览')).toHaveProperty('value', 'hachime deploy dist --project demo --preview');
-    expect(screen.queryByText(/GitHub Release/)).toBeNull();
+    const cli = 'node ./.hachime-cli/node_modules/hachime/dist/cli.js';
+    expect(screen.getByLabelText('3. 创建预览')).toHaveProperty('value', cli + ' deploy dist --project demo --preview');
+    expect(screen.queryByLabelText('3. 在站点目录中发布')).toBeNull();
+    expect(screen.getByRole('link', { name: 'GitHub Release' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '上传目录' }));
     fireEvent.change(screen.getByLabelText('发布密钥'), { target: { value: 'release-fixture' } });
     fireEvent.click(screen.getByRole('button', { name: '创建预览' }));

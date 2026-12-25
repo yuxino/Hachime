@@ -11,7 +11,7 @@ import { checkEntry, type EntryIssue } from './entry-check';
 import { PublishDialogResult, PublishDialogTarget } from './PublishDialogTarget';
 import { ArtifactMismatch, confirmRelease, deployFolder, prepareFolder, UnconfirmedRelease, type UploadFolder } from './browser-deploy';
 
-const cliVersion = '0.2.5';
+const cliVersion = '0.2.6';
 const archive = `hachime-${cliVersion}.tgz`;
 const cli = 'node ./.hachime-cli/node_modules/hachime/dist/cli.js';
 
@@ -210,11 +210,6 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
                 unconfirmed ? '重新确认版本' : <>{previewOnly ? '创建预览' : target?.buildMode === 'stage' ? '上传候选版本'
                   : target && !target.buildMode ? '按项目设置上传' : risky ? '仍要上传并发布' : '上传并发布'}<ArrowRight size={15} /></>}
             </button>
-          </> : previewOnly ? <>
-            <PublishDialogTarget local={local} project={target} slug={valid ? slug : ''} previewOnly onPreviewChange={setPreviewOnly} />
-            <p className="text-xs leading-5 text-ink-secondary">请先用 hachime --help 确认 CLI 支持 --preview，并登录当前实例。</p>
-            <CopyValue label="登录当前实例" value={'hachime' + login} />
-            {valid && !duplicate && <CopyValue label="创建预览" value={'hachime deploy dist --project ' + slug + ' --preview'} />}
           </> : <>
             <p className="text-xs leading-5 text-ink-secondary">
               <a className="underline" href={'https://github.com/yuxino/Hachime/releases/tag/v' + cliVersion} target="_blank" rel="noreferrer">GitHub Release</a>
@@ -223,8 +218,10 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
             <CopyValue label="1. 安装 CLI" value={'npm i --prefix ./.hachime-cli --ignore-scripts ./' + archive} />
             <CopyValue label="2. 登录当前实例" value={cli + login} />
             {valid && !duplicate && <>
-              <PublishDialogTarget local={local} project={target} slug={slug} onPreviewChange={setPreviewOnly} />
-              <CopyValue label="3. 在站点目录中发布" value={cli + ' deploy dist --project ' + slug} />
+              <PublishDialogTarget local={local} project={target} slug={slug} previewOnly={previewOnly} onPreviewChange={setPreviewOnly} />
+              <CopyValue key={slug + (previewOnly ? ':preview' : ':deploy')}
+                label={previewOnly ? '3. 创建预览' : '3. 在站点目录中发布'}
+                value={cli + ' deploy dist --project ' + slug + (previewOnly ? ' --preview' : '')} />
             </>}
             <p className="text-xs leading-5 text-ink-secondary">登录只需发布密钥。把 dist 换成构建目录，发布后刷新。</p>
             <button type="button" className="mofu-btn-ghost h-10 w-full" onClick={() => { onRefresh(slug); onClose(); }}>刷新工作台</button>

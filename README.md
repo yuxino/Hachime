@@ -24,7 +24,7 @@
 使用 Node.js 22.12 或更高版本。已下载源码包时，直接在解压后的工程根目录从 `npm ci` 开始。也可以用 [Docker Compose](docs/deployment.zh-CN.md#使用-docker-compose)。
 
 ```bash
-git clone --depth 1 --branch v0.2.5 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.6 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&
@@ -62,7 +62,7 @@ PORT=2003 HACHIME_BIND_HOST=127.0.0.1 npm start
 
 从时间线切回第一次构建，刷新项目地址就能看到变化。
 
-只想让同事先看这一次？在支持[单次预览](docs/usage.zh-CN.md#本次仅预览)的源码版中，上传时勾选**本次仅预览**，或运行 `hachime deploy dist --project demo-site --preview`。验收后直接上线这份构建，下次发布照旧。上面的 v0.2.5 尚无这个选项。若每次都要先验收，可在灰度设置里**开启候选发布**。
+只想让同事先看这一次？上传时勾选[本次仅预览](docs/usage.zh-CN.md#本次仅预览)，或运行 `hachime deploy dist --project demo-site --preview`。验收后直接上线这份构建，下次发布照旧。若每次都要先验收，可在灰度设置里**开启候选发布**。
 
 预览域名以 `pv-` 开头，直接复制地址并不授予访问权限。用控制台生成 [24 小时分享链接](docs/previews.zh-CN.md)，需要时可撤销。长期验收可以先创建[独立环境](docs/environments.zh-CN.md)，例如 `demo-site-stg`，使用原发布命令单独部署。
 

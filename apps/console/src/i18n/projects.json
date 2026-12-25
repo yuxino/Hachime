@@ -245,6 +245,7 @@
   "将已验签的 {0} 放在 dist 同级目录，在此运行命令。": "Place the verified {0} next to dist and run these commands there.",
   "1. 安装 CLI": "1. Install the CLI",
   "2. 登录当前实例": "2. Sign in to this instance",
+  "3. 创建预览": "3. Create preview",
   "3. 在站点目录中发布": "3. Deploy from the site folder",
   "登录只需发布密钥。把 dist 换成构建目录，发布后刷新。": "Only the deploy key is required. Replace dist with your build folder and refresh after deployment.",
   "刷新工作台": "Refresh workspace",
@@ -352,7 +353,5 @@
   "预览需要授权。公开存储地址仍可能被直接访问。": "Previews require access. Public storage URLs may still expose files.",
   "网关不支持本次仅预览，未上传文件。请升级网关并核对 API 地址。": "This gateway does not support one-off previews. No files uploaded. Upgrade the gateway and verify the API URL.",
   "网关未确认本次仅预览，已停止上传。请核对网关版本和项目记录。": "The gateway did not confirm preview mode. Upload stopped. Check the gateway version and build history.",
-  "请先用 hachime --help 确认 CLI 支持 --preview，并登录当前实例。": "Check hachime --help for --preview support, then log in to this instance.",
-  "登录当前实例": "Log in to this instance",
   "预览需要授权，已有的口令和组织登录仍然生效。": "A preview requires authorization. Passcodes and organization sign-in still apply."
 }
