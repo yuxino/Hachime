@@ -12,12 +12,12 @@ const path = '/api/v1/admin/previews';
 const entry = '/__hachime/access';
 const origin = 'http://127.0.0.1:4321';
 
-async function deploy(project: string, n: number) {
+async function deploy(project: string, n: number, preview = false) {
   const post = (sub: string) =>
     request(app)
       .post('/api/v1/releases/builds/' + sub)
       .set('Authorization', release);
-  const reserved = await post('reserve')
+  const reserved = await post(preview ? 'reserve-preview' : 'reserve')
     .send({ project, requestKey: 'preview:test:' + project + ':' + n })
     .expect(200);
   const id = reserved.body.data.id;
@@ -79,7 +79,7 @@ beforeAll(async () => {
   const init = await request(app)
     .post('/api/v1/setup/complete')
     .set('X-Setup-Token', 'test-setup-local-only')
-    .send({ adminOrigin: origin })
+    .send({ adminOrigin: origin, authGatePassword: 'isolated-test-passcode' })
     .expect(200);
   admin = 'Bearer ' + init.body.data.adminToken;
   release = 'Bearer ' + init.body.data.releaseToken;
@@ -238,6 +238,105 @@ it('bounds lifetimes and never persists the emailed or copied credential', async
   expect(await auth.redeemGrant(b.token, audience, 'a.test', now + 86400000)).toBeNull();
 });
 
+const debug = path + '/debug';
+const script = '/__hachime/debug/console.js';
+
+it('pins a debug grant to one unpublished build and never extends its deadline on redemption', async () => {
+  const { previewId } = await deploy('timed', 1, true);
+  const target = { project: 'timed', version: 1, previewId };
+  const post = (body: object) => request(app).post(debug).set('Authorization', admin).send(body);
+  await request(app).post(debug).send(target).expect(401);
+  await request(app).post(debug).set('Authorization', release).send(target).expect(403);
+  await post({ ...target, previewId: 'a'.repeat(24) }).expect(404);
+  await post({ ...target, script: 'custom' }).expect(400);
+  await post({ ...target, status: false }).expect(400);
+  await post({ ...target, version: null }).expect(400);
+  const now = Date.now();
+  const grants = await Promise.all([auth.issueDebugGrant(previewId, now), auth.issueDebugGrant(previewId, now)]);
+  const audience = auth.debugAudience(previewId);
+  const deadline = now + 600_000;
+  const rows = await db.AppDataSource.query('SELECT * FROM preview_grants WHERE audience = ?', [audience]);
+  expect(rows).toHaveLength(1);
+  for (const ticket of grants) {
+    expect(ticket!.expiresAt).toBe(new Date(deadline).toISOString());
+    expect(JSON.stringify(rows)).not.toContain(ticket!.token);
+    expect(await auth.redeemGrant(ticket!.token, audience, ticket!.label, deadline)).toBeNull();
+  }
+  const redeemed = await Promise.all(grants.map(g => auth.redeemGrant(g!.token, audience, g!.label, deadline - 900)));
+  expect(redeemed.filter(Boolean)).toHaveLength(1);
+  const i = redeemed.findIndex(Boolean);
+  expect(redeemed[i]!.maxAge).toBe(900);
+  const valid = (at: number) => auth.validSession(redeemed[i]!.value, audience, grants[i]!.label, at);
+  expect(await valid(deadline - 1)).toBe(true);
+  expect(await valid(deadline)).toBe(false);
+  expect(await auth.debugStatus(previewId, deadline)).toEqual({ state: 'inactive', expiresAt: null });
+});
+
+it('isolates the debug host, honors policy changes, and skips project scripts even on static HTML', async () => {
+  const project = 'pocket';
+  const { previewId } = await deploy(project, 1, true);
+  const target = { project, version: 1, previewId };
+  const post = () => request(app).post(debug).set('Authorization', admin).send(target);
+  const settings = (accessPolicy: string) => request(app)
+    .put(projects + '/pocket/runtime-settings').set('Authorization', admin)
+    .send({ routingMode: 'static', accessPolicy }).expect(200);
+  const lib = await request(app).post('/api/v1/script-library').set('Authorization', admin)
+    .send({ name: 'preview-marker', scriptContent: '<script>console.log("project-marker")</script>' }).expect(200);
+  await request(app).post(projects + '/pocket/scripts').set('Authorization', admin)
+    .send({ scriptId: lib.body.data.id, enabled: true }).expect(200);
+  await settings('public');
+  const share = await issue(project, 1, 'share');
+  const visitor = cookieFrom(await exchange(share).expect(204));
+  const normal = await read(share, visitor, '/index.html').expect(200);
+  expect(normal.text).toContain('project-marker');
+  expect(normal.text).not.toContain(script);
+
+  const url = new URL((await post().expect(200)).body.data.url);
+  const other = new URL(url);
+  other.hostname = 'pv-' + previewId + '-' + 'a'.repeat(24) + '.localhost';
+  await exchange(other).expect(404);
+  await exchange(url, share.hash.slice(1)).expect(404);
+  const cookie = cookieFrom(await exchange(url).expect(204));
+  for (const pathname of ['/', '/index.html', '/releases/index']) {
+    const page = await read(url, cookie, pathname).expect(200);
+    expect(page.text).toContain(script);
+    expect(page.text).not.toContain('project-marker');
+    expect(page.headers['content-security-policy']).toContain("base-uri 'self'");
+    expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+    expect(page.headers['referrer-policy']).toBe('no-referrer');
+  }
+  await read(url, cookie, script).set('Origin', share.origin).expect(403);
+  await read(url, cookie, script).set('Sec-Fetch-Site', 'same-site').expect(404);
+  await read(url, cookie, script).set('Sec-Fetch-Site', 'same-origin').expect(200);
+  await read(url, cookie, '/app.js').set('Service-Worker', 'script').expect(404);
+  await read(url, cookie + '; ' + cookie, script).expect(404);
+  await read(url, visitor, script).expect(404);
+  await request(app).put(projects + '/pocket/runtime-settings').set('Authorization', admin)
+    .send({ routingMode: 'hash' }).expect(200);
+  const regularHash = await read(share, visitor, '/').expect(200);
+  expect(regularHash.text).not.toContain(script);
+  expect(regularHash.text).toContain('project-marker');
+  for (const pathname of ['/', '/index.html']) {
+    const page = await read(url, cookie, pathname).expect(200);
+    expect(page.text).toContain(script);
+    expect(page.text).not.toContain('project-marker');
+  }
+  await read(url, cookie, '/does-not-exist').expect(404);
+  const next = new URL((await post().expect(200)).body.data.url);
+  await read(url, cookie, script).expect(404);
+  const active = cookieFrom(await exchange(next).expect(204));
+  for (const policy of ['passcode', 'offline']) {
+    await settings(policy);
+    await post().expect(409);
+    await read(next, active).expect(404);
+    await read(next, active, script).expect(404);
+  }
+  await request(app).delete(debug).set('Authorization', admin).send(target).expect(200);
+  await settings('public');
+  await read(next, active, script).expect(404);
+  await read(share, visitor).expect(200);
+});
+
 it('throttles repeated rejected ticket exchanges', async () => {
   const u = await issue('sora', 1);
   let status = 0;
@@ -310,4 +409,7 @@ it('refuses to issue unusable links when SSO excludes the preview origin', async
     .send({ project: 'sora', version: 1, mode: 'share' })
     .expect(409);
   expect(denied.text).not.toContain('#');
+  const { previewId } = await deploy('org', 1, true);
+  await request(testApp).post(debug).send({ project: 'org', version: 1, previewId }).expect(409);
+  expect(await auth.debugStatus(previewId)).toEqual({ state: 'inactive', expiresAt: null });
 });

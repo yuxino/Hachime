@@ -43,7 +43,7 @@ The check covers common local references in the entry file and shows up to five 
 
 ### Preview just this build
 
-One-off previews are available from v0.2.6, including for the first build. Use the console and CLI from the [same release](https://github.com/yuxino/Hachime/releases/tag/v0.2.6) as the gateway. A new CLI stops before uploading if the gateway lacks preview support.
+One-off previews are available from v0.2.6, including for the first build. Use the console and CLI from the [same release](https://github.com/yuxino/Hachime/releases/tag/v0.2.7) as the gateway. A new CLI stops before uploading if the gateway lacks preview support.
 
 1. Select **Preview only this time** and **Create preview**, or run `hachime deploy dist --project demo-site --preview`. Projects that already stage every build use **Upload candidate**.
 2. Choose **Preview this version** on the result screen. Administrators can use the adjacent share button to create or revoke a [24-hour link](previews.md). The CLI prints an identifier and URL. The URL alone grants no access.

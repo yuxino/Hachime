@@ -43,7 +43,7 @@
 
 ### 本次仅预览
 
-从 v0.2.6 起，第一次上传也可以先验收。控制台、网关和 CLI 请使用[同一版本](https://github.com/yuxino/Hachime/releases/tag/v0.2.6)。旧网关不支持此选项时，新 CLI 会在上传前停止。
+从 v0.2.6 起，第一次上传也可以先验收。控制台、网关和 CLI 请使用[同一版本](https://github.com/yuxino/Hachime/releases/tag/v0.2.7)。旧网关不支持此选项时，新 CLI 会在上传前停止。
 
 1. 上传目录时勾选 **本次仅预览**，点击 **创建预览**。也可执行 `hachime deploy dist --project demo-site --preview`。已开启候选发布的项目直接选择 **上传候选版本**。
 2. 在结果页点 **预览此版本**。需要同事验收时，管理员可点旁边的分享按钮，生成或撤销 [24 小时分享链接](previews.zh-CN.md)。CLI 只输出版本标识和地址，地址本身不授予访问权限。

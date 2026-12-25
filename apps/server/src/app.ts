@@ -153,7 +153,10 @@ app.use('/api/v1/integrations/github-release', createGithubReleaseRouter());
 // API 路由
 app.use(
   '/api/v1',
-  createPreviewRouter((project, origin) => provider?.rules.get(project)?.origins.includes(origin) ?? true),
+  createPreviewRouter((project, origin, debug) => {
+    const rule = provider?.rules.get(project);
+    return !rule || (!debug && rule.origins.includes(origin));
+  }),
 );
 app.use('/api/v1', createProjectEnvironmentRouter());
 app.use('/api/v1', gateBrandRouter(provider));

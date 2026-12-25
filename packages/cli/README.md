@@ -6,23 +6,23 @@
 
 ## 选择版本
 
-- **正式发布包**需要 Node.js 20 或更高版本。使用单次预览时，请从 [GitHub Release](https://github.com/yuxino/Hachime/releases/tag/v0.2.6) 下载配套的 `hachime-0.2.6.tgz`。npm 上的版本可能落后于网关。
+- **正式发布包**需要 Node.js 20 或更高版本。使用单次预览时，请从 [GitHub Release](https://github.com/yuxino/Hachime/releases/tag/v0.2.7) 下载配套的 `hachime-0.2.7.tgz`。npm 上的版本可能落后于网关。
 - **与当前工程配套的 CLI** 随根目录的 `npm ci` 和 `npm run build` 生成。使用 Node.js 22.12 或更高版本构建。直接运行 `node packages/cli/dist/cli.js --help` 即可，后续示例中的 `hachime` 可替换为 `node /绝对路径/Hachime/packages/cli/dist/cli.js`。
 
 下文描述当前源码。自动回滚和发布中断恢复需要匹配的实现，npm 版和网关可以独立升级。
 
 ## 验证发布包
 
-从 [GitHub Releases](https://github.com/yuxino/Hachime/releases) 下载与网关版本相同的 CLI 安装包和 `SHA256SUMS`。下面以 0.2.6 为例，验签或校验失败请停止安装并检查文件和版本。尚无配套附件时，可从同一份源码构建。
+从 [GitHub Releases](https://github.com/yuxino/Hachime/releases) 下载与网关版本相同的 CLI 安装包和 `SHA256SUMS`。下面以 0.2.7 为例，验签或校验失败请停止安装并检查文件和版本。尚无配套附件时，可从同一份源码构建。
 
 ```bash
-gh attestation verify SHA256SUMS --repo yuxino/Hachime --source-ref refs/tags/v0.2.6 --signer-workflow yuxino/Hachime/.github/workflows/docker.yml &&
-gh attestation verify hachime-0.2.6.tgz --repo yuxino/Hachime --source-ref refs/tags/v0.2.6 --signer-workflow yuxino/Hachime/.github/workflows/docker.yml &&
+gh attestation verify SHA256SUMS --repo yuxino/Hachime --source-ref refs/tags/v0.2.7 --signer-workflow yuxino/Hachime/.github/workflows/docker.yml &&
+gh attestation verify hachime-0.2.7.tgz --repo yuxino/Hachime --source-ref refs/tags/v0.2.7 --signer-workflow yuxino/Hachime/.github/workflows/docker.yml &&
 grep '  hachime-0\.2\.6\.tgz$' SHA256SUMS | shasum -a 256 -c - &&
-npm install --ignore-scripts --save-dev --save-exact ./hachime-0.2.6.tgz
+npm install --ignore-scripts --save-dev --save-exact ./hachime-0.2.7.tgz
 ```
 
-使用 `npx --no-install hachime --help` 查看本地命令。团队需要重复安装时，将安装包和锁文件一同纳入版本管理。源码包可用相同的验签命令核对，只需把文件名换为 `Hachime-v0.2.6.zip`。
+使用 `npx --no-install hachime --help` 查看本地命令。团队需要重复安装时，将安装包和锁文件一同纳入版本管理。源码包可用相同的验签命令核对，只需把文件名换为 `Hachime-v0.2.7.zip`。
 
 ## 登录与首次发布
 
@@ -164,7 +164,7 @@ npx --no-install hachime init --project demo-site --dir dist
 
 ## English quick reference
 
-Use the CLI from the [same GitHub release](https://github.com/yuxino/Hachime/releases/tag/v0.2.6) as the gateway. Verify the tarball and checksum file as shown above. Run `hachime login` in an interactive terminal. Deployments need a Release Token. Listing projects, inspecting history and switching versions require an Admin Token.
+Use the CLI from the [same GitHub release](https://github.com/yuxino/Hachime/releases/tag/v0.2.7) as the gateway. Verify the tarball and checksum file as shown above. Run `hachime login` in an interactive terminal. Deployments need a Release Token. Listing projects, inspecting history and switching versions require an Admin Token.
 
 ```sh
 hachime login --api http://localhost:2003/api/v1

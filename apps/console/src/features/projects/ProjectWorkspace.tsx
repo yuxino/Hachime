@@ -31,6 +31,7 @@ import { getGitLabRelease, isGitLabBuild } from '../../utils/gitlab';
 import { isProjectOffline } from '../../utils/project-list-state';
 import { getProjectPreview, getProjectLivePage, isPrivatePreview } from '../../utils/project-preview';
 import { activationAction, uploadLabel } from './release-history';
+import { MobileDebug } from './MobileDebug';
 import { PreviewActions } from './PreviewActions';
 import { isReleaseBuildPublishable } from '../../utils/release-build';
 import type { ReleaseArtifactManifest } from '../../utils/release-artifact-manifest';
@@ -917,6 +918,7 @@ function BuildDetailHeader({
               <ArrowUpRight className="h-4 w-4" />
             </PreviewActions>
           ) : null}
+          {!offline && !isProduction && <MobileDebug project={project} build={build} className="mofu-btn-ghost h-9 px-3 text-xs" />}
           {canActivate && onStageForRollout ? (
             <button
               type="button"

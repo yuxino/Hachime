@@ -5,7 +5,12 @@ export function isPreviewId(value: unknown): value is string {
 }
 
 export function isReservedPreviewLabel(label: string): boolean {
-  return label.startsWith('pv-') && isPreviewId(label.slice(3));
+  return (label.startsWith('pv-') && isPreviewId(label.slice(3))) || !!parseDebugLabel(label);
+}
+
+export function parseDebugLabel(label: string) {
+  const match = /^pv-([0-9a-f]{24})-([0-9a-f]{24})$/.exec(label);
+  return match ? { previewId: match[1], locator: match[2] } : null;
 }
 
 export function extractHostname(host?: string | null): string {
