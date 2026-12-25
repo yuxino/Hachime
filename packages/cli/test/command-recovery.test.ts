@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AccessPolicyFlag } from '../src/types.js';
 import { printCliHelp } from '../src/commands.js';
 import { parseArgs, runReleaseWorkflow } from '../src/index.js';
 
@@ -87,6 +88,13 @@ it('rejects ambiguous projects and surplus positional arguments', () => {
   expect(() => parseArgs(['deploy', '--dir', 'dist', 'src'])).toThrow();
   expect(() => parseArgs(['pass', '--project', 'a', '-p', 'b', 'off'])).toThrow();
   expect(() => parseArgs(['deploy', 'dist', '--pass', 'ofline'])).toThrow();
+});
+
+it('rejects access flags on commands that cannot apply them', () => {
+  for (const command of ['release', 'reserve', 'fail-pending']) {
+    expect(() => parseArgs([command, '--pass', 'offline'])).toThrow('--pass');
+    expect(() => parseArgs([command, '--passcode'])).toThrow('--pass');
+  }
 });
 
 it('keeps --preview exclusive to deploy without project-wide side effects', () => {
@@ -220,6 +228,39 @@ describe('upload consistency', () => {
     await expect(runReleaseWorkflow(previewArgs)).rejects.toThrow(/升级网关/);
     expect(request).toHaveBeenCalledOnce();
     expect(request.mock.calls[0][0]).toBe(base + '/releases/builds/reserve-preview');
+  });
+
+  it.each([
+    ['', 'offline'], ['', 'on'], ['offline', 'off'], ['on', ''], ['off', 'on'],
+  ])('keeps the original access choice across a lost confirmation (%s to %s)', async (first, changed) => {
+    await setup({}, async () => new Response());
+    const upload = request.getMockImplementation()!;
+    request.mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/finalize')) return new Response(null, { status: 503 });
+      if (String(url).endsWith('/runtime-settings')) return result({});
+      return upload(url, init);
+    });
+    const deploy = (mode: string) => runReleaseWorkflow(['deploy', 'dist', '--project', 'demo',
+      ...(mode ? ['--pass', mode] : [])]);
+    await expect(deploy(first)).rejects.toThrow('尚未确认');
+    const saved = await readFile(statePath, 'utf8');
+    request.mockReset().mockImplementation(async url =>
+      result(String(url).endsWith('/finalize') ? { ...live, canGuardAccessByBuild: true } : {}));
+    await expect(deploy(changed)).rejects.toThrow('--pass');
+    if (first) {
+      await expect(runReleaseWorkflow(['release', '--project', 'demo'])).rejects.toThrow('--pass');
+    }
+    if (first === 'off') {
+      await expect(runReleaseWorkflow(['fail-pending', '--project', 'demo'])).rejects.toThrow('--pass');
+    }
+    expect(request).not.toHaveBeenCalled();
+    expect(await readFile(statePath, 'utf8')).toBe(saved);
+
+    await deploy(first);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      base + '/releases/builds/42/finalize', ...(first === 'off' ? [project + '/runtime-settings'] : []),
+    ]);
+    await expect(readFile(statePath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('retains preview mode after an interrupted confirmation and skips an already uploaded retry', async () => {
@@ -395,11 +436,11 @@ describe('release recovery on another CLI invocation', () => {
     expect(await readFile(statePath, 'utf8')).toBe(stale);
   });
 
-  const saveConfirmation = async () => {
+  const saveConfirmation = async (finalizePass?: AccessPolicyFlag) => {
     await start();
     const old = JSON.parse(await readFile(statePath, 'utf8'));
     await writeFile(statePath, JSON.stringify({ ...old,
-      phase: 'finalize-attempted', finalizePayload: { buildInfo: { fileCount: 1 } },
+      phase: 'finalize-attempted', finalizePass, finalizePayload: { buildInfo: { fileCount: 1 } },
     }));
   };
 
@@ -445,8 +486,19 @@ describe('release recovery on another CLI invocation', () => {
     await expect(readFile(statePath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it.each(['uploaded', 'legacy', 'current'])('only removes protection on a verified current build (%s)', async scenario => {
+  it('requires explicit policy changes to be separate for legacy confirmation files', async () => {
     await saveConfirmation();
+    const saved = await readFile(statePath, 'utf8');
+    for (const mode of ['on', 'offline', 'off']) {
+      await expect(runReleaseWorkflow(['deploy', 'dist', '--project', 'demo', '--pass', mode]))
+        .rejects.toThrow(/旧版.*--pass/);
+    }
+    expect(request).not.toHaveBeenCalled();
+    expect(await readFile(statePath, 'utf8')).toBe(saved);
+  });
+
+  it.each(['uploaded', 'legacy', 'current'])('only removes protection on a verified current build (%s)', async scenario => {
+    await saveConfirmation('off');
     request.mockResolvedValueOnce(result({
       ...reservation, ...live, canGuardAccessByBuild: scenario !== 'legacy',
       ...(scenario === 'uploaded' ? { status: 'uploaded', isCurrent: false } : {}),

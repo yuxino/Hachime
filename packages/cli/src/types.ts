@@ -141,6 +141,8 @@ export type ReleaseState = {
   reservedBuild: ReservedBuild;
   buildInfo: BuildInfo;
   phase?: 'reserved' | 'finalize-attempted';
+  // Empty means no --pass. Older pending confirmations lack this field.
+  finalizePass?: AccessPolicyFlag;
   finalizePayload?: ReleaseFinalizePayload;
 };
 
