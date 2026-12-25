@@ -37,7 +37,7 @@
 ## 使用 Node.js 运行
 
 ```bash
-git clone --depth 1 --branch v0.2.7 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.8 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&
@@ -61,7 +61,7 @@ HACHIME_BIND_HOST=127.0.0.1 PORT=8080 MOFU_DATA_DIR=/var/lib/hachime npm start
 ## 使用 Docker Compose
 
 ```bash
-git clone --depth 1 --branch v0.2.7 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.8 https://github.com/yuxino/Hachime.git &&
 cd Hachime/deploy &&
 export HACHIME_PUBLISHED_PORT=127.0.0.1:2003 &&
 docker compose up -d --build &&
@@ -173,6 +173,8 @@ curl -fsS http://127.0.0.1:2003/readyz
 - Docker 健康检查使用 `/readyz`。初始化前会返回 HTTP 200，内容为 `status=setup_required`、`database=unconfigured`。初始化后应返回 HTTP 200 和 `status=ok`、`database=connected`。数据库连接失败时返回 HTTP 503。还需单独验证域名、HTTPS 和站点资源。
 
 ## 备份、恢复与升级
+
+v0.2.8 修复了 CLI 重试发布时对访问选项的处理。与 v0.2.7 相比，网关代码和数据库结构均未变化。若有未确认的发布，升级前请查看 [CLI 恢复说明](../packages/cli/README.md#连接中断)。
 
 从 v0.2.6 升级到 v0.2.7 无需新增表或字段。[手机调试](previews.zh-CN.md#手机调试)复用预览授权表和现有泛域名，保留 `/__hachime/debug/` 路径。代理需保留原始 Host、协议和 Cookie，转发 HEAD 请求并遵守 `private, no-store`。回退前先撤销调试，再按原配置切回旧网关和控制台。未过期且未撤销的记录在重新升级后可能恢复可用。
 
