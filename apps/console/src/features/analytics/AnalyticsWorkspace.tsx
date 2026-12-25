@@ -23,6 +23,7 @@ import { AnalyticsBreakdown } from './AnalyticsBreakdown';
 import { AnalyticsProjectTrends } from './AnalyticsProjectTrends';
 import { AnalyticsProjectSummary } from './AnalyticsProjectSummary';
 import { AnalyticsTraffic } from './AnalyticsTraffic';
+import { AnalyticsAttribution } from './AnalyticsAttribution';
 import { AnalyticsAcquisitionPanel } from './AnalyticsAcquisitionPanel';
 import { AnalyticsQualityPanel } from './AnalyticsQualityPanel';
 import { getAnalyticsSnapshot } from './analytics-snapshot';
@@ -79,7 +80,6 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
   }
   const toolbarRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const [moreOpen, setMoreOpen] = useState(() => parseAnalyticsView(location.search).section === 'distribution' || new URLSearchParams(location.search).has('compareProjects'));
   useEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar) return;
@@ -106,10 +106,11 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [draftFrom, setDraftFrom] = useState(filters.from), [draftTo, setDraftTo] = useState(filters.to);
   const [dateError, setDateError] = useState<string | null>(null);
+  const readingOverview = !rangeError && section !== 'visitors' && section !== 'quality' && !ownRecords && !exploration.length;
   const query = useQuery({
     queryKey: ['analytics-snapshot', filters, metric],
     queryFn: ({ signal }) => getAnalyticsSnapshot(filters, metric, signal),
-    enabled: !rangeError && section !== 'visitors' && section !== 'quality' && !ownRecords && !exploration.length,
+    enabled: readingOverview,
     placeholderData: keepPreviousData,
     retry: false,
     staleTime: 60_000,
@@ -146,6 +147,7 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
   const preset = filters.to === today && dateOptions.includes(activeDays) ? activeDays : null;
   const activeFilters = FILTER_KEYS.filter((key) => key !== 'project' && filters[key]);
   const enabled = data?.enabled || trends?.enabled;
+  const currentOverview = readingOverview && enabled && matchesScope && !showingPreviousScope;
 
   function updateFilters(patch: Partial<Record<AnalyticsDimension | 'from' | 'to', string | undefined>>, viewPatch: Partial<AnalyticsViewState> = {}) {
     const scopeChanged = Object.entries(patch).some(([key, value]) => filters[key as keyof AnalyticsDashboardFilters] !== value);
@@ -190,7 +192,6 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
   }
   function chooseDimension(dimension: AnalyticsDimension | 'date', value: string) {
     if (dimension === 'project') {
-      setMoreOpen(false);
       updateFilters({ project: value }, { section: 'trend' });
     } else if (dimension === 'date') {
       updateFilters({ from: value, to: value }, { section: 'visitors' });
@@ -222,9 +223,10 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
       setCustomOpen(false);
     }
   }
-  function openMore() {
-    setMoreOpen(true);
-    requestAnimationFrame(() => document.getElementById('analytics-more')?.scrollIntoView?.({ behavior: 'instant', block: 'start' }));
+  function jumpToSources() {
+    const target = document.getElementById('analytics-more');
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ behavior: 'instant', block: 'start' });
   }
 
   const dateValue = customOpen ? 'custom' : filters.from === today && filters.to === today ? 'today' : filters.from === yesterday && filters.to === yesterday ? 'yesterday' : preset?.toString() || 'range';
@@ -272,7 +274,7 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
           <button type="button" aria-pressed={section !== 'visitors' && section !== 'quality'} onClick={() => updateFilters({}, { section: filters.project ? 'trend' : 'projects' })}>概览</button>
           <button id="analytics-visitors-tab" type="button" aria-pressed={section === 'visitors'} onClick={() => updateFilters({}, { section: 'visitors' })}>访客记录</button>
           <button id="analytics-quality-tab" type="button" aria-pressed={section === 'quality'} onClick={() => updateFilters({}, { section: 'quality' })}>体验与质量</button>
-          {section !== 'visitors' && section !== 'quality' && snapshot ? <a href="#analytics-more" onClick={(event) => { event.preventDefault(); openMore(); }}>更多分析</a> : null}
+          {currentOverview ? <a href="#analytics-more" onClick={(event) => { event.preventDefault(); jumpToSources(); }}>来源与流量</a> : null}
         </div>
         <div ref={toolbarRef} className="analytics-toolbar -mx-4 border-b border-edge/10 bg-panel/95 px-4 py-2 backdrop-blur-sm md:-mx-6 md:px-6 lg:sticky lg:top-0 lg:z-20">
           <div className="analytics-scope-controls">
@@ -416,31 +418,47 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
                     ) : null}
                     {!filters.project && trends ? <AnalyticsProjectSummary data={trends} overviews={projects} metric={metric} stale={showingPreviousScope} onOpen={(value) => chooseDimension('project', value)} /> : null}
                     {snapshot.dashboardError ? <div role="alert" className="analytics-notice"><p>访问分布暂时无法加载 · {snapshot.dashboardError.message}</p><button type="button" className={`${control} mt-2`} onClick={() => void query.refetch()}>重试访问分布</button></div> : null}
-                    {data || trends ? <details id="analytics-more" className="analytics-more" open={moreOpen} onToggle={(event) => setMoreOpen(event.currentTarget.open)}>
-                      <summary><strong>更多分析</strong><span>UTM 渠道与 App、行为点击、机器人流量、网络 ASN 与数据口径</span></summary>
-                      {moreOpen ? <div className="analytics-more-content">
-                        <div className="analytics-section">
-                          {section !== 'quality' && section !== 'visitors' && !ownRecords && !exploration.length && !showingPreviousScope &&
-                            <AnalyticsAcquisitionPanel filters={filters} onSelectReferrer={(host) => chooseDimension('referrer', host)} />}
+                    {data || trends ? <>
+                      {currentOverview && (
+                        <div id="analytics-more" tabIndex={-1} className="analytics-section">
+                          <AnalyticsAttribution filters={filters} />
+                          <AnalyticsAcquisitionPanel key={JSON.stringify(filters)} filters={filters} onSelectReferrer={(host) => chooseDimension('referrer', host)} />
                         </div>
-                        <AnalyticsTraffic id="analytics-traffic" traffic={report?.traffic} projectScoped={Boolean(filters.project)} />
-                        {filters.project && !showingPreviousScope ? <AnalyticsBehavior active={section !== 'visitors' && section !== 'quality' && !ownRecords && !exploration.length} projects={projects} key={filters.project} showRefresh={false} filters={{ ...filters, project: filters.project }} /> : null}
-                        {!filters.project && trends ? <section id="analytics-project-comparison" className="analytics-section"><h3 className="mb-2 text-base font-semibold">项目比较与筛选</h3><AnalyticsProjectTrends data={trends} overviews={projects} filters={filters} metric={metric} isLoading={query.isPending} isFetching={query.isFetching} error={snapshot.trendsError} onRetry={() => void query.refetch()} onExplore={(value) => chooseDimension('project', value)} /></section> : null}
-                        {data ? <>
+                      )}
+                      <AnalyticsTraffic id="analytics-traffic" traffic={report?.traffic} projectScoped={Boolean(filters.project)} />
+                      {currentOverview && filters.project ? (
+                        <ProjectBehavior key={JSON.stringify(filters)} projects={projects} filters={{ ...filters, project: filters.project }} />
+                      ) : null}
+                      {data ? <>
                         <section id="analytics-distributions" aria-label="网络组织与覆盖" className="analytics-section">
                           {distributionStale && <p role="status" className="analytics-notice">正在同步分布，目前显示 {renderedBreakdownMetric.toUpperCase()} 的上一次结果。</p>}
                           <AnalyticsBreakdown title="网络组织" help="IP 所属的 ASN 组织可能为运营商、企业或云服务商，不一定是实际接入运营商。" dimension="operator" rows={data.breakdowns.operators} {...distributionProps} selected={renderedFilters.operator} onSelect={chooseDimension} disabled={distributionStale} limit={6}>{(!data.network.configured || !data.network.available) && <p className="mb-2 text-xs leading-5 text-ink/55">{!data.network.configured ? 'IP 查询未配置 · 网络组织未知' : 'IP 查询暂不可用'}</p>}</AnalyticsBreakdown>
                         </section>
                         <DataQuality data={data} />
-                        </> : null}
-                      </div> : null}
-                    </details> : null}
+                      </> : null}
+                      {!filters.project && trends ? <section id="analytics-project-comparison" className="analytics-section"><h3 className="mb-2 text-base font-semibold">项目比较与筛选</h3><AnalyticsProjectTrends data={trends} overviews={projects} filters={filters} metric={metric} isLoading={query.isPending} isFetching={query.isFetching} error={snapshot.trendsError} onRetry={() => void query.refetch()} onExplore={(value) => chooseDimension('project', value)} /></section> : null}
+                    </> : null}
                   </> : null}
         </div>
         {!accessDenied && <div id="analytics-browser" className="analytics-section mt-5"><AnalyticsConfidence recordsOpen={ownRecords} onOpenRecords={!rangeError ? source => { if (ownRecords) closeOwnRecords(); else { ownRecordSource.current = source; setOwnRecordId(browser.identity); } } : undefined} /></div>}
         {exploration.length && !accessDenied && !rangeError ? <AnalyticsExplorer base={filters} steps={exploration} metric={metric} projects={projects} onSteps={setExploration} onClose={() => setExploration([], true)} /> : null}
       </div>
       {ownRecords && !accessDenied && !rangeError && <AnalyticsVisitor projects={projects} filters={{ visitorId: ownRecordId, from: filters.from, to: filters.to }} backLabel="返回统计" onBack={closeOwnRecords} />}
+    </section>
+  );
+}
+
+function ProjectBehavior({ filters, projects }: Pick<React.ComponentProps<typeof AnalyticsBehavior>, 'filters' | 'projects'>) {
+  const [requested, setRequested] = useState(false);
+  return (
+    <section className="analytics-section">
+      <div className="flex flex-wrap items-center gap-3">
+        <button className={control} type="button" aria-expanded={requested} onClick={() => setRequested(!requested)}>
+          {requested ? '收起访问路径与转化' : '查看访问路径与转化'}
+        </button>
+        <span className="text-xs text-ink-secondary">包含单次访问记录，按需加载。</span>
+      </div>
+      {requested && <AnalyticsBehavior projects={projects} filters={filters} showRefresh={false} />}
     </section>
   );
 }

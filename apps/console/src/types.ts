@@ -392,6 +392,27 @@ export type AnalyticsDashboard = {
   generatedAt: string;
 };
 
+type AttributionCounts = { pageViews: number; actions: number; actionVisits: number };
+export interface AnalyticsAttributionReport {
+  enabled: boolean;
+  unavailableReason?: 'schema';
+  timezone: 'Asia/Shanghai';
+  range: AnalyticsDashboard['range'];
+  filters: AnalyticsDashboard['filters'];
+  event: string | null;
+  packages: boolean;
+  eventNames: string[];
+  totals: AttributionCounts;
+  sources: (AttributionCounts & { referrer: string })[];
+  coverage: {
+    directViews: number;
+    directTagged: number;
+    directInApp: number;
+    captureLimited: boolean;
+    moreSources: boolean;
+  };
+}
+
 export interface AnalyticsAcquisitionReport {
   enabled: boolean;
   unavailableReason?: 'schema';
@@ -402,6 +423,7 @@ export interface AnalyticsAcquisitionReport {
   totals: {
     pageViews: number;
     entries: number;
+    unknownReferrerPageViews?: number;
     utmPageViews: number;
     appContainerPageViews: number;
     referrerUrlPageViews: number;
@@ -445,6 +467,7 @@ export interface AnalyticsQualityReport {
   range: { from: string; to: string };
   filters: Partial<Record<AnalyticsDimension, string>>;
   generatedAt: string;
+  errorsUnavailable?: boolean;
   engagement: {
     pageViews: number;
     engagementSamples: number;

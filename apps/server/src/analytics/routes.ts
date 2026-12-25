@@ -1,3 +1,4 @@
+import { emptyAttribution, parseAttributionQuery } from './attribution';
 import { analyticsAcquisitionSource, normalizeAnalyticsLinkSource } from './source';
 import { BlockList, isIP } from 'node:net';
 import { analyticsIpProvenance } from './client-ip';
@@ -39,7 +40,7 @@ type AnalyticsRouterOptions = {
   resolveProject: (req: Request) => Promise<string | null>;
   canAccessProject: (req: Request, project: string) => Promise<boolean>;
   enabled?: () => boolean;
-  service?: Pick<AnalyticsService, 'record' | 'summary' | 'dashboard' | 'projectTrends'> & Partial<Pick<AnalyticsService, 'behavior' | 'funnel' | 'visitor' | 'browserDirectory' | 'recordSignal' | 'acquisition' | 'quality' | 'releaseComparison'>>;
+  service?: Pick<AnalyticsService, 'record' | 'summary' | 'dashboard' | 'projectTrends'> & Partial<Pick<AnalyticsService, 'behavior' | 'funnel' | 'visitor' | 'browserDirectory' | 'recordSignal' | 'attribution' | 'acquisition' | 'quality' | 'releaseComparison'>>;
   maxRequestsPerMinute?: number;
 };
 
@@ -294,6 +295,18 @@ export function createAnalyticsRouter(options: AnalyticsRouterOptions): Router {
     catch (error) { res.status(400).json(errorResponse(error instanceof Error ? error.message : '统计筛选条件无效', 400)); return; }
     try {
       res.json(successResponse(enabled() ? await service.projectTrends(query) : emptyProjectTrends(query, false)));
+    } catch (error) { next(error); }
+  });
+
+  router.get('/attribution', async (req, res, next) => {
+    if (res.locals.controlPlaneRole !== 'admin') {
+      res.status(401).json(errorResponse('未授权', 401)); return;
+    }
+    let query;
+    try { query = parseAttributionQuery(req.query as Record<string, unknown>); }
+    catch (error) { res.status(400).json(errorResponse(error instanceof Error ? error.message : '统计筛选条件无效', 400)); return; }
+    try {
+      res.json(successResponse(enabled() && service.attribution ? await service.attribution(query) : emptyAttribution(query)));
     } catch (error) { next(error); }
   });
 

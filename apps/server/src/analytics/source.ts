@@ -16,7 +16,7 @@ export function normalizeAnalyticsLinkSource(input: unknown): AnalyticsLinkSourc
     'claude.ai': 'claude.ai', claude: 'claude.ai', 'perplexity.ai': 'perplexity.ai', perplexity: 'perplexity.ai', 'doubao.com': 'doubao.com', doubao: 'doubao.com',
     'gemini.google.com': 'gemini.google.com', gemini: 'gemini.google.com',
     'chat.deepseek.com': 'chat.deepseek.com', 'deepseek.com': 'chat.deepseek.com', deepseek: 'chat.deepseek.com',
-    'news.ycombinator.com': 'news.ycombinator.com', hackernews: 'news.ycombinator.com', hacker_news: 'news.ycombinator.com',
+    'news.ycombinator.com': 'news.ycombinator.com', hn: 'news.ycombinator.com', hackernews: 'news.ycombinator.com', hacker_news: 'news.ycombinator.com',
     'v2ex.com': 'v2ex.com', v2ex: 'v2ex.com', 'juejin.cn': 'juejin.cn', juejin: 'juejin.cn', 'sspai.com': 'sspai.com', sspai: 'sspai.com',
     'baidu.com': 'baidu.com', baidu: 'baidu.com', 'duckduckgo.com': 'duckduckgo.com', duckduckgo: 'duckduckgo.com', 'sogou.com': 'sogou.com', sogou: 'sogou.com',
     'x.com': 'x.com', x: 'x.com', 'twitter.com': 'x.com', twitter: 'x.com', 't.co': 'x.com',
@@ -26,6 +26,7 @@ export function normalizeAnalyticsLinkSource(input: unknown): AnalyticsLinkSourc
     'xiaohongshu.com': 'xiaohongshu.com', 'xhslink.com': 'xiaohongshu.com', xiaohongshu: 'xiaohongshu.com', xhs: 'xiaohongshu.com',
     'youtube.com': 'youtube.com', 'youtu.be': 'youtube.com', youtube: 'youtube.com',
     'telegram.org': 'telegram.org', 't.me': 'telegram.org', telegram: 'telegram.org',
+    feishu: 'feishu.cn', lark: 'feishu.cn', 'feishu.cn': 'feishu.cn',
     'weixin.qq.com': 'weixin.qq.com', wechat: 'weixin.qq.com', weixin: 'weixin.qq.com', 'mp.weixin.qq.com': 'mp.weixin.qq.com',
   };
   const value = source.value.toLowerCase();

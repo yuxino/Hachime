@@ -61,7 +61,7 @@ export function sanitizeErrorMessage(raw: string): string {
       } catch { return '[url]'; }
     })
     .replace(/(^|\s)(\/[^\s"'<>]+)/g, (_, space, path) => space + redactAnalyticsPath(path))
-    .replace(/\b(?:bearer\s+|(?:token|api[-_]?key|authorization|password|secret|code|session|access_token|refresh_token)\s*[:=]\s*)[^\s&,;]+/gi, '[redacted]')
+    .replace(/\b(?:bearer\s+|(?:token|api[-_]?key|authorization|password|secret|code|session|access_token|refresh_token)\s*[:=]\s*(?:bearer\s+)?)[^\s&,;]+/gi, '[redacted]')
     .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[email]')
     .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[redacted]')
     .trim().slice(0, 240);

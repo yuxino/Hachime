@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import type { AnalyticsBreakdownMetric, AnalyticsDashboard } from '../../types';
 import { rangeForDays, DAY } from './analytics-model';
 import { AnalyticsChart, type ChartSeries } from './AnalyticsChart';
-import { distributionLabel, distributionValue } from './analytics-uv';
+import { distributionLabel, distributionValue, uvValue } from './analytics-uv';
 import { metricLabel, metricValue, number } from './analytics-metrics';
 import { HelpTip } from '../../components/ui/HelpTip';
 
@@ -87,48 +87,45 @@ export function AnalyticsTrend({
         onSelectDate={onSelectDate}
       />
       </div>
-      <details className="min-w-0 border-t border-edge/10 text-xs text-ink/65">
-        <summary className="min-h-8 w-fit cursor-pointer py-2 text-[11px] font-medium text-ink-tertiary hover:text-ink">每日明细 · PV 与 UV</summary>
-        <div className="max-h-72 overflow-auto">
-          <table className="w-full text-left tabular-nums" aria-label="每日访问明细">
-            <thead className="sticky top-0 bg-canvas">
-              <tr>
-                <th className="pb-3 font-medium">日期（北京时间）</th>
-                <th className="pb-3 text-right font-medium">当日 UV</th>
-                <th className="pb-3 text-right font-medium">当日 PV</th>
-                {showPrevious ? <th className="pb-3 text-right font-medium">前期 {metric.toUpperCase()}</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {daily.map((day, index) => (
-                <tr key={day.date} className="border-t border-edge/10">
-                  <td className="py-3 font-mono">
-                    {onSelectDate && daily.length > 1 ? (
-                      <button
-                        type="button"
-                        aria-label={`只看 ${day.date}`}
-                        onClick={() => onSelectDate(day.date)}
-                        className="min-h-9 underline underline-offset-4"
-                      >
-                        {day.date}
-                      </button>
-                    ) : (
-                      day.date
-                    )}
+      <div className="max-h-44 min-w-0 overflow-auto border-t border-edge/10 text-xs text-ink-secondary">
+        <table className="w-full text-left tabular-nums" aria-label="每日访问明细">
+          <thead className="sticky top-0 bg-canvas">
+            <tr>
+              <th className="py-2 font-medium">日期（北京时间）</th>
+              <th className="py-2 text-right font-medium">当日 UV</th>
+              <th className="py-2 text-right font-medium">当日 PV</th>
+              {showPrevious ? <th className="py-2 text-right font-medium">前期 {metric.toUpperCase()}</th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {daily.map((day, index) => (
+              <tr key={day.date} className="border-t border-edge/10">
+                <td className="py-0.5 font-mono">
+                  {onSelectDate && daily.length > 1 ? (
+                    <button
+                      type="button"
+                      aria-label={`只看 ${day.date}`}
+                      onClick={() => onSelectDate(day.date)}
+                      className="min-h-11 underline underline-offset-4 sm:min-h-9"
+                    >
+                      {day.date}
+                    </button>
+                  ) : (
+                    day.date
+                  )}
+                </td>
+                <td className="text-right">{metricLabel(day.uniqueVisitors, 'uv', complete)}</td>
+                <td className="text-right">{number.format(day.pageViews)}</td>
+                {showPrevious ? (
+                  <td className="text-right">
+                    {metricLabel(previousValues[index], metric, comparisonComplete && previousComplete)}
                   </td>
-                  <td className="text-right">{metricLabel(day.uniqueVisitors, 'uv', complete)}</td>
-                  <td className="text-right">{number.format(day.pageViews)}</td>
-                  {showPrevious ? (
-                    <td className="text-right">
-                      {metricLabel(previousValues[index], metric, comparisonComplete && previousComplete)}
-                    </td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </details>
+                ) : null}
+              </tr>
+            )).reverse()}
+          </tbody>
+        </table>
+      </div>
       </div>
     </section>
   );
@@ -169,7 +166,7 @@ export function AnalyticsHours({
   const gradientId = useId().replace(/:/g, '');
   const numericValues = hours.map((item) => distributionValue(item, metric));
   const max = Math.max(1, ...numericValues.map((value) => value ?? 0));
-  const total = numericValues.reduce<number>((sum, value) => sum + (value ?? 0), 0);
+  const totalPV = hours.reduce((sum, item) => sum + item.pageViews, 0);
   const peak = hours.reduce<(typeof hours)[number] | undefined>(
     (best, item) => ((distributionValue(item, metric) ?? 0) > (best ? (distributionValue(best, metric) ?? 0) : 0) ? item : best),
     undefined,
@@ -201,13 +198,20 @@ export function AnalyticsHours({
   if (currentSegment.length) segments.push(currentSegment);
 
   const bands = TIME_BANDS.map((band) => {
-    const sum = hours
-      .filter((item) => item.hour >= band.start && item.hour <= band.end)
-      .reduce((acc, item) => acc + (distributionValue(item, metric) ?? 0), 0);
-    const share = total > 0 ? Math.round((sum / total) * 100) : 0;
-    return { ...band, sum, share };
+    const rows = hours.filter(item => item.hour >= band.start && item.hour <= band.end);
+    if (metric === 'pv') {
+      const views = rows.reduce((sum, item) => sum + item.pageViews, 0);
+      const share = totalPV ? Math.round(views / totalPV * 100) : 0;
+      return { ...band, labelValue: number.format(views), ratio: share, detail: totalPV ? `${share}%` : '—', value: views };
+    }
+    // The same browser can appear in several hours. Only the highest hourly count is comparable.
+    const complete = rows.length === band.end - band.start + 1 &&
+      rows.every(item => item.uniqueVisitors != null && item.uvComplete === true);
+    const highest = Math.max(0, ...rows.map(item => item.uniqueVisitors ?? 0));
+    const labelValue = uvValue(highest || complete ? highest : null, complete);
+    return { ...band, labelValue, ratio: highest / max * 100, detail: 'UV', value: highest };
   });
-  const topBandKey = total > 0 ? bands.reduce((best, item) => (item.sum > best.sum ? item : best), bands[0]).key : null;
+  const topBandValue = Math.max(...bands.map(item => item.value));
 
   const selectHourAt = (clientX: number, el: HTMLDivElement) => {
     const rect = el.getBoundingClientRect();
@@ -378,9 +382,10 @@ export function AnalyticsHours({
         )}
       </div>
 
+      {metric === 'uv' && <p className="mt-2 text-xs leading-5 text-ink-secondary">各时段显示单小时 UV 峰值，≥ 表示覆盖不全。</p>}
       <div className="mt-2.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4" aria-label="全天四时段分布">
         {bands.map((band) => {
-          const isTop = topBandKey === band.key;
+          const isTop = topBandValue > 0 && band.value === topBandValue;
           return (
             <div
               key={band.key}
@@ -394,18 +399,18 @@ export function AnalyticsHours({
                 <span className={isTop ? 'font-semibold text-ink' : 'text-ink-secondary'}>
                   {band.label}
                 </span>
-                <span className="font-mono tabular-nums text-ink-tertiary">{total > 0 ? `${band.share}%` : '—'}</span>
+                <span className="font-mono tabular-nums text-ink-tertiary">{band.detail}</span>
               </div>
               <div className="mt-0.5 flex items-baseline justify-between gap-1">
                 <span className="font-mono text-xs font-semibold tabular-nums text-ink">
-                  {number.format(band.sum)}
+                  {band.labelValue}
                 </span>
                 <span className="font-mono text-[9px] text-ink-tertiary">{band.range}</span>
               </div>
               <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-ink/10">
                 <div
                   className={`h-full rounded-full ${isTop ? 'bg-ink' : 'bg-ink/35'}`}
-                  style={{ width: `${total > 0 ? Math.max(band.share, band.sum > 0 ? 4 : 0) : 0}%` }}
+                  style={{ width: `${band.ratio}%` }}
                 />
               </div>
             </div>

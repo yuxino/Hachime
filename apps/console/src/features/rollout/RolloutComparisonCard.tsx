@@ -73,7 +73,7 @@ export function RolloutComparisonCard({
 }) {
   useLocale();
   const tableId = useId();
-  const [showEngagement, setShowEngagement] = useState(false);
+  const [showEngagement, setShowEngagement] = useState(true);
   const range = initialData?.range ?? utcRangeForDays(7);
   // Omitting either version would aggregate older cohorts into today's comparison.
   const paired = Boolean(project) && stableVersion != null && candidateVersion != null &&

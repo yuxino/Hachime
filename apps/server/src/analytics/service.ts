@@ -1,3 +1,4 @@
+import { readAttribution, type AttributionQuery } from './attribution';
 import { readVisitor, type VisitorQuery } from './visitor';
 import { readBrowserDirectory, type BrowserDirectoryQuery } from './browser-directory';
 import { createHash } from 'node:crypto';
@@ -155,7 +156,7 @@ VALUES (?, ?, ?, ?, ?, 1) ON DUPLICATE KEY UPDATE \`pageViews\` = \`pageViews\` 
           path,
           referrerHost: referrer,
           device: dimensions.device,
-          isEntry: event ? event.sequence === 1 : true,
+          isEntry: event?.sequence === 1,
           isPageview: true,
           meta: telemetryMeta,
         });
@@ -210,6 +211,12 @@ VALUES (?, ?, ?, ?, ?, 1) ON DUPLICATE KEY UPDATE \`pageViews\` = \`pageViews\` 
 
   async recordSignal(input: TelemetrySignalInput) {
     return recordTelemetrySignal(await this.database(), input);
+  }
+
+  async attribution(query: AttributionQuery) {
+    const db = await this.database();
+    const read = (manager: Pick<AnalyticsDatabase, 'query'>) => readAttribution(manager, query);
+    return db.readSnapshot ? db.readSnapshot(read) : db.transaction(read);
   }
 
   async acquisition(query: DashboardQuery, now = new Date()) {

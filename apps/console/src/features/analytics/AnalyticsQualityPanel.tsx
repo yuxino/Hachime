@@ -46,9 +46,11 @@ export function AnalyticsQualityPanel({
     return <TelemetryNotice title="体验与质量" error={query.error} mismatch={mismatch}
       schema={data?.unavailableReason === 'schema'} retry={() => void query.refetch()} />;
   }
-  const hideErrors = Boolean(filters.path || filters.device);
-  if (!hasQualitySamples(data) && (hideErrors || !data.errors.length)) {
-    return <p role="status" className="analytics-notice my-4">所选 UTC 日期内暂无体验样本。请检查项目采集设置或调整日期。</p>;
+  const errorNotice = filters.path || filters.device
+    ? '异常报告不支持按页面或设备筛选。移除这些条件后可查看项目异常。'
+    : data.errorsUnavailable ? '当前筛选条件下无法单独统计异常。' : null;
+  if (!hasQualitySamples(data) && (errorNotice || !data.errors.length)) {
+    return <p role="status" className="analytics-notice my-4">所选 UTC 日期内暂无体验样本。请检查项目采集设置或调整日期。{errorNotice}</p>;
   }
 
   return (
@@ -191,11 +193,11 @@ export function AnalyticsQualityPanel({
             <h2 className="text-sm font-semibold text-ink">前端运行时异常</h2>
             <p className="mt-0.5 text-xs text-ink-tertiary">自动去敏并按版本、灰度分组与异常指纹聚合</p>
           </div>
-          {!hideErrors && <StatusBadge tone={data.errors.length > 0 ? 'danger' : 'neutral'}>
+          {!errorNotice && <StatusBadge tone={data.errors.length > 0 ? 'danger' : 'neutral'}>
             {data.errors.length === 50 ? '前 50' : data.errors.length} 组异常
           </StatusBadge>}
         </div>
-        {hideErrors ? <p className="text-xs leading-5 text-ink-secondary">异常报告不支持按页面或设备筛选。移除这些条件后可查看项目异常。</p> : data.errors.length === 0 ? (
+        {errorNotice ? <p className="text-xs leading-5 text-ink-secondary">{errorNotice}</p> : data.errors.length === 0 ? (
           <p className="rounded-xl border border-edge/15 bg-panel px-4 py-6 text-xs text-ink-tertiary">
             所选范围内暂无异常上报。请确认项目已开启异常采集。
           </p>

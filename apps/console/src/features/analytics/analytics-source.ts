@@ -43,6 +43,12 @@ const apps = new Map([
   ['com.google.android.googlequicksearchbox', 'Google App'],
   ['com.google.android.gm', 'Gmail'],
   ['org.telegram.messenger', 'Telegram'],
+  ['com.reddit.frontpage', 'Reddit'],
+  ['com.twitter.android', 'X / Twitter'],
+  ['com.github.android', 'GitHub'],
+  ['com.tencent.mm', '微信'],
+  ['com.Slack', 'Slack'],
+  ['com.discord', 'Discord'],
 ]);
 const unknownSource = (): ReferrerDescription => ({ name: '来源未知', label: '来源未知', host: null, category: '直接 / 未知' });
 

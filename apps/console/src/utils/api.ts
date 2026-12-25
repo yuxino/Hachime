@@ -3,6 +3,7 @@ import { validLinkSourceEvidence } from '../features/analytics/analytics-source'
 import type {
   ApiResponse,
   AnalyticsAcquisitionReport,
+  AnalyticsAttributionReport,
   AnalyticsDashboard,
   AnalyticsDashboardFilters,
   AnalyticsQualityReport,
@@ -651,6 +652,39 @@ export async function getAnalyticsBrowsers(filters: BrowserDirectoryFilters, sig
       || !Array.isArray(row.recentVisit.trail) || row.recentVisit.trail.length < 1 || row.recentVisit.trail.length > 5 || row.recentVisit.totalSteps < row.recentVisit.trail.length
       || row.recentVisit.trail.some(step => !validStep(step) || step.pageUrl !== undefined && !validPageUrl(step.pageUrl) || step.title !== undefined && (typeof step.title !== 'string' || step.title.length > 180)))) {
     throw new Error('浏览器目录统计或记录格式无效，请确认服务已更新。');
+  }
+  return data;
+}
+
+export async function getAnalyticsAttribution(
+  filters: AnalyticsDashboardFilters,
+  selection: string,
+  signal?: AbortSignal,
+): Promise<AnalyticsAttributionReport> {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value) params.set(key, value);
+  });
+  // ':' is outside the custom event alphabet, so this cannot shadow a user event.
+  const packages = selection === 'download:package';
+  const event = packages ? 'download' : selection;
+  if (event) params.set('event', event);
+  if (packages) params.set('target', 'package');
+  const data = await request<AnalyticsAttributionReport>(`/analytics/attribution?${params}`, { signal });
+  const valid = (row: AnalyticsAttributionReport['totals']) =>
+    row && [row.pageViews, row.actions, row.actionVisits].every(validCount) && row.actionVisits <= row.actions;
+  const coverage = data?.coverage;
+  if (!data?.range || !data.filters || typeof data.enabled !== 'boolean' || data.event !== (event || null)
+    || data.packages !== packages || !valid(data.totals) || !coverage
+    || ![coverage.directViews, coverage.directTagged, coverage.directInApp].every(validCount)
+    || coverage.directViews > data.totals.pageViews || coverage.directTagged > coverage.directViews
+    || coverage.directInApp > coverage.directViews || typeof coverage.captureLimited !== 'boolean'
+    || typeof coverage.moreSources !== 'boolean' || !Array.isArray(data.sources) || data.sources.length > 20
+    || data.sources.some(row => !valid(row) || typeof row.referrer !== 'string' || !row.referrer
+      || row.actions > data.totals.actions || row.pageViews > data.totals.pageViews || row.actionVisits > data.totals.actionVisits)
+    || !Array.isArray(data.eventNames) || data.eventNames.length > 30
+    || data.eventNames.some(name => typeof name !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,49}$/u.test(name))) {
+    throw new Error('来源与操作数据无效，请刷新后重试。');
   }
   return data;
 }

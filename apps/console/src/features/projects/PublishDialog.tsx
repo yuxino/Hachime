@@ -10,7 +10,7 @@ import { FolderSize, PublishDialogFiles } from './PublishDialogFiles';
 import { PublishDialogResult, PublishDialogTarget } from './PublishDialogTarget';
 import { ArtifactMismatch, confirmRelease, deployFolder, prepareFolder, UnconfirmedRelease, type UploadFolder } from './browser-deploy';
 
-const cliVersion = '0.2.3';
+const cliVersion = '0.2.4';
 const archive = `hachime-${cliVersion}.tgz`;
 const cli = 'node ./.hachime-cli/node_modules/hachime/dist/cli.js';
 

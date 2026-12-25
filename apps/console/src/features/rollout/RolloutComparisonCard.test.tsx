@@ -48,6 +48,8 @@ it('shows the UTC observation window and counts per 100 PV, including repeated e
   expect(table.getByRole('row', { name: /浏览量/ }).textContent).toContain('250');
   expect(table.getByRole('row', { name: /每 100 PV/ }).textContent).toContain('180');
   expect(table.getByRole('row', { name: /每 100 PV/ }).textContent).not.toContain('%');
+  expect(table.getByRole('row', { name: /参与度样本/ }).textContent).toContain('65');
+  fireEvent.click(screen.getByRole('button', { name: '参与度详情', expanded: true }));
   expect(table.queryByRole('row', { name: /参与度样本/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '参与度详情', expanded: false }));
   expect(table.getByRole('row', { name: /参与度样本/ }).textContent).toContain('65');
