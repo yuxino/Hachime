@@ -24,9 +24,8 @@ function eventLabel(value: string) {
   return value;
 }
 
-const title = '哪些来源带来了操作？';
-
 export function AnalyticsAttribution({ filters }: { filters: AnalyticsDashboardFilters }) {
+  const title = '哪些来源带来了操作？';
   const [selection, setSelection] = useState('');
   const query = useQuery({
     queryKey: ['analytics-attribution', filters, selection],
