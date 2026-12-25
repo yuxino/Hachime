@@ -26,13 +26,22 @@ export type AnalyticsAppContainer =
   | 'discord'
   | 'none';
 
+// Use one bounded UA policy for both traffic and in-app counts. A social
+// preview crawler can advertise the same product tokens as the app.
+export function isAnalyticsBot(userAgent: string): boolean {
+  const ua = userAgent.slice(0, 1024);
+  return /bot\b|crawler|spider|headless|slurp|bingpreview|facebookexternalhit|\bGoogleOther(?:-Image|-Video)?\b|\bGoogle-InspectionTool\b|\bGoogle-Read-Aloud\b|\bGoogle-Extended\b|\bGoogle-Safety\b|\bMediapartners-Google\b|\bFeedFetcher-Google\b|\bAPIs-Google\b|\bChatGPT-User\b|\bClaude-User\b|\banthropic-ai\b|\bmeta-externalagent\b|\bmeta-externalfetcher\b|\bChrome-Lighthouse\b/i.test(ua);
+}
+
 export function classifyAnalyticsAppContainer(userAgent: string): AnalyticsAppContainer {
   const ua = userAgent.slice(0, 1024);
+  if (isAnalyticsBot(ua)) return 'none';
   if (/MicroMessenger\//i.test(ua)) return 'wechat';
-  if (/\bxhs(?:app)?\b|discover\/\d|Xiaohongshu/i.test(ua)) return 'xiaohongshu';
+  if (/\bxhs(?:app)?\b|Xiaohongshu/i.test(ua)) return 'xiaohongshu';
   if (/Weibo/i.test(ua)) return 'weibo';
-  if (/BytedanceWebview|Aweme|NewsArticle|ByteLocale/i.test(ua)) return 'douyin';
-  if (/\bQQ\/\d|MQQBrowser/i.test(ua)) return 'qq';
+  // A shared WebView, locale marker or standalone browser cannot identify its host app.
+  if (/\bAweme\b/i.test(ua)) return 'douyin';
+  if (/\bQQ\/\d/i.test(ua)) return 'qq';
   if (/Lark|Feishu/i.test(ua)) return 'feishu';
   if (/DingTalk/i.test(ua)) return 'dingtalk';
   if (/ZhihuHybrid|osee2unifiedRelease/i.test(ua)) return 'zhihu';

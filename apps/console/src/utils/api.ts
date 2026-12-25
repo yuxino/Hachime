@@ -686,6 +686,21 @@ export async function getAnalyticsAttribution(
     || data.eventNames.some(name => typeof name !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,49}$/u.test(name))) {
     throw new Error('来源与操作数据无效，请刷新后重试。');
   }
+  // Earlier servers omit the whole extension. Partial data must not look like measured zeros.
+  const evidence = data.evidence;
+  if (evidence !== undefined && (!evidence
+    || ![evidence.unknownActions, evidence.taggedActions, evidence.inAppActions].every(validCount)
+    || evidence.unknownActions > data.totals.actions || evidence.taggedActions > evidence.unknownActions
+    || evidence.inAppActions > evidence.unknownActions || typeof evidence.moreChannels !== 'boolean'
+    || !Array.isArray(evidence.channels) || evidence.channels.length > 10
+    || evidence.channels.some(row => !valid(row) || typeof row.source !== 'string'
+      || !/^[\p{L}\p{N}][\p{L}\p{N}._-]{0,63}$/u.test(row.source) || /^\d+(?:\.\d+){3}$/.test(row.source)
+      || row.actionVisits > data.totals.actionVisits)
+    || new Set(evidence.channels.map(row => row.source)).size !== evidence.channels.length
+    || evidence.channels.reduce((sum, row) => sum + row.actions, 0) > data.totals.actions
+    || evidence.channels.reduce((sum, row) => sum + row.pageViews, 0) > data.totals.pageViews)) {
+    throw new Error('来源与操作数据无效，请刷新后重试。');
+  }
   return data;
 }
 

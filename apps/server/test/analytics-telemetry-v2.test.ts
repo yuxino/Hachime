@@ -4,7 +4,7 @@ import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../src/config/database', () => ({ ensureDataSourceInitialized: vi.fn() }));
 vi.mock('../src/config/env', () => ({ getEnvironment: () => ({ analyticsEnabled: true, releaseRootDomain: 'sites.example' }) }));
-import { classifyAnalyticsAppContainer } from '../src/analytics/enrichment';
+import { classifyAnalyticsAgent, classifyAnalyticsAppContainer } from '../src/analytics/enrichment';
 import { createAnalyticsRouter } from '../src/analytics/routes';
 import { normalizeAnalyticsAppReferrer } from '../src/analytics/source';
 import {
@@ -69,11 +69,28 @@ describe('Telemetry v2 normalizers and privacy guardrails', () => {
     expect(normalizeAnalyticsReferrerUrl('http://192.168.1.2/admin', 'site.example')).toBeNull();
   });
 
+  it.each([
+    'TelegramBot (like TwitterBot)', 'Discordbot/2.0', 'MicroMessenger/8.0 HeadlessChrome/126',
+    'Lark/7.12.0 Google-InspectionTool', 'QQ/8.9 Slack/4.0 Chrome-Lighthouse',
+  ])('never attributes identified automation to a social app: %s', ua => {
+    expect(classifyAnalyticsAgent(ua)).toMatchObject({ device: 'bot', browser: 'bot' });
+    expect(classifyAnalyticsAppContainer(ua)).toBe('none');
+  });
+
+  it.each(['BytedanceWebview/d8a21c6', 'ByteLocale/en', 'NewsArticle/9', 'MQQBrowser/12', 'discover/5'])(
+    'does not infer a specific app from an ambiguous token: %s', token => {
+      expect(classifyAnalyticsAppContainer('Mozilla/5.0 (Linux; Android) ' + token)).toBe('none');
+    },
+  );
+
   it('classifies common in-app WebView containers accurately', () => {
     expect(classifyAnalyticsAppContainer('Mozilla/5.0 (iPhone) MicroMessenger/8.0.47 NetType/WIFI')).toBe('wechat');
     expect(classifyAnalyticsAppContainer('Mozilla/5.0 (iPhone) Xiaohongshu/8.12')).toBe('xiaohongshu');
     expect(classifyAnalyticsAppContainer('Mozilla/5.0 (Linux; Android 14) Weibo (iPhone)')).toBe('weibo');
-    expect(classifyAnalyticsAppContainer('Mozilla/5.0 (iPhone) BytedanceWebview/d8a21c6')).toBe('douyin');
+    expect(classifyAnalyticsAppContainer('Mozilla/5.0 (iPhone) BytedanceWebview/d8a21c6 Aweme/31')).toBe('douyin');
+    expect(classifyAnalyticsAppContainer('Mozilla/5.0 MQQBrowser/12 QQ/8.9')).toBe('qq');
+    expect(classifyAnalyticsAppContainer('Telegram/10.2')).toBe('telegram');
+    expect(classifyAnalyticsAppContainer('Discord/200')).toBe('discord');
     expect(classifyAnalyticsAppContainer('Mozilla/5.0 (Macintosh) Lark/7.12.0')).toBe('feishu');
     expect(classifyAnalyticsAppContainer('Mozilla/5.0 (Windows NT 10.0) Chrome/126.0 Safari/537.36')).toBe('none');
   });
@@ -365,6 +382,20 @@ describe('Telemetry v2 HTTP routes, reports and additive migration', () => {
       engagement: { activeDurationMs: 8000, maxScrollDepth: 75, bounced: false },
       vitals: { lcp: 1200, cls: 0.02 },
     });
+
+    // Preserve automated traffic and its link metadata without claiming an app open.
+    await request(app)
+      .post('/api/v1/analytics/collect')
+      .set('Host', 'demo.example')
+      .set('Origin', 'http://demo.example')
+      .set('User-Agent', 'Discordbot/2.0 MicroMessenger/8.0')
+      .send({ path: '/docs', releaseVersion: 12, utm: { source: 'newsletter' } })
+      .expect(204);
+    const bot = record.mock.calls[1];
+    expect(bot[4]).toMatchObject({ device: 'bot', browser: 'bot' });
+    expect(bot[4]).not.toHaveProperty('appContainer');
+    expect(bot[7]).toMatchObject({ appContainer: 'none', utm: { source: 'newsletter' } });
+    expect(JSON.stringify(bot)).not.toContain('Discordbot');
 
     // Rejects unauthenticated report reads
     await request(app).get('/api/v1/analytics/acquisition').expect(401);

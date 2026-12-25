@@ -80,6 +80,8 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
   }
   const toolbarRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const geographyRef = useRef<HTMLElement>(null);
+  const focusNetworkLocations = useRef(false);
   useEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar) return;
@@ -132,6 +134,7 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
   const matchesScope = report != null && dashboardMatchesFilters(report, filters);
   const showingPreviousScope = report != null && (query.isPlaceholderData || !matchesScope);
   const distributionStale = Boolean(data && (query.isPlaceholderData || !dashboardMatchesFilters(data, filters) || (data.breakdownMetric ?? 'pv') !== metric));
+  const pendingNetworkLocations = filters.operator === 'unknown' && distributionStale;
   const renderedFilters = distributionStale && data ? data.filters : filters;
   const renderedBreakdownMetric = data?.breakdownMetric ?? 'pv';
   const distributionProps = {
@@ -222,6 +225,26 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
       updateFilters(key === 'today' ? { from: today, to: today } : key === 'yesterday' ? { from: yesterday, to: yesterday } : recentRange(Number(key)));
       setCustomOpen(false);
     }
+  }
+  function scrollToLocations() {
+    // Applying the filter adds a row to the sticky toolbar. Measure the new
+    // height before scrolling, without waiting for the next ResizeObserver tick.
+    const toolbar = toolbarRef.current;
+    if (toolbar) toolbar.parentElement?.style.setProperty('--analytics-toolbar-height', `${toolbar.getBoundingClientRect().height}px`);
+    geographyRef.current?.focus({ preventScroll: true });
+    geographyRef.current?.scrollIntoView?.({ behavior: 'instant', block: 'start' });
+  }
+  useLayoutEffect(() => {
+    // Wait for the temporary previous-scope notice above the charts to leave.
+    if (!focusNetworkLocations.current || (pendingNetworkLocations && query.isFetching)) return;
+    focusNetworkLocations.current = false;
+    if (filters.operator === 'unknown') scrollToLocations();
+  }, [filters.operator, geoTab, pendingNetworkLocations, query.isFetching]);
+  function showNetworkLocations() {
+    const geoView = !filters.country ? 'country' : !filters.region ? 'region' : 'city';
+    if (filters.operator === 'unknown' && geoTab === geoView) return scrollToLocations();
+    focusNetworkLocations.current = true;
+    updateFilters({ operator: 'unknown' }, { geoView });
   }
   function jumpToSources() {
     const target = document.getElementById('analytics-more');
@@ -370,7 +393,7 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
                     {data ? (
                       <section aria-label="核心分布" className="grid grid-cols-1 gap-3.5 py-2 lg:grid-cols-2">
                         <div className="min-w-0 rounded-xl border border-edge/10 bg-panel p-3.5 shadow-[var(--card-shadow)]">
-                          <section aria-label="访问地区">
+                          <section aria-label="访问地区" ref={geographyRef} tabIndex={-1} className="scroll-mt-3 lg:scroll-mt-[calc(var(--analytics-toolbar-height,120px)+16px)]">
                             <AnalyticsBreakdown
                               key={geoTab}
                               title={DIMENSION_LABELS[geoTab]}
@@ -378,7 +401,9 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
                               headerExtra={<DimensionTabs label="地理维度" value={geoTab} onChange={(geoView) => updateFilters({}, { geoView })} items={[['country', '国家'], ['region', '省/州'], ['city', '城市']]} />}
                               dimension={geoTab}
                               country={renderedFilters.country}
-                              rows={geoTab === 'country' ? data.breakdowns.countries : geoTab === 'region' ? data.breakdowns.regions : data.breakdowns.cities}
+                              description={filters.operator === 'unknown' && !distributionStale ? '仅显示未识别网络组织的访问。地区由 IP 推测。' : undefined}
+                              rows={pendingNetworkLocations ? [] : geoTab === 'country' ? data.breakdowns.countries : geoTab === 'region' ? data.breakdowns.regions : data.breakdowns.cities}
+                              emptyMessage={pendingNetworkLocations ? query.isFetching ? '正在读取地区分布…' : '地区分布与当前筛选不一致，请刷新。' : undefined}
                               {...distributionProps}
                               selected={renderedFilters[geoTab]}
                               onSelect={chooseDimension}
@@ -432,7 +457,30 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
                       {data ? <>
                         <section id="analytics-distributions" aria-label="网络组织与覆盖" className="analytics-section">
                           {distributionStale && <p role="status" className="analytics-notice">正在同步分布，目前显示 {renderedBreakdownMetric.toUpperCase()} 的上一次结果。</p>}
-                          <AnalyticsBreakdown title="网络组织" help="IP 所属的 ASN 组织可能为运营商、企业或云服务商，不一定是实际接入运营商。" dimension="operator" rows={data.breakdowns.operators} {...distributionProps} selected={renderedFilters.operator} onSelect={chooseDimension} disabled={distributionStale} limit={6}>{(!data.network.configured || !data.network.available) && <p className="mb-2 text-xs leading-5 text-ink/55">{!data.network.configured ? 'IP 查询未配置 · 网络组织未知' : 'IP 查询暂不可用'}</p>}</AnalyticsBreakdown>
+                          <AnalyticsBreakdown
+                            title="网络组织"
+                            help="按 IP 查询到的运营商或机构，可能是企业、云服务商或代理网络。"
+                            dimension="operator"
+                            rows={data.breakdowns.operators}
+                            {...distributionProps}
+                            selected={renderedFilters.operator}
+                            onSelect={chooseDimension}
+                            disabled={distributionStale}
+                            limit={6}
+                            description={data.breakdowns.operators.some(row => row.value === 'unknown') && (
+                              <span className="flex flex-wrap items-center gap-x-3">
+                                <span>“未识别组织”表示没有记录 IP 对应的运营商或机构。地区和访问来源单独统计。</span>
+                                <button type="button" disabled={distributionStale} onClick={showNetworkLocations}
+                                  className="analytics-text-action underline underline-offset-4 disabled:cursor-wait">
+                                  查看地区分布
+                                </button>
+                              </span>
+                            )}
+                          >
+                            {(!data.network.configured || !data.network.available) && (
+                              <p className="mb-2 text-xs leading-5 text-ink/55">{!data.network.configured ? 'IP 查询未配置 · 网络组织未知' : 'IP 查询暂不可用'}</p>
+                            )}
+                          </AnalyticsBreakdown>
                         </section>
                         <DataQuality data={data} />
                       </> : null}
@@ -465,7 +513,7 @@ function ProjectBehavior({ filters, projects }: Pick<React.ComponentProps<typeof
 
 function Metric({ label, value, suffix, prefix, delta, detail, children }: { label: React.ReactNode; value: string; suffix?: string; prefix?: string; delta?: string; detail?: string; children?: React.ReactNode }) {
   return <div className="analytics-metric">
-    <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-ink/55">
+    <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-ink/55">
       <span className="inline-flex items-center gap-1">{label}{children && <HelpTip label={`${typeof label === 'string' ? label : '访客数'}说明`}>{children}</HelpTip>}</span>
       {delta ? <span className="rounded bg-ink/[0.05] px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-ink-secondary">{delta}</span> : null}
     </div>

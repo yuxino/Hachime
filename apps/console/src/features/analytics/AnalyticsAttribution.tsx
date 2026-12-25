@@ -89,9 +89,36 @@ export function AnalyticsAttribution({ filters }: { filters: AnalyticsDashboardF
               {data.coverage.moreSources && <p>仅列操作次数前 20 的来源，合计包含全部来源。</p>}
               {data.packages && <p>按链接后缀识别 DMG、EXE、MSI、PKG、APK、DEB、RPM、AppImage 和 ZIP。点击不代表完成安装。</p>}
               {data.coverage.directViews > 0 && <p>
-                {`来源未知的 ${number.format(data.coverage.directViews)} PV 中，${number.format(data.coverage.directTagged)} 次带 UTM，${number.format(data.coverage.directInApp)} 次在应用内打开。两者可能重叠。`}
+                {`来源未知的 ${number.format(data.coverage.directViews)} PV 中，${number.format(data.coverage.directTagged)} 次带渠道标记，${number.format(data.coverage.directInApp)} 次识别到应用环境。`}
               </p>}
+              {data.evidence && data.evidence.unknownActions > 0 && <p>
+                {`来源未知的 ${number.format(data.evidence.unknownActions)} 次操作中，${number.format(data.evidence.taggedActions)} 次带渠道标记，${number.format(data.evidence.inAppActions)} 次识别到应用环境。`}
+              </p>}
+              {(data.coverage.directViews > 0 || !!data.evidence?.unknownActions) &&
+                <p>两类线索可能重叠，无法确认引流网站。</p>}
             </div>
+            {data.evidence && data.evidence.channels.length > 0 && <>
+              <table className="mt-5 w-full table-fixed text-right text-xs text-ink sm:text-sm">
+                <caption className="pb-2 text-left text-sm font-semibold">按渠道标记看操作</caption>
+                <thead className="text-ink-secondary">
+                  <tr className="border-b border-edge/15">
+                    <th className="w-[39%] py-2 text-left font-medium" scope="col">来源标记</th>
+                    <th className="font-medium" scope="col">明细 PV</th>
+                    <th className="font-medium" scope="col">操作次数</th>
+                    <th className="font-medium" scope="col">触发访问</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.evidence.channels.map(row =>
+                    <tr key={row.source} className="border-b border-edge/10">
+                      <th scope="row" className="py-2 text-left font-normal [overflow-wrap:anywhere]"><bdi>{row.source}</bdi></th>
+                      <Counts counts={row} total={data.totals.actions} />
+                    </tr>)}
+                </tbody>
+              </table>
+              <p className="mt-2 text-xs leading-5 text-ink-secondary">按链接中的 utm_source 和可识别的渠道别名分组。与上方来源表共用同一批记录。</p>
+            </>}
+            {data.evidence?.moreChannels && <p className="text-xs leading-5 text-ink-secondary">仅列出最多 10 个有效标记，部分标记未展示。</p>}
           </>}
         </>}
     </section>

@@ -350,7 +350,13 @@
   "正在同步分布，目前显示": "Updating the breakdown. Showing the previous ",
   "的上一次结果。": " results.",
   "网络组织": "Network organization",
-  "IP 所属的 ASN 组织可能为运营商、企业或云服务商，不一定是实际接入运营商。": "The ASN owner may be a carrier, company or cloud provider. It may differ from the visitor’s internet provider.",
+  "未识别组织": "Unidentified network",
+  "按 IP 查询到的运营商或机构，可能是企业、云服务商或代理网络。": "The network associated with the IP may belong to an ISP, a business, a cloud provider or a proxy.",
+  "“未识别组织”表示没有记录 IP 对应的运营商或机构。地区和访问来源单独统计。": "An unidentified network means no ISP or organization was recorded for the IP. Location and traffic source are tracked separately.",
+  "查看地区分布": "View locations",
+  "仅显示未识别网络组织的访问。地区由 IP 推测。": "Only visits with an unidentified network. Locations are estimated from IP addresses.",
+  "正在读取地区分布…": "Loading locations…",
+  "地区分布与当前筛选不一致，请刷新。": "Locations do not match these filters. Refresh to try again.",
   "IP 查询未配置 · 网络组织未知": "IP lookup not configured · Network unknown",
   "IP 查询暂不可用": "IP lookup unavailable",
   "数据覆盖": "Data coverage",
@@ -432,6 +438,6 @@
   "按参与度样本计算。跳出指只浏览一页、没有交互且前台停留不足 10 秒。": "Based on engagement samples. A bounce is one page view with no interaction and under 10 seconds in the foreground.",
   "{0}不支持按{1}筛选。请移除这些条件后查看。": "{0} does not support filtering by {1}. Remove these filters to view the report.",
   "体验报告": "Experience report",
-  "渠道归因": "Attribution",
+  "UTC 渠道日报": "The UTC acquisition report",
   "所选 UTC 日期尚未开始。北京时间每天 08:00 进入下一个统计日。": "The selected UTC dates have not started yet. The next reporting day begins at 08:00 Beijing time."
 }

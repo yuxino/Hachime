@@ -15,6 +15,13 @@
   "触发访问按项目和会话去重。同一次访问可有多个来源，各行不能相加。": "Visits count once per project and session. A visit may appear under several sources, so rows may not add up.",
   "仅列操作次数前 20 的来源，合计包含全部来源。": "Showing the top 20 sources by actions. Totals include all sources.",
   "按链接后缀识别 DMG、EXE、MSI、PKG、APK、DEB、RPM、AppImage 和 ZIP。点击不代表完成安装。": "Includes links ending in DMG, EXE, MSI, PKG, APK, DEB, RPM, AppImage or ZIP. Clicks do not confirm installs.",
-  "来源未知的 {0} PV 中，{1} 次带 UTM，{2} 次在应用内打开。两者可能重叠。": "Of {0} views with no known source, {1} had UTM tags and {2} opened in an app. These groups can overlap.",
-  "来源与操作数据无效，请刷新后重试。": "Invalid traffic source data. Refresh and try again."
+  "来源与操作数据无效，请刷新后重试。": "Invalid traffic source data. Refresh and try again.",
+  "来源未知的 {0} PV 中，{1} 次带渠道标记，{2} 次识别到应用环境。": "Of {0} views with no known source, {1} had campaign tags and {2} had an app signal.",
+  "来源未知的 {0} 次操作中，{1} 次带渠道标记，{2} 次识别到应用环境。": "Of {0} actions with no known source, {1} had campaign tags and {2} had an app signal.",
+  "两类线索可能重叠，无法确认引流网站。": "These clues can overlap. Neither confirms a referring site.",
+  "按渠道标记看操作": "Actions by campaign source",
+  "来源标记": "Source tag",
+  "按链接中的 utm_source 和可识别的渠道别名分组。与上方来源表共用同一批记录。": "Grouped by utm_source and recognized link aliases. These events also count in the source table above.",
+  "仅列出最多 10 个有效标记，部分标记未展示。": "Some tags are omitted. Up to 10 valid tags are shown.",
+  "应用环境由浏览器特征推断，历史日报可能包含自动访问。": "App detection uses browser signals. Historical daily counts may include bots."
 }
