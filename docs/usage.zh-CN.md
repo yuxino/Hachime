@@ -275,7 +275,13 @@ docker compose -f docker-compose.mysql.yml run --rm \
 
 迁移成功后，在运行 Hachime 的环境里设置 `ANALYTICS_ENABLED=true` 并重启服务。使用配套 MySQL 服务时，把变量加到 `deploy/docker-compose.mysql.yml` 的 `services.hachime.environment`，再在 `deploy/` 下执行 `docker compose -f docker-compose.mysql.yml up -d hachime`。开启统计后，服务启动和就绪检查会验证统计表结构。已有数据时先备份。不要只开启开关而跳过迁移。
 
-采集脚本由服务端自动注入到符合条件的已托管 HTML，不需要重新构建站点。工作台按北京时间展示数据。统计使用项目内的匿名浏览器标识，尊重 `DNT` 与 `GPC`，不会为退出者写入标识。机器人、隐私设置、存储不可用和旧 HTML 缓存都会影响数字，因此 PV/UV 适合观察趋势，不适合作为计费或安全审计依据。完整的数据口径、保留期和地区查询配置见[统计实现说明](../apps/server/docs/analytics.md)。
+Hachime 会自动把采集脚本加到符合条件的托管 HTML 中，无需重新构建站点。采集使用项目内的匿名浏览器标识，尊重 `DNT` 与 `GPC`，不会为退出者写入标识。浏览量和访客数会受机器人、隐私设置、存储限制及旧页面缓存影响，适合观察趋势。
+
+假设邮件里放了下载页链接 `/downloads?utm_source=newsletter`。有点击后，在「来源与流量」选「下载链接点击」，到「按渠道标记看操作」找 `newsletter` 这一行。一次访问可以点多次，点击也无法证明安装完成。链接转发后仍带标记，实际引流网站可能未知。来源和标记两张表可能包含同一条点击，不能相加。
+
+在「网络组织」点「查看地区分布」，可查看未识别组织的访问中哪些仍有地区记录。地区按网络出口估算，无法据此推断运营商。
+
+概览和操作明细按北京时间统计。操作明细中的应用环境统计排除已识别的机器人，PV 和操作总数仍包含自动化流量。渠道、质量和版本对比按 UTC 自然日汇总，历史日报保留当时的分类。详见[统计口径和保留期](../apps/server/docs/analytics.md)。
 
 ## 在 CI 中发布
 

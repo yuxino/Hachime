@@ -17,7 +17,6 @@ import { getAnalyticsBrowserContext, normalizeAnalyticsClientIp, enrichAnalytics
 import { analyticsPublicPages } from './public-pages';
 import { BehaviorCapacityError, emptyBehavior, emptyFunnel, parseBehaviorEvent, parseBehaviorQuery, parseFunnelQuery } from './behavior';
 import {
-  classifyAnalyticsAppContainer,
   normalizeAnalyticsColorScheme,
   normalizeAnalyticsEngagement,
   normalizeAnalyticsError,
@@ -155,7 +154,7 @@ export function createAnalyticsRouter(options: AnalyticsRouterOptions): Router {
       const referrer = analyticsAcquisitionSource(normalizeAnalyticsReferrer(req.body.referrer, req.hostname), linkSource);
       const recordedPath = normalizeAnalyticsPath(req.body.path, Object.keys(analyticsPublicPages(project)))!;
       const dimensions = await enrichAnalyticsRequest(req);
-      const appContainer = classifyAnalyticsAppContainer(req.get('user-agent') || '');
+      const appContainer = dimensions?.appContainer ?? 'none';
       if (isSignalType) {
         if (service.recordSignal) {
           await service.recordSignal({

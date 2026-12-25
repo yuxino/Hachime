@@ -77,6 +77,8 @@ function mockApi(dashboard = dashboardFixture()) {
       return Promise.resolve(response({
         enabled: true, timezone: 'Asia/Shanghai', range: scoped.range, filters, event: event ?? null, packages: target === 'package',
         totals, sources: [{ ...totals, referrer: filters.referrer || 'news.example.org' }], eventNames: ['download'],
+        evidence: { unknownActions: 0, taggedActions: 0, inAppActions: 0, moreChannels: false,
+          channels: [{ ...totals, source: 'monthly-mail' }] },
         coverage: { directViews: 0, directTagged: 0, directInApp: 0, captureLimited: false, moreSources: false },
       }));
     }
@@ -179,9 +181,12 @@ describe('analytics workspace', () => {
     expect(channels.getByText(/合并/).textContent).toContain('1 PV');
     const attribution = within(await screen.findByRole('region', { name: '哪些来源带来了操作？' }));
     expect(await attribution.findByText('news.example.org')).toBeTruthy();
+    const channelValues = () => within(attribution.getByRole('row', { name: /monthly-mail/ })).getAllByRole('cell').map(el => el.textContent);
+    expect(channelValues()).toEqual(['4', '2', '1']);
     fireEvent.click(attribution.getByRole('combobox', { name: '按操作筛选' }));
     fireEvent.click(await screen.findByRole('option', { name: '应用包与 ZIP 点击' }));
     await attribution.findByText('news.example.org');
+    expect(channelValues()).toEqual(['4', '1', '1']);
     const requests = fetch.mock.calls.filter(([url]) => url.includes('/analytics/attribution'));
     expect(requests).toHaveLength(2);
     const params = new URL(requests[1][0], 'https://qa.test').searchParams;
@@ -265,6 +270,46 @@ describe('analytics workspace', () => {
     fireEvent.click(modal.getByRole('button', { name: '返回访问记录' }));
     expect(visits.querySelector('details')?.open).toBe(true);
   });
+  it('opens the location breakdown for unidentified networks with the same scope and no visitor lookup', async () => {
+    const data = dashboardFixture();
+    data.breakdowns.operators = [{ value: 'unknown', pageViews: 65 }, { value: 'Example Network', pageViews: 35 }];
+    const requests = mockApi(data);
+    const original = requests.getMockImplementation()!;
+    requests.mockImplementation(async url => {
+      const result = await original(url);
+      if (!url.includes('/analytics/dashboard') || !url.includes('operator=unknown')) return result;
+      const payload = await result.json();
+      payload.data.breakdowns.countries = [{ value: 'CN', pageViews: 61 }, { value: 'ZZ', pageViews: 4 }];
+      return response(payload.data);
+    });
+    const dates = rangeForDays(30);
+    show(`?project=sample&referrer=github.com&from=${dates.from}&to=${dates.to}&geoView=city`);
+    await jumpToSources();
+    const networks = within(screen.getByRole('region', { name: '网络组织' }));
+    expect(networks.getByRole('button', { name: '查看相关访客：未识别组织' })).toBeTruthy();
+    expect(networks.getByText(/地区和访问来源/)).toBeTruthy();
+    // A new filter chip increases the fixed header height before the resize callback.
+    const toolbar = document.querySelector<HTMLElement>('.analytics-toolbar')!;
+    vi.spyOn(toolbar, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 900,
+      toolbar.querySelector('.analytics-active-filters') ? 96 : 50));
+    fireEvent.click(networks.getByRole('button', { name: '查看地区分布' }));
+    const geography = screen.getByRole('region', { name: '访问地区' });
+    expect(await within(geography).findByText('61')).toBeTruthy();
+    expect(within(geography).getByText('未知地区')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(geography));
+    expect(toolbar.parentElement?.style.getPropertyValue('--analytics-toolbar-height')).toBe('96px');
+    expect(Object.fromEntries(locationParams())).toMatchObject({
+      ...dates, project: 'sample', referrer: 'github.com', operator: 'unknown', geoView: 'country',
+    });
+    expect(requests.mock.calls.some(([url]) => /analytics\/(behavior|browsers|visitors)/.test(url))).toBe(false);
+    await ready('Back test');
+    expect(locationParams().has('operator')).toBe(false);
+    expect(locationParams().get('geoView')).toBe('city');
+    await ready('查看相关访客：未识别组织');
+    expect(locationParams().get('section')).toBe('visitors');
+    expect(locationParams().get('operator')).toBe('unknown');
+    expect(locationParams().get('referrer')).toBe('github.com');
+  });
   it('shows geography, client dimensions and network organizations without expansion', async () => {
     mockApi();
     show('?breakdownMetric=pv');
@@ -273,6 +318,7 @@ describe('analytics workspace', () => {
     fireEvent.click(within(screen.getByRole('group', { name: '客户端维度' })).getByRole('button', { name: '浏览器' }));
     expect(screen.getByRole('region', { name: '访问地区' })).toBe(geography);
     expect((await screen.findByRole('region', { name: '网络组织' })).closest('details')).toBeNull();
+    expect(screen.queryByRole('button', { name: '查看地区分布' })).toBeNull();
     await ready('查看相关访客：中国');
     expect(await screen.findByRole('list', { name: '日期范围内的浏览器列表' })).toBeTruthy();
     expect(locationParams().get('country')).toBe('CN');

@@ -275,12 +275,13 @@ docker compose -f docker-compose.mysql.yml run --rm \
 
 After migration succeeds, set `ANALYTICS_ENABLED=true` in the server's environment and restart. With bundled MySQL, add the variable to `services.hachime.environment` in `deploy/docker-compose.mysql.yml` and run `docker compose -f docker-compose.mysql.yml up -d hachime` from `deploy/`. Startup and readiness checks verify the analytics schema when collection is enabled. Back up existing data first, and do not enable the flag without running the migration.
 
-When collection is enabled, Hachime adds the collector to eligible hosted HTML automatically. You do not need to rebuild
-the sites. The dashboard displays dates in `Asia/Shanghai`. It uses anonymous browser identifiers scoped to the site,
-respects `DNT` and `GPC`, and does not write identifiers for visitors who opt out. Bots, privacy settings, storage failures
-and cached HTML affect the numbers, so page views and unique visitors are useful for observing trends, not for billing or
-security auditing. For definitions, retention and optional geography lookups, see the
-[analytics implementation notes](../apps/server/docs/analytics.md).
+Hachime adds the collector to eligible hosted HTML automatically. No site rebuild is needed. The collector uses site-scoped browser identifiers, respects `DNT` and `GPC`, and skips identifiers for visitors who opt out. Use page views and unique visitors to track trends. Bots, privacy settings, storage restrictions and cached HTML can affect both counts.
+
+Link to `/downloads?utm_source=newsletter` in an email. Once you have clicks, select **Download link clicks** in **Traffic sources**. Look for `newsletter` under **Actions by campaign source**. One visit can generate several clicks, and a click cannot confirm installation. People can forward a tagged link, so the referring site may still be unknown. The source and tag tables can count the same click. Keep their totals separate.
+
+Under **Network organization**, choose **View locations** to see which visits with an unidentified network still have location data. IP locations estimate where traffic exits a network. They cannot identify the visitor’s ISP.
+
+The overview and action details use Beijing time. In-app counts in action details exclude identified bots. Page view and action totals still include automated traffic. Acquisition, quality and release comparisons use UTC days. Historical daily reports retain their original classifications. See the [analytics implementation notes](../apps/server/docs/analytics.md) for definitions and retention.
 
 ## Deploy from CI
 

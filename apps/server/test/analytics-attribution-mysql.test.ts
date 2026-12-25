@@ -90,6 +90,19 @@ describe.skipIf(!enabled)('MySQL 8 event attribution', () => {
       (project,eventHash,day,utmContent,appContainer) VALUES ('docs','a1',?,'hero','wechat')`), [day]);
     await connection.query(isolate(`UPDATE analytics_events SET sourceEvidence='log_candidate',
       sourceParam='ref', sourceValue='producthunt.com' WHERE project='docs' AND eventHash='a2'`));
+    // An app's crawler can look like its embedded browser. Keep its event but
+    // don't present the historical UA label as evidence of an in-app open.
+    await connection.query(isolate(`UPDATE analytics_events SET browser='bot' WHERE project='demo'`));
+    await connection.query(isolate(`INSERT INTO analytics_event_enrichment
+      (project,eventHash,day,utmSource,utmTerm,appContainer) VALUES
+      ('docs','a2',?,'newsletter','','wechat'), ('docs','a3',?,'newsletter','','none'),
+      ('docs','a4',?,'newsletter','','none'), ('docs','a5',?,'partner','','none'),
+      ('docs','b1',?,'','topic','none'), ('demo','a1',?,'','','telegram'),
+      ('demo','a2',?,'','','telegram'), ('files','d1',?,'release','','none'),
+      ('files','d2',?,'manual','','none'), ('docs','late1',?,'too-late','','none')`), Array(10).fill(day));
+    await connection.query(isolate(`INSERT INTO analytics_event_enrichment
+      (project,eventHash,day,utmSource) VALUES ?`), [Array.from({ length: 12 }, (_, i) =>
+        ['many', 'v' + (i + 1), day, i ? 'test-' + i : 'old/path'])]);
     await connection.query(isolate(`INSERT INTO analytics_event_budgets
       (project,day,limited,firstEventAt) VALUES ('demo',?,1,?), ('docs','2026-12-22',1,?)`), [day, start, start - 86_400_000]);
   });
@@ -111,7 +124,27 @@ describe.skipIf(!enabled)('MySQL 8 event attribution', () => {
     ]);
     expect(result.eventNames).toEqual([copy, 'publish']);
     expect(result.coverage).toEqual({
-      directViews: 3, directTagged: 1, directInApp: 1, captureLimited: true, moreSources: false,
+      directViews: 3, directTagged: 2, directInApp: 1, captureLimited: true, moreSources: false,
+    });
+  });
+
+  it('groups labels at event time independently of referral, excludes known bots from app hints and keeps unlabeled actions', async () => {
+    const result = await report();
+    expect(result.evidence).toEqual({
+      unknownActions: 3, taggedActions: 2, inAppActions: 1, moreChannels: false,
+      channels: [
+        { source: 'newsletter', pageViews: 1, actions: 2, actionVisits: 1 },
+        { source: 'partner', pageViews: 0, actions: 1, actionVisits: 1 },
+      ],
+    });
+    expect((await report({ referrer: 'direct', project: 'docs' })).evidence.channels).toEqual([
+      { source: 'newsletter', pageViews: 0, actions: 2, actionVisits: 1 },
+    ]);
+    expect((await report({ event: 'absent' })).evidence.channels).toEqual([
+      { source: 'newsletter', pageViews: 1, actions: 0, actionVisits: 0 },
+    ]);
+    expect((await report({ project: 'demo' })).evidence).toEqual({
+      unknownActions: 1, taggedActions: 0, inAppActions: 0, channels: [], moreChannels: false,
     });
   });
 
@@ -134,6 +167,7 @@ describe.skipIf(!enabled)('MySQL 8 event attribution', () => {
     expect((await report(scope)).totals.actions).toBe(2);
     const data = await report({ ...scope, target: 'package' });
     expect(data.totals).toEqual({ pageViews: 0, actions: 1, actionVisits: 1 });
+    expect(data.evidence.channels).toEqual([{ source: 'release', pageViews: 0, actions: 1, actionVisits: 1 }]);
     expect(JSON.stringify(data)).not.toContain('client.DMG');
   });
 
@@ -142,5 +176,8 @@ describe.skipIf(!enabled)('MySQL 8 event attribution', () => {
     expect(result.sources).toHaveLength(20);
     expect(result.totals.pageViews).toBe(21);
     expect(result.coverage.moreSources).toBe(true);
+    expect(result.evidence.channels).toHaveLength(10);
+    expect(result.evidence.moreChannels).toBe(true);
+    expect(JSON.stringify(result)).not.toContain('old/path');
   });
 });

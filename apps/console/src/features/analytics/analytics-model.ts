@@ -151,6 +151,7 @@ export function dimensionValue(dimension: AnalyticsDimension, value: string, cou
   if (dimension === 'city' && value !== 'unknown' && value !== 'other') return locale() === 'en' ? value : chineseCity(value, country);
   if (value === '/:other') return '其他页面 / 合并记录';
   if (value === 'ZZ' && dimension === 'country') return '未知地区';
+  if (dimension === 'operator' && value === 'unknown') return '未识别组织';
   if (names[value] && (['unknown', 'other'].includes(value) || ['device', 'browser', 'os', 'referrer'].includes(dimension))) return names[value];
   if (dimension === 'region') {
     const normalized = /^CN-\d{2}$/.test(value) && numericRegions[value.slice(3)] ? `CN-${numericRegions[value.slice(3)]}` : value;

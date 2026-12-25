@@ -404,6 +404,13 @@ export interface AnalyticsAttributionReport {
   eventNames: string[];
   totals: AttributionCounts;
   sources: (AttributionCounts & { referrer: string })[];
+  evidence?: {
+    unknownActions: number;
+    taggedActions: number;
+    inAppActions: number;
+    channels: (AttributionCounts & { source: string })[];
+    moreChannels: boolean;
+  };
   coverage: {
     directViews: number;
     directTagged: number;

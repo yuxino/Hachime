@@ -5,7 +5,7 @@ import { createIpLocationLookup, type IpLocationOptions, type AnalyticsGeoDetail
 export { normalizeAnalyticsClientIp } from './client-ip';
 export type { AnalyticsGeoDetails, AnalyticsGeoStatus } from './ip-location';
 
-import { classifyAnalyticsAppContainer, type AnalyticsAppContainer } from './telemetry';
+import { classifyAnalyticsAppContainer, isAnalyticsBot, type AnalyticsAppContainer } from './telemetry';
 export { classifyAnalyticsAppContainer, type AnalyticsAppContainer };
 
 export type AnalyticsEnrichment = GeoProvenance & {
@@ -22,7 +22,7 @@ function header(req: AnalyticsRequest, key: string, limit: number): string {
 
 export function classifyAnalyticsAgent(userAgent: string): Pick<AnalyticsEnrichment, 'device' | 'browser' | 'os'> {
   const ua = userAgent.slice(0, 1024);
-  const bot = /bot\b|crawler|spider|headless|slurp|bingpreview|facebookexternalhit|\bGoogleOther(?:-Image|-Video)?\b|\bGoogle-InspectionTool\b|\bGoogle-Read-Aloud\b|\bGoogle-Extended\b|\bGoogle-Safety\b|\bMediapartners-Google\b|\bFeedFetcher-Google\b|\bAPIs-Google\b|\bChatGPT-User\b|\bClaude-User\b|\banthropic-ai\b|\bmeta-externalagent\b|\bmeta-externalfetcher\b|\bChrome-Lighthouse\b/i.test(ua);
+  const bot = isAnalyticsBot(ua);
   const os = /Android/i.test(ua) ? 'android'
     : /iPhone|iPad|iPod/i.test(ua) ? 'ios'
       : /CrOS/i.test(ua) ? 'chromeos'

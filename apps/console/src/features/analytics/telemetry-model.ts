@@ -13,7 +13,7 @@ export function telemetryScopeNotice(kind: 'quality' | 'acquisition', filters: A
   const supported = quality ? ['project', 'path', 'device'] : ['project', 'referrer'];
   const unsupported = FILTER_KEYS.filter(key => filters[key] && !supported.includes(key));
   if (unsupported.length) {
-    return `${quality ? '体验报告' : '渠道归因'}不支持按${unsupported.map(key => DIMENSION_LABELS[key]).join('、')}筛选。请移除这些条件后查看。`;
+    return `${quality ? '体验报告' : 'UTC 渠道日报'}不支持按${unsupported.map(key => DIMENSION_LABELS[key]).join('、')}筛选。请移除这些条件后查看。`;
   }
   if (filters.from > utcRangeForDays(1).to) return '所选 UTC 日期尚未开始。北京时间每天 08:00 进入下一个统计日。';
   return null;

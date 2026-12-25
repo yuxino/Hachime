@@ -100,6 +100,7 @@ export function AnalyticsAcquisitionPanel({
       </div>
       <p className="text-xs leading-5 text-ink-secondary">
         各项可能重叠。缺少 HTTP 来源时，仍可能有推广标记或 App 信息。{' '}
+        {subTab === 'apps' ? '应用环境由浏览器特征推断，历史日报可能包含自动访问。' : null}
         {subTab === 'urls' && sources.length > 0 && onSelectReferrer ? '查看访客按来源域名筛选，不限具体路径。' : null}{' '}
         {subTab === 'utm' || subTab === 'urls' ? '明细最多展示浏览量前 50 组。' : null}
       </p>
