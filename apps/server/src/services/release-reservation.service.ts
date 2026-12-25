@@ -32,6 +32,8 @@ export type ReserveBuildInput = {
   project: string;
   requestKey: string;
   buildInfo?: Record<string, unknown>;
+  previewOnly?: boolean;
+  expectedPreviewId?: string;
 };
 
 type ReleaseReservationServiceOptions = {
@@ -67,6 +69,7 @@ function isRetryableReservationError(error: unknown): boolean {
 
 function buildCompatibleReservationInfo(
   requestKey: string,
+  previewOnly: boolean,
   buildInfo?: Record<string, unknown>,
 ): Record<string, unknown> {
   const sanitized = { ...(buildInfo || {}) };
@@ -75,12 +78,22 @@ function buildCompatibleReservationInfo(
   delete sanitized.previewId;
   delete sanitized.legacyPreview;
   delete sanitized.activationModeSnapshot;
+  delete sanitized.previewOnly;
   return {
     ...sanitized,
+    ...(previewOnly && { previewOnly: true }),
     // Transitional mirror for workers from the previous release, which discover idempotency
     // keys only in buildInfo. The immutable column above remains authoritative.
     releaseRequestKey: requestKey,
   };
+}
+
+function checkReservationIntent(release: BuildRelease, previewOnly: boolean, expectedPreviewId?: string) {
+  if ((release.buildInfo?.previewOnly === true) !== previewOnly ||
+      (expectedPreviewId !== undefined && expectedPreviewId !== release.previewId) ||
+      (previewOnly && (release.activationModeSnapshot !== 'stage' || !isPreviewId(release.previewId)))) {
+    throw new ReleaseStateConflictError('本次发布方式与已预留的版本不一致，请核对原请求后重试。');
+  }
 }
 
 export class ReleaseReservationService {
@@ -98,7 +111,7 @@ export class ReleaseReservationService {
 
     for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
       try {
-        return await this.reserveBuildOnce(project, requestKey, input.buildInfo);
+        return await this.reserveBuildOnce({ ...input, project, requestKey });
       } catch (error) {
         if (attempt >= this.maxAttempts || !isRetryableReservationError(error)) {
           throw error;
@@ -113,11 +126,9 @@ export class ReleaseReservationService {
     throw new Error('无法完成构建版本预留');
   }
 
-  private async reserveBuildOnce(
-    project: string,
-    requestKey: string,
-    buildInfo?: Record<string, unknown>,
-  ): Promise<BuildRelease> {
+  private async reserveBuildOnce({
+    project, requestKey, buildInfo, previewOnly = false, expectedPreviewId,
+  }: ReserveBuildInput): Promise<BuildRelease> {
     const queryRunner = this.options.createQueryRunner();
     let projectLock: ProjectReleaseLock | null = null;
     let transaction: ReleaseTransaction | undefined;
@@ -145,8 +156,15 @@ export class ReleaseReservationService {
       });
 
       if (existingRelease) {
+        checkReservationIntent(existingRelease, previewOnly, expectedPreviewId);
         await queryRunner.commitTransaction();
         return existingRelease;
+      }
+
+      // A recovery request must never recreate a deleted project or build.
+      // One-off previews have always had a durable request key.
+      if (expectedPreviewId !== undefined) {
+        throw new ReleaseStateConflictError('未找到原预览版本，请核对项目和版本记录。');
       }
 
       // A previous application version stored the key only inside buildInfo. The explicit
@@ -160,6 +178,7 @@ export class ReleaseReservationService {
         (release) => release.buildInfo?.releaseRequestKey === requestKey,
       );
       if (matchingLegacyRelease) {
+        checkReservationIntent(matchingLegacyRelease, previewOnly);
         await queryRunner.query(
           'UPDATE `build_releases` SET `requestKey` = ? WHERE `id` = ? AND `requestKey` IS NULL',
           [requestKey, matchingLegacyRelease.id],
@@ -204,9 +223,9 @@ export class ReleaseReservationService {
         legacyPreview: false,
         requestKey,
         status: 'pending',
-        activationModeSnapshot,
+        activationModeSnapshot: previewOnly ? 'stage' : activationModeSnapshot,
         ...managedStorage,
-        buildInfo: buildCompatibleReservationInfo(requestKey, buildInfo),
+        buildInfo: buildCompatibleReservationInfo(requestKey, previewOnly, buildInfo),
       });
 
       const savedRelease = await repository.save(release);

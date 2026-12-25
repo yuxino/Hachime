@@ -3,7 +3,7 @@ import { isEnvironment } from '../services/project-environment.service';
 import { randomBytes } from 'node:crypto';
 import { DEFAULT_GATE_BRAND, gateCsp, renderBrandedGate } from '../services/gate-brand';
 import { getGateBrand } from '../services/gate-brand-settings';
-import { Request, Response, Router } from 'express';
+import { Request, type RequestHandler, Response, Router } from 'express';
 import axios from 'axios';
 import { isAssetLikePath, isProjectAccessPolicy, shouldServeSpaEntry } from '../config/project-runtime';
 import { buildDomainUrl, getReleaseRootDomain } from '../config/release';
@@ -31,7 +31,7 @@ import {
 } from '../services/rollout-request.service';
 import { scriptConfigService } from '../services/script-config.service';
 import { scriptLibraryService } from '../services/script-library.service';
-import { extractHostname, resolveProjectFromHost } from '../utils/project';
+import { extractHostname, isPreviewId, resolveProjectFromHost } from '../utils/project';
 import { errorResponse, successResponse } from '../utils/response';
 import { injectMetaIntoHtml, injectScriptsIntoHtml } from '../utils/html-injector';
 import {
@@ -979,19 +979,32 @@ router.get('/ci/tasks/:id/jobs/:jobId/logs', async (req, res, next) => {
   }
 });
 
-router.post('/releases/builds/reserve', async (req, res, next) => {
-  try {
-    const release = await releaseService.reserveBuild({
-      project: req.body.project,
-      requestKey: req.body.requestKey,
-      buildInfo: req.body.buildInfo,
-    });
+// A separate endpoint makes old gateways fail before accepting a preview
+// reservation. An unknown property on the normal endpoint could go live.
+router.post('/releases/builds/reserve', reserveBuild(false));
+router.post('/releases/builds/reserve-preview', reserveBuild(true));
 
-    res.json(successResponse(release, '预留构建版本成功'));
-  } catch (error) {
-    next(error);
-  }
-});
+function reserveBuild(previewOnly: boolean): RequestHandler {
+  return async (req, res, next) => {
+    try {
+      const expectedPreviewId = req.body?.expectedPreviewId;
+      if (expectedPreviewId !== undefined && (!previewOnly || !isPreviewId(expectedPreviewId))) {
+        res.status(400).json(errorResponse('请提供原预览标识。', 400));
+        return;
+      }
+      const release = await releaseService.reserveBuild({
+        project: req.body.project,
+        requestKey: req.body.requestKey,
+        buildInfo: req.body.buildInfo,
+        previewOnly,
+        expectedPreviewId,
+      });
+      res.json(successResponse(release, '预留构建版本成功'));
+    } catch (error) {
+      next(error);
+    }
+  };
+}
 
 router.post('/releases/builds/:id/upload-urls', async (req, res, next) => {
   try {
@@ -1605,10 +1618,24 @@ router.post('/releases/projects/:project/builds/rollback-previous', async (req, 
 });
 
 router.post('/releases/projects/:project/builds/:id/activate', async (req, res, next) => {
+  // Legacy clients send no body or {}. Never downgrade a malformed
+  // confirmation to an unconditional activation.
+  const hasBody = Number(req.get('content-length')) > 0 || !!req.get('transfer-encoding');
+  const body = req.body ?? {};
+  const fields = Object.keys(body);
+  const { expectedCurrentBuildId, expectedRevision } = body;
+  const validCurrent = expectedCurrentBuildId === null || (Number.isSafeInteger(expectedCurrentBuildId) && expectedCurrentBuildId > 0);
+  const validRevision = Number.isSafeInteger(expectedRevision) && expectedRevision >= 0 && expectedRevision <= 0xffff_ffff;
+  if ((hasBody && !req.is('application/json')) || Array.isArray(body) ||
+      (fields.length !== 0 && (fields.length !== 2 || !validCurrent || !validRevision))) {
+    res.status(400).json(errorResponse('请提供有效的线上构建 ID 和发布策略版本。', 400));
+    return;
+  }
   try {
     const release = await releaseService.activateBuild(
       req.params.project,
       Number(req.params.id),
+      fields.length ? { expectedCurrentBuildId, expectedRevision } : undefined,
     );
     res.json(successResponse(release, '切换当前版本成功'));
   } catch (error) {

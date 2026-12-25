@@ -59,6 +59,11 @@ type FailBuildInput = {
   buildInfo?: Record<string, unknown>;
 };
 
+type ActivationSnapshot = {
+  expectedCurrentBuildId: number | null;
+  expectedRevision: number;
+};
+
 function normalizeProject(project: string): string {
   return normalizeReleaseProject(project);
 }
@@ -90,6 +95,7 @@ function mergeBuildInfo(
   delete safeNextValue.previewId;
   delete safeNextValue.legacyPreview;
   delete safeNextValue.activationModeSnapshot;
+  delete safeNextValue.previewOnly;
   delete safeNextValue.stagedUpload;
   if (safeCurrentValue.manifestRequired === true) delete safeNextValue.manifestRequired;
 
@@ -502,8 +508,8 @@ export class ReleaseService {
     }
   }
 
-  activateBuild(project: string, id: number): Promise<BuildRelease> {
-    return this.switchBuild(project, { id });
+  activateBuild(project: string, id: number, snapshot?: ActivationSnapshot): Promise<BuildRelease> {
+    return this.switchBuild(project, { id, snapshot });
   }
 
   rollbackPrevious(project: string, expectedCurrentBuildId: number): Promise<BuildRelease> {
@@ -511,7 +517,7 @@ export class ReleaseService {
   }
 
   private async switchBuild(
-    project: string, target: { id: number } | { expectedCurrentBuildId: number },
+    project: string, target: { id: number; snapshot?: ActivationSnapshot } | { expectedCurrentBuildId: number },
   ): Promise<BuildRelease> {
     const normalizedProject = normalizeProject(project);
     await ensureDataSourceInitialized();
@@ -554,6 +560,22 @@ export class ReleaseService {
         }
         release = history[0];
       } else {
+        // Ordinary deployments can change the live build without bumping the
+        // policy revision. Check both before even an idempotent activation,
+        // which would otherwise clear a newly configured rollout.
+        if (target.snapshot) {
+          const { expectedCurrentBuildId, expectedRevision } = target.snapshot;
+          const current = await repository.find({
+            where: { project: normalizedProject, isCurrent: true },
+            select: { id: true, status: true }, take: 2, ...lock,
+          });
+          const matches = expectedCurrentBuildId === null
+            ? current.length === 0
+            : current.length === 1 && current[0].id === expectedCurrentBuildId && current[0].status === 'active';
+          if (!matches || (lockedPolicy?.revision ?? 0) !== expectedRevision) {
+            throw new ReleaseStateConflictError('发布状态已变化，请重新核对线上版本和灰度设置。');
+          }
+        }
         const selected = await repository.findOne({
           where: { project: normalizedProject, id: target.id }, ...lock,
         });

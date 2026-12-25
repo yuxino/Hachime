@@ -63,6 +63,103 @@ async function deploy(project: string, name: string) {
   return build;
 }
 
+const activate = (build: Candidate) => request(app)
+  .post(root + '/' + build.project + '/builds/' + build.id + '/activate');
+
+it('keeps a one-off preview off the live host through retries, without changing the project policy', async () => {
+  const project = 'draft';
+  const input = { project, requestKey: 'test:one-off', buildInfo: { activationModeSnapshot: 'immediate' } };
+  const endpoint = builds + '/reserve-preview';
+  await request(app).post(endpoint).send(input).expect(401);
+  await request(app).post(endpoint).set('Authorization', admin).send(input).expect(403);
+  await post('reserve-preview').send({ ...input, expectedPreviewId: null }).expect(400);
+  const recovery = { ...input, expectedPreviewId: 'a'.repeat(24) };
+  await post('reserve-preview').send(recovery).expect(409);
+  const { body: { data: draft } } = await post('reserve-preview').send(input).expect(200);
+  expect(draft).toMatchObject({ version: 1, activationModeSnapshot: 'stage' });
+  const wrongId = draft.previewId === recovery.expectedPreviewId ? 'b'.repeat(24) : recovery.expectedPreviewId;
+  await post('reserve-preview').send({ ...input, expectedPreviewId: wrongId }).expect(409);
+  await post('reserve').send(input).expect(409);
+  await upload(draft, { 'index.html': '<p>preview</p>' });
+  const attempt = { buildInfo: { previewOnly: false, activationModeSnapshot: 'immediate' } };
+  await post(draft.id + '/finalize').send(attempt).expect(200);
+  await finalize(draft).expect(200);
+  const retry = await post('reserve-preview').send({ ...input, expectedPreviewId: draft.previewId }).expect(200);
+  expect(retry.body.data).toMatchObject({ id: draft.id, status: 'uploaded', isCurrent: false, activatedAt: null,
+    activationModeSnapshot: 'stage', buildInfo: { previewOnly: true } });
+  for (const host of [project, project + '-v1', 'pv-' + draft.previewId]) {
+    await request(app).get('/').set('Host', host + '.localhost:4321').expect(404);
+  }
+  await request(app).get('/__local-releases/' + draft.ossPrefix + 'index.html').expect(404);
+  await request(app).post('/api/v1/admin/previews').set('Authorization', release)
+    .send({ project, version: 1, mode: 'share' }).expect(403);
+  await deploy(project, 'ordinary');
+  await finalize(draft).expect(200);
+  await live(project, 'ordinary');
+});
+
+it('rejects an outdated activation even when an ordinary deploy left the policy revision unchanged', async () => {
+  const project = 'confirm-live';
+  const target = await deploy(project, 'target');
+  const observed = await deploy(project, 'observed');
+  const current = await deploy(project, 'current');
+  const expected = { expectedCurrentBuildId: observed.id, expectedRevision: 0 };
+  await activate(target).send(expected).expect(401);
+  await activate(target).set('Authorization', release).send(expected).expect(403);
+  await activate(target).set('Authorization', admin).send(expected).expect(409);
+  await live(project, 'current');
+  await activate(target).set('Authorization', admin).send({ ...expected, expectedCurrentBuildId: current.id }).expect(200);
+  await live(project, 'target');
+});
+
+it('allows only one first activation and preserves a newer rollout on replay, even for the current build', async () => {
+  const project = 'confirm-first';
+  const policy = root + '/' + project + '/rollout-policy';
+  const plan = await request(app).put(policy).set('Authorization', admin).send({
+    buildMode: 'stage', enabled: false, candidateBuildId: null, expectedRevision: 0, rules: { schemaVersion: 1, groups: [] },
+  }).expect(200);
+  const first = await deploy(project, 'first');
+  const second = await deploy(project, 'second');
+  const expected = { expectedCurrentBuildId: null, expectedRevision: plan.body.data.revision };
+  const results = await Promise.all([first, second].map(build => activate(build).set('Authorization', admin).send(expected)));
+  expect(results.map(response => response.status).sort()).toEqual([200, 409]);
+  const [current, candidate] = results[0].status === 200 ? [first, second] : [second, first];
+  const rollout = await request(app).put(policy).set('Authorization', admin).send({
+    buildMode: 'stage', enabled: true, candidateBuildId: candidate.id, expectedRevision: expected.expectedRevision,
+    rules: { schemaVersion: 1, groups: [{
+      id: 'preview', name: 'Preview', enabled: true, match: 'all', action: 'candidate',
+      conditions: [{ source: 'header', key: 'x-preview', operator: 'equals', value: 'yes' }],
+    }] },
+  }).expect(200);
+  for (const build of [current, candidate]) {
+    await activate(build).set('Authorization', admin).send({ ...expected, expectedCurrentBuildId: current.id }).expect(409);
+  }
+  const { body: { data: draft } } = await post('reserve-preview').send({ project, requestKey: 'rollout:preview' }).expect(200);
+  await upload(draft, { 'index.html': '<p>separate preview</p>' });
+  await finalize(draft).expect(200);
+  const view = await request(app).get(policy).set('Authorization', admin).expect(200);
+  expect(view.body.data).toMatchObject({
+    enabled: true, revision: rollout.body.data.revision, stableBuild: { id: current.id }, candidateBuildId: candidate.id,
+  });
+});
+
+it('requires a complete activation snapshot while supporting legacy requests with no body', async () => {
+  const target = await deploy('confirm-shape', 'target');
+  const current = await deploy(target.project, 'current');
+  for (const body of [
+    [], { expectedCurrentBuildId: current.id }, { expectedRevision: 0 },
+    { expectedCurrentBuildId: current.id, expectedRevision: 0, extra: true },
+    ...['1', -1, 0, 1.5, false].map(expectedCurrentBuildId => ({ expectedCurrentBuildId, expectedRevision: 0 })),
+    ...['0', -1, 0.5, null, 2 ** 32].map(expectedRevision => ({ expectedCurrentBuildId: current.id, expectedRevision })),
+  ]) {
+    await activate(target).set('Authorization', admin).send(body).expect(400);
+  }
+  await activate(target).set('Authorization', admin).type('text').send('{"expectedRevision":0}').expect(400);
+  await live(target.project, 'current');
+  await activate(target).set('Authorization', admin).expect(200);
+  await live(target.project, 'target');
+});
+
 it('rejects empty and partial uploads without replacing a healthy live site, then permits completion', async () => {
   const first = await deploy('incomplete', 'stable');
   const next = await reserve(first.project, 'next');
