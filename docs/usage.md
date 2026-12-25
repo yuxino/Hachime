@@ -43,13 +43,15 @@ The check covers common local references in the entry file and shows up to five 
 
 ### Preview just this build
 
-One-off previews are available from v0.2.6, including for the first build. Use the console and CLI from the [same release](https://github.com/yuxino/Hachime/releases/tag/v0.2.6) as the gateway. A new CLI stops before uploading if the gateway lacks preview support.
+One-off previews are available from v0.2.6, including for the first build. Use the console and CLI from the [same release](https://github.com/yuxino/Hachime/releases/tag/v0.2.7) as the gateway. A new CLI stops before uploading if the gateway lacks preview support.
 
 1. Select **Preview only this time** and **Create preview**, or run `hachime deploy dist --project demo-site --preview`. Projects that already stage every build use **Upload candidate**.
 2. Choose **Preview this version** on the result screen. Administrators can use the adjacent share button to create or revoke a [24-hour link](previews.md). The CLI prints an identifier and URL. The URL alone grants no access.
 3. Choose **View version**, compare the live and target builds, check any rollout and choose **Promote**. Promotion reuses the uploaded files. If the live version or rollout changes during confirmation, the console asks you to review again.
 
 The preview leaves current traffic, rollout rules and future deployments alone. New projects have no live content until activation. Builds remain in history and use storage after links expire. Passcodes, organization sign-in and offline policies still apply. Public buckets or CDN URLs may expose files directly.
+
+For a phone-only issue, choose [Mobile debugging](previews.md#mobile-debugging) after upload or on the build details page. The scan authorizes just this preview without enabling a project-wide script.
 
 ### Preview before going live
 

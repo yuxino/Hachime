@@ -234,7 +234,7 @@ export function createOidcGateway(provider: NonNullable<Provider>) {
     }
     secureResponse(res);
     const origin = originOf(req);
-    if (!policy.origins.includes(origin) || (req.get('Origin') && req.get('Origin') !== origin)) {
+    if (res.locals.previewDebug || !policy.origins.includes(origin) || (req.get('Origin') && req.get('Origin') !== origin)) {
       res.sendStatus(403);
       return;
     }

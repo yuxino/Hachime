@@ -12,6 +12,8 @@ Hachime extends the pages you host through the **Scripts** library. The console 
 
 Project settings cover the live site, rollout candidate and fixed previews. They do not add scripts to other websites, pages served directly from object storage, or standalone JS and CSS files. Use a dedicated test project before changing a shared script.
 
+To inspect logs on a phone for one preview, use [Mobile debugging](previews.md#mobile-debugging). Its isolated session skips project scripts. Enabling a tool such as vConsole as a shared script would also send it to live visitors.
+
 ## Enable a test script
 
 Sign in with the Admin Token. Open **Scripts**, create `site-marker`, keep the default off and choose `head-end`. Declare a variable named `site_name`. Paste the entire example, including the tags, then save the definition.

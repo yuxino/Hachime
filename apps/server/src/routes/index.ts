@@ -29,6 +29,8 @@ import {
   type RolloutRequestSelection,
   type RolloutRuntimeConfig,
 } from '../services/rollout-request.service';
+import { debugTarget } from '../services/preview-grant.service';
+import { mobileConsoleScript } from '../services/mobile-console';
 import { scriptConfigService } from '../services/script-config.service';
 import { scriptLibraryService } from '../services/script-library.service';
 import { extractHostname, isPreviewId, resolveProjectFromHost } from '../utils/project';
@@ -57,6 +59,24 @@ const NOT_FOUND_PROJECT = '404';
 const PRIVATE_ASSET_HEADERS = new Set([
   'content-type', 'content-language', 'content-disposition', 'content-range', 'accept-ranges', 'last-modified', 'vary',
 ]);
+
+const debugScriptPath = '/__hachime/debug/console.js';
+// Mounted after the preview boundary and the OIDC guard. These resources
+// never live in a build directory, a shared script, or the console bundle.
+router.use('/__hachime/debug', (req, res) => {
+  const site = req.get('Sec-Fetch-Site');
+  if (res.locals.previewDebug?.expiresAt > Date.now() && (!site || site === 'same-origin')) {
+    if (req.method === 'HEAD' && req.originalUrl === '/__hachime/debug/session') {
+      res.status(204).end();
+      return;
+    }
+    if (req.method === 'GET' && req.originalUrl === debugScriptPath) {
+      res.type('application/javascript').send(mobileConsoleScript());
+      return;
+    }
+  }
+  res.set('Cache-Control', 'no-store').sendStatus(404);
+});
 
 // A preview can still contain a tracker baked into the uploaded SPA. Ignore
 // those events too, before any telemetry processing or database writes.
@@ -358,10 +378,42 @@ function releaseObjectUrl(base: string, relativePath: string) {
   return base + relativePath;
 }
 
+type PageOptions = AnalyticsTrackerOptions & { debug?: { locator: string; expiresAt: number } };
+
+async function renderReleaseHtml(
+  html: string, project: string, runtime: ResolvedRuntimeConfig, options?: PageOptions,
+) {
+  const preview = options?.rolloutVariant === 'preview';
+  if (options?.debug) {
+    // Revalidate after storage I/O. A replacement, activation or revocation
+    // while fetching the page must not deliver an instrumented response.
+    if (!preview || !runtime.previewId || runtime.isCurrent || runtime.activatedAt) return null;
+    const target = await debugTarget(runtime.previewId, options.debug.locator);
+    if (!target || target.version !== runtime.version || target.project !== project) return null;
+    const remaining = target.expiresAt - Date.now();
+    if (remaining <= 0) return null;
+    html = injectScriptsIntoHtml(html, [{
+      position: 'head-start',
+      content: `<script src="${debugScriptPath}" data-version="${runtime.version}" data-expires="${target.expiresAt}" data-remaining="${remaining}"></script>`,
+    }]);
+  } else {
+    try {
+      html = injectScriptsIntoHtml(html, await scriptConfigService.getEnabledProjectScripts(project));
+    } catch (error) {
+      console.error('脚本注入失败，返回原始HTML', { name: error instanceof Error ? error.name : 'Error' });
+    }
+  }
+  return injectProjectAnalytics(
+    injectMetaIntoHtml(html, { ...buildRuntimeMetaPayload(project, runtime, preview), rolloutVariant: options?.rolloutVariant }),
+    project,
+    { releaseVersion: runtime.version, ...options },
+  );
+}
+
 async function fetchProjectHtml(
   project: string,
   runtimeConfig: Awaited<ReturnType<typeof getRuntimeConfig>>,
-  trackerOptions?: AnalyticsTrackerOptions,
+  trackerOptions?: PageOptions,
 ) {
   if (!runtimeConfig?.indexUrl) {
     return null;
@@ -376,30 +428,14 @@ async function fetchProjectHtml(
     responseType: 'text',
   });
 
-  let htmlContent = response.data;
-  try {
-    const scriptsToInject = await scriptConfigService.getEnabledProjectScripts(project);
-    if (scriptsToInject.length > 0) {
-      htmlContent = injectScriptsIntoHtml(htmlContent, scriptsToInject);
-    }
-  } catch (injectError) {
-    console.error('脚本注入失败，返回原始HTML', { name: injectError instanceof Error ? injectError.name : 'Error' });
-  }
-
-  htmlContent = injectProjectAnalytics(
-    injectMetaIntoHtml(htmlContent, { ...buildRuntimeMetaPayload(project, runtimeConfig, trackerOptions?.rolloutVariant === 'preview'), rolloutVariant: trackerOptions?.rolloutVariant }),
-    project,
-    { releaseVersion: runtimeConfig.version, ...trackerOptions },
-  );
-
-  return htmlContent;
+  return renderReleaseHtml(response.data, project, runtimeConfig, trackerOptions);
 }
 
 async function fetchReleaseHtml(
   project: string,
   runtimeConfig: Awaited<ReturnType<typeof getRuntimeConfig>>,
   candidatePaths: string[],
-  trackerOptions?: AnalyticsTrackerOptions,
+  trackerOptions?: PageOptions,
 ) {
   if (!runtimeConfig?.publicUrl) {
     return null;
@@ -416,22 +452,7 @@ async function fetchReleaseHtml(
         responseType: 'text',
       });
 
-      let htmlContent = response.data;
-      try {
-        const scriptsToInject = await scriptConfigService.getEnabledProjectScripts(project);
-        if (scriptsToInject.length > 0) {
-          htmlContent = injectScriptsIntoHtml(htmlContent, scriptsToInject);
-        }
-      } catch (injectError) {
-        console.error('脚本注入失败，返回原始HTML', { name: injectError instanceof Error ? injectError.name : 'Error' });
-      }
-
-      htmlContent = injectProjectAnalytics(
-        injectMetaIntoHtml(htmlContent, { ...buildRuntimeMetaPayload(project, runtimeConfig, trackerOptions?.rolloutVariant === 'preview'), rolloutVariant: trackerOptions?.rolloutVariant }),
-        project,
-        { releaseVersion: runtimeConfig.version, ...trackerOptions },
-      );
-      return htmlContent;
+      return renderReleaseHtml(response.data, project, runtimeConfig, trackerOptions);
     } catch (error) {
       if (axios.isAxiosError(error) && error.response?.status === 404) {
         lastError = error;
@@ -567,7 +588,7 @@ async function fetchReleaseAssetStream(
 // Only public templates can be rendered on another project's origin. Both
 // internal lookups bypass the normal per-host gateway middleware.
 async function sharedTemplate(res: Response, project: string) {
-  if (res.locals.requiresOidc?.(project)) return null;
+  if (res.locals.previewDebug || res.locals.requiresOidc?.(project)) return null;
   const settings = await projectRuntimeConfigService.getResolvedConfig(project);
   if (settings.accessPolicy !== 'public') return null;
   const release = await releaseService.getRuntimeConfig(project);
@@ -1836,6 +1857,7 @@ router.get('/releases/index', async (req, res) => {
         selection,
         isDocumentNavigation,
         (selectedRuntime, variant) => fetchProjectHtml(project, selectedRuntime, {
+          debug: res.locals.previewDebug,
           rolloutVariant: res.locals.isPreview || version !== undefined ? 'preview' : variant,
           config: runtimeSettings.analyticsConfig,
         }),
@@ -1893,7 +1915,8 @@ router.get('/*', async (req, res, next) => {
     const runtimeSettings = await projectRuntimeConfigService.getResolvedConfig(project);
     const isDocumentNavigation = isDocumentNavigationRequest(req);
     const servesProjectHtml = willServeProjectHtml(req.path, runtimeSettings);
-    const explicitHistoryHtml = runtimeSettings.routingMode === 'history' && isHtmlDocumentPath(req.path);
+    const explicitHistoryHtml = (runtimeSettings.routingMode === 'history' ||
+      (res.locals.previewDebug && runtimeSettings.routingMode === 'hash')) && isHtmlDocumentPath(req.path);
     if (runtimeSettings.accessPolicy === 'offline') {
       res.setHeader('Cache-Control', 'no-store');
       if (servesProjectHtml && prefersHtml(req)) {
@@ -1948,6 +1971,7 @@ router.get('/*', async (req, res, next) => {
         selection,
         isDocumentNavigation,
         (selectedRuntime, variant) => fetchProjectHtml(project, selectedRuntime, {
+          debug: res.locals.previewDebug,
           rolloutVariant: res.locals.isPreview || explicitVersion ? 'preview' : variant,
           config: runtimeSettings.analyticsConfig,
         }),
@@ -1985,6 +2009,7 @@ router.get('/*', async (req, res, next) => {
         selection,
         isDocumentNavigation,
         (selectedRuntime, variant) => fetchReleaseHtml(project, selectedRuntime, candidatePaths, {
+          debug: res.locals.previewDebug,
           rolloutVariant: res.locals.isPreview || explicitVersion ? 'preview' : variant,
           config: runtimeSettings.analyticsConfig,
         }),
@@ -2069,6 +2094,7 @@ router.get('/*', async (req, res, next) => {
             selection,
             true,
             (selectedRuntime, variant) => fetchProjectHtml(project, selectedRuntime, {
+              debug: res.locals.previewDebug,
               rolloutVariant: res.locals.isPreview || explicitVersion ? 'preview' : variant,
               config: runtimeSettings.analyticsConfig,
             }),

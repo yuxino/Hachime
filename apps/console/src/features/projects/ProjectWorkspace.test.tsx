@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CiTask, ProjectOverview, ReleaseBuild, RuntimeConfig } from '../../types';
+import { clearAdminToken, saveAdminToken } from '../../utils/admin-session';
 import type { ReleaseArtifactManifest } from '../../utils/release-artifact-manifest';
 import {
   ProjectReleaseHeaderSummary,
@@ -111,9 +112,25 @@ function props(overrides: Partial<ProjectWorkspaceProps> = {}): ProjectWorkspace
   };
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearAdminToken('admin-fixture');
+});
 
 describe('ProjectWorkspace', () => {
+  it('offers mobile debugging on private builds that have never been live', () => {
+    saveAdminToken('admin-fixture');
+    const previewId = 'a1'.repeat(12);
+    const staged = build(8, 'uploaded', { previewId, versionUrl: 'https://pv-' + previewId + '.example.com' });
+    const workspace = (item: ReleaseBuild) => <ProjectWorkspace {...props({ selectedVersion: 8, builds: [item, build(7, 'active')] })} />;
+    const view = render(workspace(staged));
+    expect(screen.getByRole('button', { name: '手机调试' })).toBeTruthy();
+    view.rerender(workspace({ ...staged, activatedAt: staged.createdAt }));
+    expect(screen.queryByRole('button', { name: '手机调试' })).toBeNull();
+    view.rerender(workspace({ ...staged, versionUrl: 'https://mofu-v8.example.com' }));
+    expect(screen.queryByRole('button', { name: '手机调试' })).toBeNull();
+  });
+
   it('shows the selected GitLab pipeline and artifacts without offering GitHub actions', () => {
     const projectUrl = 'https://git.example:8443/gitlab/team/web/mofu';
     const pipelineUrl = `${projectUrl}/-/pipelines/115`;

@@ -12,10 +12,14 @@ import { releaseService } from '../services/release.service';
 import { projectRuntimeConfigService } from '../services/project-runtime-config.service';
 import { getEnvironmentKey } from '../services/project-environment.service';
 import { createAuthVerifyRateLimiter } from '../middleware/auth-verify-rate-limit';
-import { extractHostname, isReservedPreviewLabel, resolveProjectFromHost } from '../utils/project';
+import { extractHostname, isPreviewId, isReservedPreviewLabel, parseDebugLabel, resolveProjectFromHost } from '../utils/project';
 import { errorResponse, successResponse } from '../utils/response';
 import {
+  debugAudience,
+  debugStatus,
+  debugTarget,
   environmentAudience,
+  issueDebugGrant,
   issueGrant,
   redeemGrant,
   revokeGrants,
@@ -25,7 +29,7 @@ import {
 
 const exchangePath = '/__hachime/access';
 const limit = createAuthVerifyRateLimiter({ maxAttempts: 30, windowMs: 60000 });
-type Target = { project: string; version?: number; audience?: string };
+type Target = { project: string; version?: number; audience?: string; debug?: { locator: string; expiresAt: number } };
 
 async function resolveTarget(host: string): Promise<Target | null> {
   const root = getReleaseRootDomain();
@@ -37,6 +41,14 @@ async function resolveTarget(host: string): Promise<Target | null> {
   }
   const bound = await domainBindingService.resolveProjectByHost(host);
   if (!bound && parsed && isReservedPreviewLabel(parsed.project)) {
+    const label = parseDebugLabel(parsed.project);
+    if (label) {
+      const target = await debugTarget(label.previewId, label.locator);
+      if (target) return { ...target, debug: { locator: label.locator, expiresAt: target.expiresAt } };
+      // A pre-existing project keeps its name. Issuance checks for collisions
+      // and new projects cannot reserve this namespace.
+      if (!await releaseService.getCurrentBuild(parsed.project)) return null;
+    }
     const preview = await releaseService.findPreviewTarget(parsed.project.slice(3));
     if (preview)
       return {
@@ -64,7 +76,7 @@ export function protectResponse(res: Response) {
   } as typeof res.writeHead;
 }
 
-function exchangePage(res: Response) {
+function exchangePage(res: Response, debug = false) {
   const nonce = randomBytes(18).toString('base64url');
   res.set(
     'Content-Security-Policy',
@@ -73,8 +85,8 @@ function exchangePage(res: Response) {
       "'",
   );
   res.type('html')
-    .send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Hachime</title>
-  <p id="status">Hachime</p><script nonce="${nonce}">
+    .send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>Hachime</title>
+  <p id="status">${debug ? '' : 'Hachime'}</p><script nonce="${nonce}">
   (async()=>{
     const token=location.hash.slice(1);
     history.replaceState(null,'',location.pathname);
@@ -86,12 +98,37 @@ function exchangePage(res: Response) {
   })();</script>`);
 }
 
+function debugEnded(res: Response, zh: boolean) {
+  const nonce = randomBytes(18).toString('base64url');
+  const title = zh ? '手机调试已结束' : 'Mobile debugging ended';
+  protectResponse(res);
+  res.set('Content-Security-Policy', `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; style-src 'nonce-${nonce}'`);
+  res.type('html').send(`<!doctype html><html lang="${zh ? 'zh-CN' : 'en'}">
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>${title} · Hachime</title><style nonce="${nonce}">
+      :root{color-scheme:light dark}body{display:grid;place-items:center;min-height:100dvh;margin:0;font:15px/1.6 system-ui}
+      main{padding:28px;max-width:24em}strong{display:flex;gap:8px;align-items:center}
+      h1{margin:22px 0 6px;font-size:22px}p{margin:0;opacity:.72}
+    </style><main><strong><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg>Hachime</strong>
+    <h1>${title}</h1><p>${zh ? '如需继续，请回到版本详情，生成新的调试码。' : 'To continue, create a new code from the build details.'}</p></main></html>`);
+}
+
 // Run before all public project routes, including /api/v1/releases/index,
 // /releases/runtime, assets and aliases. Never choose a project twice.
 export const previewBoundary: RequestHandler = async (req, res, next) => {
   try {
     const env = getEnvironment();
     const host = extractHostname(req.headers.host);
+    const debugPath = req.path.startsWith('/__hachime/debug/');
+    const debugHost = parseDebugLabel(host.split('.')[0]);
+    if (debugPath && !debugHost) {
+      res.set('Cache-Control', 'no-store').sendStatus(404);
+      return;
+    }
+    if (debugHost && req.path === '/__hachime/debug/ended') {
+      debugEnded(res, /^zh/i.test(req.get('Accept-Language') || ''));
+      return;
+    }
     if (
       env.setupRequired ||
       !host ||
@@ -139,8 +176,18 @@ export const previewBoundary: RequestHandler = async (req, res, next) => {
       res.sendStatus(404);
       return;
     }
+    if (target.debug) {
+      if (!env.adminAuthEnabled || expected !== buildDomainUrl(host) ||
+          req.get('Service-Worker') || req.get('Sec-Fetch-Dest') === 'serviceworker' ||
+          (await projectRuntimeConfigService.getResolvedConfig(target.project)).accessPolicy !== 'public') {
+        res.sendStatus(404);
+        return;
+      }
+      res.set('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'");
+      res.set('X-Content-Type-Options', 'nosniff');
+    }
     if (req.path === exchangePath && req.method === 'GET') {
-      exchangePage(res);
+      exchangePage(res, !!target.debug);
       return;
     }
     if (req.path === exchangePath && req.method === 'POST') {
@@ -150,7 +197,7 @@ export const previewBoundary: RequestHandler = async (req, res, next) => {
             res.sendStatus(403);
             return;
           }
-          const session = await redeemGrant(req.body?.token, audience, host);
+          const session = await redeemGrant(req.body?.token, audience, host, Date.now(), target.debug?.locator);
           if (!session) {
             res.sendStatus(404);
             return;
@@ -188,6 +235,7 @@ export const previewBoundary: RequestHandler = async (req, res, next) => {
       }
       return;
     }
+    if (target.debug) res.locals.previewDebug = target.debug;
     next();
   } catch (error) {
     next(error);
@@ -195,9 +243,67 @@ export const previewBoundary: RequestHandler = async (req, res, next) => {
 };
 
 export function createPreviewRouter(
-  allowedOrigin: (project: string, origin: string) => boolean = () => true,
+  allowedOrigin: (project: string, origin: string, debug?: boolean) => boolean = () => true,
 ) {
   const router = Router();
+  const debugLimit = createAuthVerifyRateLimiter({ maxAttempts: 90, windowMs: 60000 });
+  router.all('/admin/previews/debug',
+    // Polling from several open dialogs must never consume the revoke budget.
+    (req, res, next) => req.method === 'DELETE' ? next() : debugLimit(req, res, next),
+    async (req, res, next) => {
+      try {
+        protectResponse(res);
+        if (res.locals.controlPlaneRole !== 'admin' || res.locals.adminAuthRequired !== true) {
+          res.sendStatus(403);
+          return;
+        }
+        const { project, version, previewId, status } = req.body ?? {};
+        const revoke = req.method === 'DELETE';
+        if (!revoke && req.method !== 'POST') {
+          res.sendStatus(405);
+          return;
+        }
+        if (typeof project !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(project) ||
+            !Number.isSafeInteger(version) || version < 1 || !isPreviewId(previewId) ||
+            (status !== undefined && (revoke || status !== true)) ||
+            Object.keys(req.body).some(k => !['project', 'version', 'previewId', 'status'].includes(k))) {
+          res.sendStatus(400);
+          return;
+        }
+        const build = await releaseService.findVersionTarget(project, version);
+        if (!build || build.previewId !== previewId) {
+          res.sendStatus(404);
+          return;
+        }
+        if (revoke) {
+          await revokeGrants(debugAudience(build.previewId));
+          res.json(successResponse({ revoked: true }));
+          return;
+        }
+        const domain = buildVersionDomain(project, version, build.previewId);
+        const origin = buildDomainUrl(domain);
+        if (!domain || !origin || build.legacyPreview || build.isCurrent || !allowedOrigin(project, origin, true) ||
+            (await projectRuntimeConfigService.getResolvedConfig(project)).accessPolicy !== 'public' ||
+            (await resolveTarget(domain))?.audience !== versionAudience(build.previewId)) {
+          res.sendStatus(409);
+          return;
+        }
+        if (status) {
+          res.json(successResponse(await debugStatus(build.previewId)));
+          return;
+        }
+        const grant = await issueDebugGrant(build.previewId);
+        const debugOrigin = grant && buildDomainUrl(buildProjectDomain(grant.label));
+        if (!grant || !debugOrigin) {
+          res.sendStatus(409);
+          return;
+        }
+        res.json(successResponse({ url: debugOrigin + exchangePath + '#' + grant.token, expiresAt: grant.expiresAt }));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
   router.all(
     '/admin/previews',
     createAuthVerifyRateLimiter({ maxAttempts: 60, windowMs: 60000 }),
@@ -236,7 +342,7 @@ export function createPreviewRouter(
           return;
         }
         if (revoke) {
-          await revokeGrants(audience);
+          await revokeGrants(audience, ...(build ? [debugAudience(build.previewId)] : []));
           res.json(successResponse({ revoked: true }));
           return;
         }

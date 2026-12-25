@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { checkMobileDebug } from './smoke-debug.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const require = createRequire(import.meta.url);
@@ -50,19 +51,27 @@ try {
     cwd: dir, timeout: 30_000, env: { ...base, HACHIME_API_BASE_URL: api,
       HACHIME_ADMIN_TOKEN: data.adminToken, HACHIME_RELEASE_TOKEN: data.releaseToken },
   })).stdout;
-  const site = (subdomain, path = '/', expected = 200, cookie = '') => new Promise((resolve, reject) => {
-    const req = get(origin + path, { headers: { Host: subdomain + '.localhost', Cookie:cookie } }, res => {
+  // Keep all connections on loopback, including requests to generated wildcard hosts.
+  const gateway = (host, path, { method = 'GET', headers = {}, payload } = {}) => new Promise((resolve, reject) => {
+    const req = request(origin + path, { method, headers: { Host: host, ...headers } }, res => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', chunk => { body += chunk; });
       res.on('error', reject);
-      res.on('end', () => {
-        if (res.statusCode !== expected) reject(new Error(subdomain + path + ' returned ' + res.statusCode));
-        else resolve(body);
-      });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
     });
     req.on('error', reject);
     req.setTimeout(5000, () => req.destroy(new Error('Gateway timeout')));
+    req.end(payload);
+  });
+  const site = async (subdomain, path = '/', expected = 200, cookie = '') => {
+    const result = await gateway(subdomain + '.localhost', path, { headers: { Cookie: cookie } });
+    assert.equal(result.status, expected, subdomain + path + ' returned ' + result.status);
+    return result.body;
+  };
+  const exchange = (access, token = access.hash.slice(1)) => gateway(access.host, access.pathname, {
+    method: 'POST', headers: { Origin: access.origin, 'Content-Type': 'application/json' },
+    payload: JSON.stringify({ token }),
   });
 
   await mkdir('dist');
@@ -114,15 +123,9 @@ try {
     const host = access.hostname.split('.')[0];
     assert.match(host,/^pv-[0-9a-f]{24}$/);
     await site(host,'/',404);
-    const cookie = await new Promise((resolve,reject)=>{
-      const exchange = request(origin+access.pathname,{method:'POST', headers:{Host:access.host,Origin:access.origin,'Content-Type':'application/json'}},res=>{
-        res.resume();
-        if(res.statusCode!==204||!res.headers['set-cookie'])reject(new Error('Private preview exchange failed'));
-        else resolve(res.headers['set-cookie'][0].split(';')[0]);
-      });
-      exchange.on('error',reject);
-      exchange.end(JSON.stringify({token:access.hash.slice(1)}));
-    });
+    const result = await exchange(access);
+    assert.equal(result.status, 204);
+    const cookie = result.headers['set-cookie'][0].split(';')[0];
     return site(host,'/',200,cookie);
   }
   // Preview a first draft, promote the same files, then keep normal auto-publish.
@@ -150,7 +153,8 @@ try {
     body: JSON.stringify({ expectedRevision: policy.revision, buildMode: 'stage', enabled: false, candidateBuildId: null, rules: policy.rules }),
   });
   assert.equal(update.status, 200);
-  await writeFile('dist/index.html', '<!doctype html><html><body>Unpublished</body></html>');
+  const stagedHtml = '<!doctype html><html><head><script src="/app.js"></script></head><body>Unpublished</body></html>';
+  await writeFile('dist/index.html', stagedHtml);
   await cli('deploy', 'dist', '--project', 'demo');
   assert.match(await preview(3), /Unpublished/);
   assert.match(await site('demo'), /Version 2/);
@@ -175,6 +179,12 @@ try {
   const rollout = {
     buildMode: 'stage', enabled: true, candidateBuildId: candidate.id, expectedRevision: staged.revision,
     rules: { schemaVersion: 1, groups: [{
+      id: 'stable', name: 'stable', enabled: true, action: 'stable', match: 'all',
+      conditions: [{source: 'path', operator: 'equals', value: '/stable'}],
+    }, {
+      id: 'canary', name: 'canary', enabled: true, action: 'candidate', match: 'all',
+      conditions: [{source: 'path', operator: 'equals', value: '/canary'}],
+    }, {
       id: 'review', name: 'review', enabled: true, action: 'candidate', match: 'all',
       conditions: [{source: 'percentage', percent: 10}],
     }] },
@@ -202,11 +212,14 @@ try {
   assert.equal(unchanged.stableBuild.version, 2);
   assert.equal(unchanged.candidateBuild.id, candidate.id);
   await writeFile(chunk, contents);
+  const checkAfterSwitch = await checkMobileDebug({ api, admin, releaseToken: data.releaseToken, candidate, gateway, exchange });
   const race = await Promise.all([mutate('/promote', 'POST', confirm), mutate('/promote', 'POST', confirm)]);
   assert.deepEqual(race.map(result => result.status).sort(), [200,409]);
-  assert.match(await site('demo'), /Unpublished/);
+  await checkAfterSwitch(/Unpublished/);
   await cli('rollback', 'demo', 'v2');
-  assert.match(await site('demo'), /Version 2/);
+  await checkAfterSwitch(/Version 2/);
+  assert.equal(await readFile('releases/fe-build/demo/3/index.html', 'utf8'), stagedHtml);
+  assert.deepEqual(await readFile(chunk), contents);
 
   const deep = new URL('/projects/demo/versions/1', origin);
   const html = await (await fetch(deep)).text();
@@ -259,7 +272,7 @@ try {
   assert.match(await cli('versions', 'docs-site'), /gitlab/);
   await cli('pass', 'demo', 'offline');
   await site('demo', '/', 503);
-  console.log('Smoke test passed: setup, CLI deploy, one-off previews and promotion, assets, history, rollback, canary integrity and concurrent promotion, deep links, GitLab retries and offline policy.');
+  console.log('Smoke test passed: setup, CLI deploy, one-off previews and promotion, mobile debug isolation, assets, history, rollback, canary integrity and concurrent promotion, deep links, GitLab retries and offline policy.');
 } finally {
   server?.closeAllConnections();
   server?.close();

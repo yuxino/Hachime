@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setLocale } from '../../i18n/locale';
 import type { ProjectOverview, ReleaseBuild } from '../../types';
+import { clearAdminToken, saveAdminToken } from '../../utils/admin-session';
 import { PublishDialog } from './PublishDialog';
 import { ArtifactMismatch, confirmRelease, deployFolder, UnconfirmedRelease } from './browser-deploy';
 
@@ -14,6 +15,7 @@ vi.mock('./browser-deploy', async importOriginal => ({
 
 afterEach(() => {
   cleanup();
+  clearAdminToken('admin-fixture');
   setLocale('zh-CN');
   vi.resetAllMocks();
 });
@@ -57,6 +59,7 @@ async function fill() {
 
 describe('first deploy', () => {
   it.each([undefined, prior])('keeps a one-off preview private and opens sharing only on request', async project => {
+    saveAdminToken('admin-fixture');
     vi.mocked(deployFolder).mockResolvedValueOnce({ ...build, isCurrent: false, status: 'uploaded', activatedAt: null });
     mount(project);
     await fill();
@@ -74,6 +77,7 @@ describe('first deploy', () => {
     fireEvent.click(screen.getByRole('button', { name: '创建预览' }));
     await screen.findByRole('button', { name: '预览此版本' });
     expect(vi.mocked(deployFolder).mock.calls[0][5]).toBe(true);
+    expect(screen.getByRole('button', { name: '手机调试' })).toBeTruthy();
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.queryByText('生成分享链接')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '管理 spring 预览' }));
@@ -142,6 +146,7 @@ describe('first deploy', () => {
   });
 
   it('keeps first-time setup separate from a known project and opens the live URL only on activation', async () => {
+    saveAdminToken('admin-fixture');
     vi.mocked(deployFolder).mockResolvedValueOnce(build);
     const onOpen = mount();
     await fill();
@@ -149,6 +154,7 @@ describe('first deploy', () => {
     fireEvent.click(screen.getByRole('button', { name: '上传并发布' }));
     const live = await screen.findByRole('link', { name: /打开站点/ });
     expect(live.getAttribute('href')).toBe(liveUrl);
+    expect(screen.queryByRole('button', { name: '手机调试' })).toBeNull();
     expect(live.getAttribute('rel')).toContain('noopener');
     expect(screen.queryByText(/pv-|v5/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '查看版本' }));

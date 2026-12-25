@@ -1,6 +1,6 @@
 import { assertNoProjectEnvironments } from './project-environment.service';
 import { PreviewGrant } from '../entities/preview-grant.entity';
-import { environmentAudience, versionAudience } from './preview-grant.service';
+import { debugAudience, environmentAudience, versionAudience } from './preview-grant.service';
 import { ProjectEnvironment } from '../entities/project-environment.entity';
 import { In, IsNull, MoreThan, Not, Repository } from 'typeorm';
 import { AppDataSource, ensureDataSourceInitialized, isSqliteDataSource } from '../config/database';
@@ -945,7 +945,7 @@ export class ReleaseService {
       const deletedReleasePolicyResult = await manager.delete(ProjectReleasePolicy, scope);
       // Revoke both unredeemed links and signed sessions in the same
       // transaction as unpublishing. Keep below SQLite's bind limit.
-      const audiences = builds.flatMap(b => b.previewId ? [versionAudience(b.previewId)] : []);
+      const audiences = builds.flatMap(b => b.previewId ? [versionAudience(b.previewId), debugAudience(b.previewId)] : []);
       if (environment) audiences.push(environmentAudience(environment.environmentKey));
       for (let i = 0; i < audiences.length; i += 400) {
         await manager.delete(PreviewGrant, { audience: In(audiences.slice(i, i + 400)) });

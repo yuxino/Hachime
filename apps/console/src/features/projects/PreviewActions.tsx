@@ -194,7 +194,7 @@ function PrivateActions({ project, version, versionLabel = `v${version}`, origin
       {dialog === 'confirm' && <>
         <p className="leading-6">{version === null
           ? '撤销后，此环境站点的所有分享链接和预览会话都会失效。各版本的独立预览不受影响。'
-          : '撤销后，此版本的所有分享链接和预览会话都会失效。线上站点和其他版本不受影响。'}</p>
+          : '撤销后，此版本的所有分享链接、预览和调试会话都会失效。线上站点和其他版本不受影响。'}</p>
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" className="mofu-btn-ghost min-h-11" disabled={!!pending} onClick={() => { setDialog('manage'); setError(''); }}>取消</button>
           <button type="button" className="mofu-btn-primary min-h-11" disabled={!!pending} onClick={() => void run('revoke')}>

@@ -125,6 +125,8 @@ export function isAssetLikePath(pathname: string, settings: ProjectRuntimeSettin
 }
 
 export function shouldServeSpaEntry(pathname: string, settings: ProjectRuntimeSettings): boolean {
+  // A hash route never reaches the gateway. Only its document root maps to the entry.
+  if (settings.routingMode === 'hash') return pathname === '/' || pathname === '';
   if (settings.routingMode !== 'history') {
     return false;
   }

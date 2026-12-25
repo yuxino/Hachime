@@ -3,6 +3,7 @@ import type { ProjectOverview, ReleaseBuild } from '../../types';
 import { isProjectOffline } from '../../utils/project-list-state';
 import { getProjectLivePage, getProjectPreview, isPrivatePreview, projectPageUrl } from '../../utils/project-preview';
 import { isPreviewId, releaseLabel } from '../../utils/release-identity';
+import { MobileDebug } from './MobileDebug';
 import { PreviewActions } from './PreviewActions';
 
 type Target = { project?: ProjectOverview; slug: string };
@@ -83,11 +84,12 @@ export function PublishDialogResult({ project, slug, build, onOpen }: ResultProp
           <ArrowUpRight className="shrink-0" size={16} aria-hidden="true" />
         </a>
       : preview && (isPrivatePreview(preview.href) || (!candidate && !project?.isEnvironment)) ?
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <PreviewActions project={slug} version={preview.version} href={preview.href} versionLabel={releaseLabel(build)}
-            manage={candidate} className="mofu-btn-primary min-h-11 flex-1">
+            manage={candidate} className="mofu-btn-primary min-h-11 flex-auto px-3">
             预览此版本 <ArrowUpRight size={16} aria-hidden="true" />
           </PreviewActions>
+          <MobileDebug project={slug} build={build} className="mofu-btn-ghost min-h-11 flex-auto px-3" />
         </div>
       : sameSite && <p className="text-sm text-ink-secondary">未返回可用地址，请到项目设置核对域名。</p>}
     <button type="button" className="mofu-btn-ghost min-h-11 w-full"
