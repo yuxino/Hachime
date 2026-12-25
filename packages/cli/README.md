@@ -80,7 +80,7 @@ hachime versions demo-site
 | `--project` 或 `-p` | 指定小写项目名。`deploy` 省略时依次参考 `.hachime.json` 的 `project`、GitLab 或 GitHub 仓库名、`package.json` 的名称和当前目录名。自动化中请明确传入。 |
 | `--dir` 或 `-d` | 指定产物目录，路径相对当前工作目录解析。也可以直接用位置参数。 |
 | `--no-index-check` | 跳过 `index.html` 检查，适用于已经配置其他入口的项目。 |
-| `--pass on`、`--pass off`、`--pass offline` | 需要两枚密钥。`on` 和 `offline` 在上传后、确认前应用，只有本次版本上线后，网关支持版本校验且确认该版本仍在线，`off` 才解除保护。策略覆盖整个项目，包括旧版本。 |
+| `--pass on`、`--pass off`、`--pass offline` | 仅用于 `deploy`，需要两枚密钥。`on` 和 `offline` 在上传后、确认前应用，只有本次版本上线后，网关支持版本校验且确认该版本仍在线，`off` 才解除保护。策略覆盖整个项目，包括旧版本。 |
 
 直接 `deploy` 时未指定目录会优先选 `dist/`，含构建脚本的项目缺少 `dist/` 时会停止。无构建脚本时可自动选用含 `index.html` 的当前目录。若确定当前目录仅含公开文件，可以显式指定 `hachime deploy .`。`deploy --build` 默认使用 `dist/`，其他输出位置请显式指定。CLI 跳过符号链接、`node_modules` 和除 `.well-known` 以外的隐藏路径。发布前仍应核对文件列表，避免上传整个源码目录。
 
@@ -88,7 +88,9 @@ hachime versions demo-site
 
 ### 连接中断
 
-如果提示**发布结果暂时无法确认**，请保留运行命令目录下的 `.release-build.json`。在同一目录、同一实例和项目上重新执行原 `deploy` 命令。若已进入确认阶段，CLI 只核对和确认原版本，不再构建或上传。重试时保持 `--preview` 选项与原命令一致，在 CI 中重试同一作业也一样。不要同时在同一目录启动另一个发布。
+如果提示**发布结果暂时无法确认**，请保留运行命令目录下的 `.release-build.json`。在同一目录、同一实例和项目上重新执行原 `deploy` 命令。若已进入确认阶段，CLI 只核对和确认原版本，不再构建或上传。重试时保持 `--preview` 和 `--pass` 选项与原命令一致，在 CI 中重试同一作业也一样。不要同时在同一目录启动另一个发布。
+
+若旧版恢复文件没有记录 `--pass`，先核对项目访问策略，必要时用 `hachime pass` 设置口令或下线，再省略 `--pass` 确认原版本。若要解除保护，请先核实目标版本已上线，再单独运行 `hachime pass <project> off`。
 
 如果提示配置无法读取，请先检查命令中指定的项目、`.hachime.json` 和登录配置。回滚或访问策略等管理操作遇到超时，请先执行 `hachime versions demo-site` 或 `hachime ls` 核实结果，再决定是否重试。
 
@@ -176,6 +178,8 @@ hachime versions demo-site
 A release such as `spring-27 · pv-38c0187a4d` shows a tag or short commit and a random selector. Open private previews from the console. A bare `pv-` URL may return 404. The CLI never issues share links.
 
 Run `hachime deploy dist --project demo-site --preview` to stage just this build, even on a new project. The current site and default deployment policy stay unchanged. An administrator can preview, share and promote the same files from the console. Use a matching CLI and gateway, keep the flag on retries, and omit `--pass` and `--passcode`. A public bucket or CDN may still expose the files directly.
+
+Use `--pass` only with `deploy`. After an interrupted confirmation, retry the original command with the same `--pass` option. For older recovery files, check project access and apply any required restrictions before retrying without `--pass`. Only run `hachime pass <project> off` after verifying that the intended build is live.
 
 `deploy --preview --build` sets `BUILD_PUBLIC_BASE_URL` to `/` so assets load from the current host both before and after promotion. Ordinary `--build` continues to use the gateway’s artifact URL.
 

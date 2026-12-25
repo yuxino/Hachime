@@ -429,6 +429,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     positionals.push(current);
   }
 
+  if (args.pass && args.command !== 'deploy') throw new Error('--pass 和 --passcode 仅适用于 hachime deploy。');
   if (args.preview && args.pass) throw new Error('--preview 不能与 --pass 或 --passcode 同用，访问策略会影响整个项目。');
   const maxPositionals: Partial<Record<CliCommand, number>> = {
     deploy: args.dir ? 0 : 1,
@@ -1045,6 +1046,9 @@ async function failPending(runtime: Runtime) {
     state = await ensureReservedBuild(runtime);
   }
 
+  if (state.phase === 'finalize-attempted' && state.finalizePass === 'off') {
+    throw new Error('此版本需要在上线后核对访问策略。已保留 .release-build.json，请重试原 deploy --pass off 命令。');
+  }
   if (await skipCompletedBuild(state)) return;
   if (state.phase === 'finalize-attempted') {
     if (!state.finalizePayload) {
@@ -1146,6 +1150,7 @@ async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
     await writeReleaseState({
       ...state,
       phase: 'finalize-attempted',
+      finalizePass: runtime.args.pass ?? '',
       finalizePayload,
     });
     finalizeAttempted = true;
@@ -1463,7 +1468,7 @@ async function finalizeBuild(runtime: Runtime, reserved: ReservedBuild, payload:
       const state = await readReleaseState(runtime);
       if (state && String(state.reservedBuild.id) === String(reserved.id) &&
           state.reservedBuild.previewId === reserved.previewId && state.phase === 'finalize-attempted') {
-        await writeReleaseState({ ...state, phase: 'reserved', finalizePayload: undefined });
+        await writeReleaseState({ ...state, phase: 'reserved', finalizePass: undefined, finalizePayload: undefined });
         throw new Error(error.message + ' 请检查产物后在原目录执行同一命令重新上传。');
       }
     }
@@ -1961,6 +1966,15 @@ async function readReleaseState(runtime: Runtime) {
   }
   if (runtime.args.command !== 'fail-pending' && state.previewOnly !== runtime.args.preview) {
     throw new Error('本次 --preview 选项与 .release-build.json 不一致，请在原目录重新执行原命令。');
+  }
+  if ((runtime.args.command === 'deploy' || runtime.args.command === 'release') && state.phase === 'finalize-attempted') {
+    // A retry confirms an existing upload. Never replay or silently change its policy.
+    if (state.finalizePass === undefined && runtime.args.pass) {
+      throw new Error('旧版 .release-build.json 未记录 --pass。请先核对访问策略并设置所需保护，再不带 --pass 重试。仅在核实目标版本上线后单独解除保护。');
+    }
+    if (state.finalizePass !== undefined && state.finalizePass !== (runtime.args.pass ?? '')) {
+      throw new Error('本次 --pass 选项与 .release-build.json 不一致，请在原目录重新执行原命令。');
+    }
   }
   if (state.previewOnly && (!state.apiBaseUrl || !state.requestKey || !isStagedPreview(state.reservedBuild))) {
     throw new Error('无法确认 .release-build.json 中的预览版本，请在控制台核对。');
