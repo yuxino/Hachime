@@ -46,6 +46,12 @@ function load({
 }
 
 describe('generated tracker in a document lifecycle', () => {
+  it('retains only the package extension when a download filename must be masked', () => {
+    const p = load();
+    p.api.track('download', 'https://cdn.example/builds/0123456789abcdef0123456789abcdef.AppImage?key=private');
+    expect(p.rows()[1].target).toBe('https://cdn.example/builds/:id.appimage');
+  });
+
   it('keeps the behavior sequence contiguous across telemetry and errors', () => {
     const p = load({ referrer: 'https://search.example/private?q=hidden', search: '?utm_source=github' });
     p.advance(2000);

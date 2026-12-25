@@ -91,7 +91,13 @@ export function normalizeAnalyticsTarget(input: unknown): string | null {
     // URL canonicalization catches integer/hex/abbreviated IPv4 too. Omit all literal
     // IPs and non-public hostnames rather than exposing intranet addresses to reports.
     if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host) || /^[0-9.]+$/.test(host) || /(?:^|\.)(?:localhost|local|internal|lan|home|invalid)$/.test(host)) return null;
-    const result = url.protocol + '//' + host + redactAnalyticsPath(url.pathname);
+    const path = redactAnalyticsPath(url.pathname);
+    // The tracker serializes this function. Keep the package list in sync with
+    // attribution.ts and retain only a recognized suffix on masked filenames.
+    const suffix = path.endsWith('/:id')
+      ? /\.(?:dmg|exe|zip|msi|apk|rpm|pkg|deb|appimage)$/i.exec(url.pathname)?.[0].toLowerCase()
+      : undefined;
+    const result = url.protocol + '//' + host + path + (suffix ?? '');
     return result.length <= 2048 ? result : null;
   } catch { return null; }
 }
