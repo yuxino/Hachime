@@ -7,10 +7,15 @@ import { PreviewActions } from './PreviewActions';
 
 type Target = { project?: ProjectOverview; slug: string };
 
-export function PublishDialogTarget({ project, slug }: Target) {
+export function PublishDialogTarget({ project, slug, previewOnly, onPreviewChange, local }: Target & {
+  previewOnly?: boolean;
+  onPreviewChange?: (value: boolean) => void;
+  local?: boolean;
+}) {
   const offline = project && isProjectOffline(project);
   const domain = projectPageUrl(project?.liveUrl)?.host;
-  const mode = project?.buildMode === 'stage' ? '保留为候选，不切换线上版本。'
+  const mode = previewOnly ? '本次不上线，下次仍按项目设置发布。'
+    : project?.buildMode === 'stage' ? '保留为候选，不切换线上版本。'
     : !project || project.buildMode === 'immediate' ? '默认切换到新版本。'
     : '发布方式未返回，请先核对项目设置。';
   const access = !project ? '首次发布默认公开。若启用组织登录，访客仍需验证。'
@@ -19,14 +24,22 @@ export function PublishDialogTarget({ project, slug }: Target) {
     : project.accessPolicy === 'passcode' ? '口令访问'
     : project.accessPolicy === 'public' ? '无需口令，仍可能要求组织登录。'
     : '访问策略未知';
-  const Icon = offline ? PowerOff : project?.isEnvironment || project?.accessPolicy === 'passcode' ? LockKeyhole : Globe;
+  const Icon = offline ? PowerOff : previewOnly || project?.isEnvironment || project?.accessPolicy === 'passcode' ? LockKeyhole : Globe;
 
   return <section aria-label="发布目标" className="flex items-start gap-2.5 rounded-xl bg-raised px-3.5 py-3 text-xs leading-5">
     <Icon size={16} className="mt-0.5 shrink-0 text-ink-secondary" aria-hidden="true" />
-    <div className="min-w-0">
-      {slug && <p className="mb-1 break-all font-medium">{slug}{domain && <span className="text-ink-secondary"> · {domain}</span>}</p>}
+    <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        {slug && <p className="min-w-0 break-all font-medium">{slug}{domain && <span className="text-ink-secondary"> · {domain}</span>}</p>}
+        {onPreviewChange && (previewOnly || project?.buildMode !== 'stage') && <label className="flex cursor-pointer items-center gap-1.5 font-medium">
+          <input type="checkbox" className="size-4 accent-ink" checked={!!previewOnly} onChange={e => onPreviewChange(e.target.checked)} />
+          本次仅预览
+        </label>}
+      </div>
       <p className="text-ink-secondary">{mode}</p>
-      <p className="text-ink-secondary">{access}</p>
+      <p className="text-ink-secondary">{previewOnly && !offline
+        ? local ? '预览需要授权，已有的口令和组织登录仍然生效。' : '预览需要授权。公开存储地址仍可能被直接访问。'
+        : access}</p>
     </div>
   </section>;
 }
@@ -69,11 +82,13 @@ export function PublishDialogResult({ project, slug, build, onOpen }: ResultProp
           <span className="shrink-0">打开站点</span><span className="truncate font-mono">{live.domain}</span>
           <ArrowUpRight className="shrink-0" size={16} aria-hidden="true" />
         </a>
-      : preview && (isPrivatePreview(preview.href) || !project?.isEnvironment) ?
-        <PreviewActions project={slug} version={preview.version} href={preview.href} versionLabel={releaseLabel(build)}
-          className="mofu-btn-primary min-h-11 w-full">
-          预览此版本 <ArrowUpRight size={16} aria-hidden="true" />
-        </PreviewActions>
+      : preview && (isPrivatePreview(preview.href) || (!candidate && !project?.isEnvironment)) ?
+        <div className="flex items-center gap-2">
+          <PreviewActions project={slug} version={preview.version} href={preview.href} versionLabel={releaseLabel(build)}
+            manage={candidate} className="mofu-btn-primary min-h-11 flex-1">
+            预览此版本 <ArrowUpRight size={16} aria-hidden="true" />
+          </PreviewActions>
+        </div>
       : sameSite && <p className="text-sm text-ink-secondary">未返回可用地址，请到项目设置核对域名。</p>}
     <button type="button" className="mofu-btn-ghost min-h-11 w-full"
       onClick={() => sameSite ? onOpen(slug, build.version, isPreviewId(build.previewId) ? build.previewId : undefined) : onOpen(slug)}>

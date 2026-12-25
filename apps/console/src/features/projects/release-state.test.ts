@@ -343,6 +343,13 @@ describe('deriveProjectReleaseState', () => {
 
 
 describe('release policy wording', () => {
+  it('describes the reserved preview even if the next release will go live immediately', () => {
+    const state = deriveProjectReleaseState({ overview: null, runtime: null, buildMode: 'immediate',
+      builds: [build(1, 'pending', { activationModeSnapshot: 'stage' })] });
+    expect(state.description).toContain('候选版本');
+    expect(state.description).not.toContain('自动上线');
+  });
+
   it.each(['stable', 'empty', 'pending', 'active-task'] as const)('uses the confirmed policy in %s state', kind => {
     for (const mode of ['stage', 'immediate', null] as const) {
       const state = deriveProjectReleaseState({

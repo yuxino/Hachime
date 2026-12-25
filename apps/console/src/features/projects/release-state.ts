@@ -70,13 +70,14 @@ export function deriveProjectReleaseState({
   hasActiveReleaseTask = false,
   buildMode = null,
 }: ProjectReleaseStateInput): ProjectReleaseState {
-  const outcome = buildMode === 'stage'
-    ? '构建成功后生成候选版本，检查后需单独上线。'
-    : buildMode === 'immediate'
-      ? '构建成功后会自动上线。'
-      : '发布策略尚未确认，请先核对发布设置；暂不能确定是否自动上线。';
   const orderedBuilds = [...builds].sort(compareBuildsNewestFirst);
   const pendingBuilds = orderedBuilds.filter((build) => build.status === 'pending');
+  const mode = (!hasActiveReleaseTask && pendingBuilds.length ? pendingBuilds[0].activationModeSnapshot : null) ?? buildMode;
+  const outcome = mode === 'stage'
+    ? '构建成功后生成候选版本，检查后需单独上线。'
+    : mode === 'immediate'
+      ? '构建成功后会自动上线。'
+      : '发布策略尚未确认，请先核对发布设置；暂不能确定是否自动上线。';
   const production = deriveProduction(overview, runtime, orderedBuilds);
   const productionLabel = production.version == null ? '' : releaseLabel(releaseAt(production.version, overview, production.build));
   const latestDelivery = deriveLatestDelivery(orderedBuilds);

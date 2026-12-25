@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setLocale } from '../../i18n/locale';
 import type { ProjectOverview, ReleaseBuild } from '../../types';
@@ -47,14 +47,66 @@ function choose(...paths: string[]) {
   fireEvent.change(screen.getByLabelText('选择站点目录'), { target: { files } });
 }
 
-function fill() {
+async function fill() {
   const name = screen.getByLabelText<HTMLInputElement>('项目标识');
   if (!name.readOnly) fireEvent.change(name, { target: { value: 'demo' } });
   choose('index.html', 'assets/main.js');
   fireEvent.change(screen.getByLabelText('发布密钥'), { target: { value: 'release-fixture' } });
+  await waitFor(() => expect(document.querySelector('button[type=submit]')).toHaveProperty('disabled', false));
 }
 
 describe('first deploy', () => {
+  it.each([undefined, prior])('keeps a one-off preview private and opens sharing only on request', async project => {
+    vi.mocked(deployFolder).mockResolvedValueOnce({ ...build, isCurrent: false, status: 'uploaded', activatedAt: null });
+    mount(project);
+    await fill();
+    const toggle = screen.getByLabelText('本次仅预览');
+    expect(toggle).toHaveProperty('checked', false);
+    fireEvent.click(toggle);
+    expect(screen.queryByText(/默认切换到新版本|首次发布默认公开/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '命令行' }));
+    expect(screen.getByLabelText('创建预览')).toHaveProperty('value', 'hachime deploy dist --project demo --preview');
+    expect(screen.queryByText(/GitHub Release/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '上传目录' }));
+    fireEvent.change(screen.getByLabelText('发布密钥'), { target: { value: 'release-fixture' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建预览' }));
+    await screen.findByRole('button', { name: '预览此版本' });
+    expect(vi.mocked(deployFolder).mock.calls[0][5]).toBe(true);
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByText('生成分享链接')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '管理 spring 预览' }));
+    expect(screen.getByText('生成分享链接')).toBeTruthy();
+  });
+
+  it('checks the selected entry before enabling upload and drops stale results on replacement', async () => {
+    mount();
+    await fill();
+    const select = (html: string) => {
+      const file = new File([html], 'index.html');
+      fireEvent.change(screen.getByLabelText('选择站点目录'), { target: { files: [file] } });
+    };
+    select('<script src="/absent.js?secret=example"></script>');
+    expect(await screen.findByText(/找不到入口引用的/)).toBeTruthy();
+    expect(screen.getByText('仍要上传并发布')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('secret');
+    select('<script src="late.js"></script>');
+    select('');
+    await screen.findByText(/是空文件/);
+    expect(screen.queryByText(/late.js|absent.js/)).toBeNull();
+    expect(screen.getByRole('button', { name: '上传并发布' })).toHaveProperty('disabled', true);
+    expect(deployFolder).not.toHaveBeenCalled();
+  });
+
+  it('keeps missing path warnings and preview controls localized', async () => {
+    setLocale('en');
+    mount(prior);
+    fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [new File(['<script src="/app.js"></script>'], 'index.html')] } });
+    await screen.findByText(/missing.*build paths/);
+    fireEvent.click(screen.getByLabelText('Preview only this time'));
+    expect(screen.getByText('Create preview')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/\p{Script=Han}/u);
+  });
+
   it('shows only actual upload paths and flags project files before publishing', () => {
     mount();
     choose('index.html', 'package.json', 'src/main.ts', '.env', 'node_modules/lib.js', '.well-known/assetlinks.json');
@@ -71,9 +123,9 @@ describe('first deploy', () => {
     expect(deployFolder).not.toHaveBeenCalled();
   });
 
-  it('keeps a large file list small and lets the user search without submitting', () => {
+  it('keeps a large file list small and lets the user search without submitting', async () => {
     mount();
-    fill();
+    await fill();
     choose('index.html', ...Array.from({ length: 300 }, (_, n) => 'assets/chunk-' + n + '.js'));
     fireEvent.click(screen.getByText('待上传文件'));
     expect(screen.getAllByRole('listitem').length).toBeLessThanOrEqual(10);
@@ -90,7 +142,7 @@ describe('first deploy', () => {
   it('keeps first-time setup separate from a known project and opens the live URL only on activation', async () => {
     vi.mocked(deployFolder).mockResolvedValueOnce(build);
     const onOpen = mount();
-    fill();
+    await fill();
     expect(screen.queryByRole('link')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '上传并发布' }));
     const live = await screen.findByRole('link', { name: /打开站点/ });
@@ -104,7 +156,8 @@ describe('first deploy', () => {
   it('explains candidate mode and protects a private preview, even with a live URL in the response', async () => {
     vi.mocked(deployFolder).mockResolvedValueOnce({ ...build, isCurrent: false, status: 'uploaded', activatedAt: null });
     mount({ ...prior, buildMode: 'stage', accessPolicy: 'passcode' });
-    fill();
+    await fill();
+    expect(screen.queryByLabelText('本次仅预览')).toBeNull();
     expect(screen.getByText(/口令访问/)).toBeTruthy();
     expect(screen.getByText(/不切换线上版本/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '上传候选版本' }));
@@ -116,7 +169,7 @@ describe('first deploy', () => {
   it('keeps a live environment behind a ticket even when its access policy is public', async () => {
     vi.mocked(deployFolder).mockResolvedValueOnce(build);
     mount({ ...prior, isEnvironment: true });
-    fill();
+    await fill();
     expect(screen.getByText(/私密环境/)).toBeTruthy();
     expect(screen.queryByText(/公开访问|首次发布默认公开/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '上传并发布' }));
@@ -127,7 +180,7 @@ describe('first deploy', () => {
   it('does not promise activation with missing policy or surface links while offline', async () => {
     vi.mocked(deployFolder).mockResolvedValueOnce(build);
     mount({ ...prior, buildMode: undefined, accessPolicy: 'offline' });
-    fill();
+    await fill();
     expect(screen.getByText(/发布方式未返回/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '按项目设置上传' }));
     expect(await screen.findByText(/恢复访问后/)).toBeTruthy();
@@ -138,7 +191,7 @@ describe('first deploy', () => {
     vi.mocked(deployFolder).mockRejectedValueOnce(new UnconfirmedRelease(14, 5, '', identity));
     vi.mocked(confirmRelease).mockResolvedValueOnce(build);
     mount();
-    fill();
+    await fill();
     fireEvent.click(screen.getByRole('button', { name: '上传并发布' }));
     const retry = await screen.findByRole('button', { name: '重新确认版本' });
     expect(screen.getByText(/不会重复上传/)).toBeTruthy();
@@ -152,7 +205,7 @@ describe('first deploy', () => {
   it('retains the site after a rejected upload and requires reselecting incomplete output', async () => {
     vi.mocked(deployFolder).mockRejectedValueOnce(new ArtifactMismatch('请重新选择目录上传。'));
     mount();
-    fill();
+    await fill();
     fireEvent.click(screen.getByRole('button', { name: '上传并发布' }));
     await screen.findByRole('alert');
     expect(screen.getByLabelText('项目标识')).toHaveProperty('value', 'demo');
@@ -160,13 +213,13 @@ describe('first deploy', () => {
     expect(screen.queryByText('待上传文件')).toBeNull();
     choose('index.html');
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByRole('button', { name: '上传并发布' })).toHaveProperty('disabled', false);
+    await waitFor(() => expect(screen.getByRole('button', { name: '上传并发布' })).toHaveProperty('disabled', false));
   });
 
   it('keeps local storage failures actionable without suggesting cloud bucket settings', async () => {
     vi.mocked(deployFolder).mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce(build);
     mount();
-    fill();
+    await fill();
     fireEvent.click(screen.getByRole('button', { name: '上传并发布' }));
     const error = await screen.findByRole('alert');
     expect(error.textContent).toContain('网关');
@@ -180,7 +233,7 @@ describe('first deploy', () => {
   it('never advertises a previously activated version as a fresh candidate', async () => {
     vi.mocked(deployFolder).mockResolvedValueOnce({ ...build, status: 'uploaded', isCurrent: false });
     mount(prior);
-    fill();
+    await fill();
     fireEvent.click(screen.getByRole('button', { name: '上传并发布' }));
     await screen.findByText(/核对当前状态/);
     expect(screen.queryByRole('link')).toBeNull();
@@ -190,7 +243,7 @@ describe('first deploy', () => {
   it('never offers links from another project or substitutes the storage URL for a site', async () => {
     vi.mocked(deployFolder).mockResolvedValueOnce({ ...build, project: 'other', publicUrl: 'https://bucket.invalid/' });
     const onOpen = mount();
-    fill();
+    await fill();
     fireEvent.click(screen.getByRole('button', { name: '上传并发布' }));
     await screen.findByText(/核对当前状态/);
     expect(screen.queryByRole('link')).toBeNull();

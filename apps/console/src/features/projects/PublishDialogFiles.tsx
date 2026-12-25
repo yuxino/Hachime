@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { AlertCircle, ChevronDown, ChevronLeft, ChevronRight, FileCheck2, Search } from 'lucide-react';
 import { locale } from '../../i18n/locale';
 import type { UploadFolder } from './browser-deploy';
+import type { EntryIssue } from './entry-check';
 
 const pageSize = 8;
 
@@ -18,8 +19,22 @@ export function FolderSize({ folder }: { folder: UploadFolder }) {
     {folder.skipped > 0 && ` · 已排除 ${folder.skipped.toLocaleString(locale())} 个文件`}</>;
 }
 
-// Only inspect paths returned by prepareFolder. Do not read or render file contents.
-export function PublishDialogFiles({ folder, index }: { folder: UploadFolder; index: string }) {
+function entryMessage({ kind, path, suggestion }: EntryIssue) {
+  switch (kind) {
+    case 'empty': return `${path} 是空文件，请重新构建并更换目录。`;
+    case 'too-large': return '入口超过 256 KiB，已跳过本地检查。';
+    case 'unreadable': return '无法检查入口，请核对文件或先预览。';
+    case 'relative': return `刷新深层页面时可能找不到 ${path}。试试 ${suggestion}。`;
+    case 'source': return `入口仍在加载源码 ${path}。请先构建，再选择输出目录。`;
+    case 'missing': return suggestion
+      ? `入口引用了 /${path}，目录中只有 /${suggestion}。请核对构建路径。`
+      : `找不到入口引用的 /${path}。请核对文件和构建路径。`;
+  }
+}
+
+export function PublishDialogFiles({ folder, index, issues }: {
+  folder: UploadFolder; index: string; issues: EntryIssue[] | null;
+}) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const looksLikeSource = useMemo(() => folder.files.some(({ path }) =>
@@ -30,7 +45,13 @@ export function PublishDialogFiles({ folder, index }: { folder: UploadFolder; in
   }, [folder, query]);
   const pages = Math.ceil(matches.length / pageSize);
   return <>
-    {looksLikeSource && <div role="alert" className="mt-2 flex gap-2 text-xs leading-5 text-warning-text">
+    {issues && issues.length > 0 && <div role="status" className="mt-2 flex gap-2 text-xs leading-5 text-warning-text">
+      <AlertCircle className="mt-0.5 shrink-0" size={15} aria-hidden="true" />
+      <ul className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+        {issues.map(issue => <li key={issue.path}>{entryMessage(issue)}</li>)}
+      </ul>
+    </div>}
+    {looksLikeSource && !issues?.some(issue => issue.kind === 'source') && <div role="alert" className="mt-2 flex gap-2 text-xs leading-5 text-warning-text">
       <AlertCircle className="mt-0.5 shrink-0" size={15} aria-hidden="true" />
       检测到项目配置，可能选中了源码目录。请核对文件，或改选构建后的 dist 或 build。
     </div>}

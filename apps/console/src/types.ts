@@ -13,6 +13,7 @@ export interface ReleaseIdentity {
 
 export interface ReleaseBuild extends ReleaseIdentity {
   id: number;
+  activationModeSnapshot?: RolloutBuildMode;
   project?: string;
   version: number;
   status: 'pending' | 'uploaded' | 'active' | 'failed' | 'deleting';

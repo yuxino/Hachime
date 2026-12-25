@@ -134,6 +134,38 @@ it('fails before any upload if the server reserved a different project', async (
   expect(events).toEqual([]);
 });
 
+it('requires a staged, privately addressable reservation and never falls back on older gateways', async () => {
+  const { requests } = service();
+  const files = folder();
+  const base = { id: 17, version: 3, project: 'demo', status: 'pending' };
+  const preview = () => deployFolder('demo', files, 'key', vi.fn(), '', true);
+  requests.mockResolvedValueOnce(new Response('', { status: 404 }))
+    .mockResolvedValueOnce(ok({ ...base, activationModeSnapshot: 'stage' }))
+    .mockResolvedValueOnce(ok({ ...base, activationModeSnapshot: 'immediate', previewId: 'a'.repeat(24) }));
+  await expect(preview()).rejects.toThrow('升级网关');
+  await expect(preview()).rejects.toThrow('仅预览');
+  await expect(preview()).rejects.toThrow('仅预览');
+  expect(requests.mock.calls.map(([url]) => url.split('/').pop())).toEqual(Array(3).fill('reserve-preview'));
+  const keys = () => requests.mock.calls.filter(([url]) => url.includes('/reserve')).map(([, init]) => JSON.parse(String(init.body)).requestKey);
+  expect(new Set(keys()).size).toBe(1);
+  await deployFolder('demo', files, 'key', vi.fn());
+  expect(new Set(keys()).size).toBe(2);
+});
+
+it('reconfirms a one-off preview without reserving a live build or uploading twice', async () => {
+  const previewId = 'ab'.repeat(12);
+  const staged = { id: 17, version: 3, project: 'demo', previewId, activationModeSnapshot: 'stage' };
+  const { requests, events } = service('lost', previewId);
+  requests.mockRejectedValueOnce(new TypeError('network')).mockResolvedValueOnce(ok({ ...staged, status: 'pending' }));
+  await expect(deployFolder('demo', folder(), 'key', vi.fn(), '', true)).rejects.toBeInstanceOf(UnconfirmedRelease);
+  requests.mockResolvedValueOnce(ok({ ...staged, status: 'uploaded', isCurrent: false }));
+  await expect(confirmRelease(17, 3, 'key', 3, { previewId })).resolves.toMatchObject({ status: 'uploaded' });
+  expect(requests.mock.calls.slice(0, 2).map(([url]) => url.split('/').pop())).toEqual(['reserve-preview', 'reserve-preview']);
+  expect(requests.mock.calls[0][1].body).toEqual(requests.mock.calls[1][1].body);
+  expect(events.filter(e => e === 'upload-urls')).toHaveLength(1);
+  expect(events).not.toContain('reserve');
+});
+
 it('preserves the version ID and shows an actionable message on auth failure during re-confirmation', async () => {
   const { requests } = service();
   requests.mockResolvedValueOnce(Response.json({ code: 401 }, { status: 401 }));
