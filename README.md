@@ -24,7 +24,7 @@
 使用 Node.js 22.12 或更高版本。已下载源码包时，直接在解压后的工程根目录从 `npm ci` 开始。也可以用 [Docker Compose](docs/deployment.zh-CN.md#使用-docker-compose)。
 
 ```bash
-git clone --depth 1 --branch v0.2.7 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.8 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&
