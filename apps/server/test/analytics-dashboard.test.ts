@@ -6,6 +6,7 @@ vi.mock('../src/config/database', () => ({ ensureDataSourceInitialized: vi.fn() 
 vi.mock('../src/config/env', () => ({ getEnvironment: () => ({ analyticsEnabled: true }) }));
 vi.mock('../src/analytics/enrichment', () => ({ enrichAnalyticsRequest: vi.fn(), getAnalyticsGeoStatus: async () => ({ configured: false, available: false }), getAnalyticsAsnStatus: async () => ({ configured: false, available: false }) }));
 import { parseDashboardQuery, emptyDashboard, readDashboard } from '../src/analytics/dashboard';
+import { parseAttributionQuery, readAttribution } from '../src/analytics/attribution';
 import { createAnalyticsRouter } from '../src/analytics/routes';
 import { createControlPlaneAuth } from '../src/middleware/control-plane-auth';
 import { AnalyticsService } from '../src/analytics/service';
@@ -170,13 +171,36 @@ describe('analytics dashboard ranges and filters', () => {
 });
 
 describe('dashboard HTTP authorization', () => {
-  const service = { record: vi.fn(), summary: vi.fn(), dashboard: vi.fn().mockResolvedValue({ enabled: true }), projectTrends: vi.fn() };
+  const service = { attribution: vi.fn().mockResolvedValue({ enabled: true }), record: vi.fn(), summary: vi.fn(), dashboard: vi.fn().mockResolvedValue({ enabled: true }), projectTrends: vi.fn() };
   function app(enabled = true) {
     const app = express();
     app.use(createControlPlaneAuth({ adminToken: 'admin-secret', releaseToken: 'release-secret', adminAuthEnabled: true }));
     app.use('/api/v1/analytics', createAnalyticsRouter({ enabled: () => enabled, service, resolveProject: async () => 'site', canAccessProject: async () => true }));
     return app;
   }
+  it('protects aggregate attribution and validates download scope before reading events', async () => {
+    const endpoint = '/api/v1/analytics/attribution';
+    const admin = (suffix = '', enabled = true) => request(app(enabled)).get(endpoint + suffix).set('Authorization', 'Bearer admin-secret');
+    await request(app()).get(endpoint).expect(401);
+    await request(app()).get(endpoint).set('Authorization', 'Bearer release-secret').expect(403);
+    for (const query of ['?event=one&event=two', '?event=bad%3F', '?event=x&target=package', '?event=download&target=other']) {
+      await admin(query).expect(400);
+    }
+    const disabled = await admin('', false).expect(200);
+    expect(disabled.body.data.enabled).toBe(false);
+    expect(service.attribution).not.toHaveBeenCalled();
+    const result = await admin('?project=demo&event=download&target=package').expect(200);
+    expect(result.headers['cache-control']).toContain('no-store');
+    expect(service.attribution).toHaveBeenCalledWith(expect.objectContaining({ filters: { project: 'demo' }, event: 'download', packages: true }));
+  });
+  it('distinguishes missing event tables from an actual database error', async () => {
+    const scope = parseAttributionQuery({}, NOW);
+    const query = vi.fn().mockRejectedValueOnce({ code: 'ER_NO_SUCH_TABLE' }).mockRejectedValueOnce({ code: 'ER_BAD_FIELD_ERROR' }).mockRejectedValueOnce({ code: 'ETIMEDOUT' });
+    for (let i = 0; i < 2; i++) {
+      await expect(readAttribution({ query }, scope)).resolves.toMatchObject({ enabled: false, unavailableReason: 'schema' });
+    }
+    await expect(readAttribution({ query }, scope)).rejects.toMatchObject({ code: 'ETIMEDOUT' });
+  });
   it('requires admin before accepting filters or returning dimensions', async () => {
     await request(app()).get('/api/v1/analytics/dashboard').expect(401);
     await request(app()).get('/api/v1/analytics/dashboard').set('Authorization', 'Bearer release-secret').expect(403);

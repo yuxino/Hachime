@@ -1,5 +1,13 @@
 # 页面访问统计
 
+## 哪些来源带来了操作
+
+在统计概览点「来源与流量」，选一个项目和日期，再选「下载链接点击」或「应用包与 ZIP 点击」。管理员也可以查询 `GET /api/v1/analytics/attribution?project=demo&event=download&target=package`。省略 `target` 可看所有下载点击，省略两个参数可看全部操作。支持概览的日期和维度。操作菜单列出最常见的 30 个事件，接口接受单个合法事件名。
+
+按北京时间统计已存行为明细，包含自动化流量。明细 PV 不受操作选择影响。触发访问按项目与会话去重，使用每次操作发生时记录的来源。同一会话可能出现在多行。仅列操作最多的 20 个来源，总计始终覆盖所有匹配行。无法用明细推断未记录的访问、实际人数或安装完成数。应用包筛选只检查下载目标的 DMG、EXE、MSI、PKG、APK、DEB、RPM、AppImage、ZIP 后缀，忽略查询和片段。
+
+来源未知仍可能带有 UTM 或应用内浏览器信息，两类可重叠。日志候选不用于推断来源。明细与概览覆盖范围可能不同，未携带会话标识的 PV 只进入汇总。在保留期边界或触发容量限制时，明细可能不全。渠道、质量和版本对比按存储的 UTC 自然日展示，北京时间每天 08:00 换日。
+
 ## 浏览器访问目录
 
 管理员接口 `GET /api/v1/analytics/browsers` 在所选北京时间日期及项目范围内返回浏览器目录，支持原有联合维度、`activity=all|repeat|multi|download|outbound`、最多 256 个 Unicode 字符的 `search`、非负 `offset` 及 `limit=25|50|100`（默认 50）。目录在一致快照中分批读取整个所选范围的已存事件，按完整浏览器 ID 归并，再执行活动、历史记录搜索、排序及分页。`sort=recent|visits|pageviews|downloads` 分别按最近访问、访问次数、页面数或下载点击数排序，默认 `recent`；指标平局依次按最近访问和完整 ID 排序。`pagination.matched` 为筛选后数量，`pagination.sort` 回显排序方式，`totals` 保留活动/搜索前的完整范围。搜索也支持安全的已存客户端 IP、带长项目名的完整站内 ID，排除 CDN 节点 IP 和连接地址；城市和网络组织等维度仍沿用原上限。
@@ -41,24 +49,28 @@ Hachime 通过托管 HTML 注入脚本，核心统计保存在 MySQL。选择 IP
 
 - `GET /api/v1/analytics/projects/:project?days=7|30`：仅管理员认证可读取。沿用 `{code,message,data}` 包装，`data` 包含 `project`、`days`、`timezone:"UTC"`、`enabled`、`totalPageViews`、`daily:[{date,pageViews}]`、`pages:[{path,pageViews}]`、`referrers:[{host,pageViews}]`。每日趋势补零，页面/来源各取前 50 项；关闭时返回 `enabled:false` 和零值，不访问数据库。响应禁止缓存。
 - `POST /api/v1/analytics/collect`：公共写入入口，JSON 为 `{path:"/docs",referrer:"https://search.example",visitorId:"随机 UUID v4"}`；`visitorId` 可省略以兼容旧采集器，不接受客户端 project。服务端由已登记的 Host 与实际可用 release 确认站点，要求 Origin 同源。受保护站点还要求有效站点认证 cookie。成功/隐私退出/关闭时返回 204，无业务数据；格式错误 400、来源不符 403、站点不存在 404、认证失败 401、限流 429、数据库失败 503。
-- PV 是页面浏览量：初次加载及 `history.pushState`、`replaceState`、`popstate` 的 pathname 变化计数。同路径重复状态更新、query/hash 变化不计数；hash 路由只按基础 pathname 汇总。刷新会新增 PV。工作台的 UV 使用随机浏览器标识在项目内去重；旧单项目汇总接口仍只返回 PV。
+- PV 是页面浏览量：初次加载及 `history.pushState`、`replaceState`、`popstate` 的 pathname 变化计数。同路径重复状态更新、query/hash 变化不计数；hash 路由只按基础 pathname 汇总。刷新和从浏览器前进后退缓存恢复页面各新增一次 PV。预渲染页面在激活后才统计。工作台的 UV 使用随机浏览器标识在项目内去重；旧单项目汇总接口仍只返回 PV。
 - `direct` 表示无可用来源，不能推断为主动输入网址；`internal` 表示普通域名的站内来源，不是外部推广渠道。来源为 IPv4/IPv6 字面量、`localhost` 或其子域时统一保存为 `other`，包括内网地址；其他来源只保留普通 hostname。SPA 后续导航保留本次文档的进入来源。
 
 ### 入口来源归因
 
-新版采集器用标签页的 `sessionStorage` 保存规范化后的入口来源和最近一次页面访问时间。普通站内跳页与 SPA 路由都沿用入口；超过 30 分钟没有新的页面访问后失效，后续站内跳页归为站内来源。query/hash-only 变化不算访问，也不延长这个窗口。刷新或历史恢复仅在已有入口未过期时继续沿用。
+采集器把入口来源和最近一次页面浏览时间保存在当前标签页的 `sessionStorage`。站内跳转、SPA 导航、刷新和历史恢复沿用有效入口。连续 30 分钟没有新 PV，入口失效，后续站内跳转归为 `internal`。点击、异常、停留上报和 query/hash 变化不会延长这个窗口。
 
-新的外部入口会替换原来源；没有 referrer 的新导航不会继承旧外部来源。直接/未提供来源的入口可以在连续站内跳转中保留为空，避免把它改算成站内来源。禁用存储时仍计 PV，跨页面入口归因可能不可用；DNT/GPC 下不读写来源存储。存储不含 URL 路径、原始查询、片段、端口、凭据或新的用户标识，仅增加经过白名单归一化的来源标记，也不保存 IP/localhost 来源。
+新的外部入口替换原来源。新导航未提供来源时，不继承旧外部来源。浏览器阻止存储时仍可计 PV，同一文档内可以沿用入口，跨页面可能丢失。DNT、GPC 或暂停采集生效时，脚本不发送请求，也不读写来源存储。
+
+- 来源排行优先采用浏览器报告的来源。缺失时，只有认可的 `utm_source` 或 `ref` 标记能补充排行，并保留参数前缀。例如 `?utm_source=hn` 记为 `utm_source:news.ycombinator.com`。这只能说明链接带了标记。
+- 推广报表另外保存经校验的 `utm_source/medium/campaign/content/term` 和去敏后的外部来源路径。入口没有 `utm_source` 时，只从 `ref`、`via`、`from` 选择已知渠道。普通邀请码不会作为渠道上报。重复参数不合并。来源路径不含查询串、片段、端口或凭据，IP 与本地主机不保留。浏览器只提供域名时，无法恢复具体来源文章。
+- 例如访客从 `https://forum.example/article` 打开 `/docs?utm_source=newsletter&utm_campaign=issue-5`。来源排行记为 `forum.example`，推广报表可按 `newsletter` 和 `issue-5` 分析。站内按钮点击沿用有效入口，不覆盖推广渠道。
 
 来源 PV 是归因的页面浏览次数，不是引流人数或入口次数；同一浏览器可出现在多个来源 UV 分组。来源仍依赖浏览器提供的信息：no-referrer、复制链接、部分应用内打开等无法还原。推广参数不被当成已观察到的 referrer。历史原来源与计数保持不变，保留日志中的候选只通过补充字段标为未确证，不计入来源排行。跨新旧采集版本的来源结构变化不能直接当成推广效果变化。新增三个补充字段须先迁移数据库；部署 API 后新加载的托管页面获得新版脚本，已打开页面继续使用原脚本。
 
 ## 隐私、存储与边界
 
-使用第一方随机浏览器标识，不使用指纹或第三方追踪服务。浏览器用安全随机 UUID v4 标识保存在同源 `localStorage`，最长复用 90 天；UV 服务器存储 `SHA-256([project, UUID])` 哈希，不存原始标识；跨站行为标识另见下文。行为事件向统计库保存可信请求的完整公网 IP（仅作辅助），不保存原始 User-Agent 或完整 URL 查询串和片段。选定的 UTM 标签、去敏后的外部来源路径和事件属性可能写入附加表；来源 URL 内的 IP 字面量也不保留。行为分析另存逐次页面/事件及匿名访问顺序，具体字段和边界见下节。浏览器与服务端均尊重 DNT=1 和 GPC，退出时不读写访客存储。聚合统计的路径与来源维持原有规范化；逐次行为另存完整原始 pathname，去掉查询参数与片段。聚合路径中，邮箱、数字/UUID、长不透明值、已知账号/令牌等敏感路由后的动态段替换为 `:id`。
+使用第一方随机浏览器标识，不使用指纹或第三方追踪服务。浏览器用安全随机 UUID v4 标识保存在同源 `localStorage`，最长复用 90 天；UV 服务器存储 `SHA-256([project, UUID])` 哈希，不存原始标识；跨站行为标识另见下文。行为事件向统计库保存可信请求的完整公网 IP（仅作辅助），不保存原始 User-Agent 或完整 URL 查询串和片段。选定的 UTM 标签、去敏后的外部来源路径和事件属性可能写入附加表；来源 URL 内的 IP 字面量也不保留。行为分析另存逐次页面/事件及匿名访问顺序，具体字段和边界见下节。浏览器与服务端均尊重 DNT=1 和 GPC，退出时不读写访客存储。聚合统计的路径与来源维持原有规范化；逐次行为另存去敏后的 pathname，去掉查询参数与片段。聚合路径中，邮箱、数字/UUID、长不透明值、已知账号/令牌等敏感路由后的动态段替换为 `:id`。
 
-UV 表示项目内匿名浏览器标识数量，不是现实人数；跨项目行为关联使用独立的共享浏览器标识，UV 口径保持不变。不同设备、不同域名、清除存储或标识到期会重新计数；同浏览器不代表同一个人。存储读写失败或安全随机数不可用时只记录 PV，不上传每次刷新都会变化的临时标识。`uvComplete` 只说明匹配 PV 是否都有匿名标识，不能证明真实访客身份或消除上述估计误差。
+UV 表示项目内匿名浏览器标识数量，不是现实人数；跨项目行为关联使用独立的共享浏览器标识，UV 口径保持不变。不同设备、不同域名、清除存储或标识到期会重新计数；同浏览器不代表同一个人。无法取得或持久化浏览器标识时，仍可记录 PV，无法据此补出 UV。`uvComplete` 只说明匹配 PV 是否都有匿名标识，不能证明真实访客身份或消除上述估计误差。
 
-普通语义 slug 仍会保留，无法仅靠启发式证明任意路径都不含姓名等个人信息。需要绝对匿名的项目应使用固定公共路由/不在路径放个人信息，或保持统计关闭。URL query/hash 不会进入采集 JSON，但部署环境的通用 Web 访问日志属于独立设施，需要运维按原有政策处理。
+公开路径和推广参数只使用静态、不含身份信息的标签。脚本和服务端会掩盖常见凭据、邮箱和敏感路径段，但无法可靠识别任意短码或错误文本中的个人信息。涉及敏感内容时应关闭对应采集。统计请求使用 `referrerPolicy: origin`，不发送整页查询串。站点和代理自身的访问日志需独立管理。
 
 PV 表保存 UTC 日期、项目、有限维度及聚合计数；访客表保存日期、项目、桶哈希与项目内访客哈希，以完整主键去重，不保存逐次事件。一次 PV 的总数/路径/来源、已识别 PV 和访客集合在同一事务更新；以项目每日总计行锁串行化维度预算，每项目每天最多 500 种页面、100 种来源，额外长尾分别汇总至 `/:other`、`other`（各最多增加一个汇总桶）。所有查询均使用参数绑定。
 
@@ -76,13 +88,13 @@ PV 表保存 UTC 日期、项目、有限维度及聚合计数；访客表保存
 
 ## 访问路径与转化漏斗
 
-新 tracker 以 30 分钟不活动为界，在当前标签页保存一次匿名访问的 UUID 和递增顺序。每次上报带独立事件 UUID，服务端只保存按项目隔离的哈希。页面浏览增加原有 PV/UV；自定义事件仅进入行为记录。重复事件与 PV/UV 计数位于同一事务，不会因重试增加 PV。老 tracker 的 PV 请求仍有效，但不能补出历史路径。
+新 tracker 以 30 分钟不活动为界，在当前标签页保存一次匿名访问的 UUID 和递增顺序。每次增强页面浏览或点击带独立事件 UUID，服务端只保存按项目隔离的哈希。页面浏览增加原有 PV/UV；自定义事件仅进入行为记录。重复事件与 PV/UV 计数位于同一事务，不会因重试增加 PV。老 tracker 的 PV 请求仍有效，但不能补出历史路径。 停留、性能和异常只进入质量统计，不占用访问序号，也不产生 PV 或 UV。跳出按收到的参与样本估计，页面离开时只有一次浏览、无已记录的其他行为且前台停留不足 10 秒才计入。
 
 静态事件可以使用 `window.mofuAnalytics.track('download')`、`data-mofu-event="开始使用"`，或兼容的 `data-umami-event`。事件名称仅接受不超过 50 字、不带首尾空格的静态标签；可通过第三个参数或 `data-mofu-prop-*` 提交最多 8 个标量属性，避免传入身份信息和密钥。普通下载链接自动记为 `download`，其他站外链接记为 `outbound`。事件额外记录去敏后的点击目标；链接内有静态事件标签时，以标签为事件名并保留链接目标，一次点击只产生一个事件。命名 API 仍兼容原用法，也可传入第二个字符串参数 `window.mofuAnalytics.track('download', 'https://example.com/App_1.0.0.dmg')`。
 
-目标仅限 HTTP(S)，最多 2048 字符：去掉用户名、密码、端口、查询参数、片段，省略 IP、localhost 和内网主机；保留域名与完整 pathname，不再把数字、版本、动态段或长文件名替换为 `:id`。例如 GitHub 的 `.../releases/download/v1.3.0/Lumen_1.3.0_aarch64.dmg` 可区分具体安装包，带签名参数的链接不会保存签名。目标规范化在浏览器和服务端分别执行，并在再次规范化时保持不变。这里记录的是**点击链接**，不会访问目标或追踪跳转后的最终下载结果，也不能据此声称下载完成。
+目标仅限 HTTP(S)，最多 2048 字符：去掉用户名、密码、端口、查询参数、片段，省略 IP、localhost 和内网主机；保留域名和去敏路径。账号、令牌等敏感路由后的动态段、邮箱、长数字和不透明标识替换为 `:id`。例如 GitHub 的 `.../releases/download/v1.3.0/Lumen_1.3.0_aarch64.dmg` 可区分具体安装包，带签名参数的链接不会保存签名。目标规范化在浏览器和服务端分别执行，并在再次规范化时保持不变。这里记录的是**点击链接**，不会访问目标或追踪跳转后的最终下载结果，也不能据此声称下载完成。
 
-DNT/GPC 开启时不生成、读取或上报身份信息；恢复采集时重新开始匿名访问。存储不可用时，行为最多连续到当前文档；没有安全随机数时仅保留原有 PV。带 opener 的新窗口首次导航会丢弃浏览器复制的访问身份，避免串联两个窗口；浏览器自行“复制标签页”且不提供 opener 的特殊情况无法完全区别于同标签页导航。
+DNT/GPC 开启时不生成、读取或上报身份信息；当前文档恢复采集后重新开始访问序列。无法访问会话存储或没有安全随机数时，仅发页面浏览，保留可验证的入口标签和发布信息，不创建临时身份补算 UV。带 opener 的新窗口首次导航会丢弃浏览器复制的访问身份，避免串联两个窗口；浏览器自行“复制标签页”且不提供 opener 的特殊情况无法完全区别于同标签页导航。
 
 `GET /api/v1/analytics/behavior` 继承 dashboard 的日期和维度条件，必须指定 `project`，且仅允许管理员访问。先选择同一条记录满足全部条件的访问，再保留其所选日期内的其他步骤。响应包含 `totals.visits/pageViews/events`、按访问次数排名的 `nodes`、最多 100 条 `journeys`；每条路径最多展示 5 步，`continued` 表示后续仍有记录。总访问减去列出路径的访问之和是未列出部分，不能归为离开网站。
 
@@ -193,9 +205,9 @@ HTTPS 且 hostname 等于 `RELEASE_ROOT_DOMAIN` 或其子域时，采集器使�
 
 服务端根据已验证请求 hostname、HTTPS 和根域配置决定共享范围，拒绝客户端提交 scope/IP。共享 ID 是 `SHA-256(["shared", rootDomain, browserId])`；站内 ID 是既有项目内 visitorHash。对外管理员编号为 `shared:<64位哈希>` 或 `site:<project>:<64位哈希>`。客户端 UUID 不是账号认证凭据，公开采集仍可能被自动化或伪造，唯一编号表示浏览器标识，不保证现实身份。完整公网 IP 来自 Express 的可信代理边界并规范化 IPv4/IPv6；私网、回环等不可用地址为空。IP 变化不会合并或分裂编号。
 
-`GET /api/v1/analytics/visitor?visitorId=...&from=YYYY-MM-DD&to=YYYY-MM-DD` 仅管理员可用，按北京时间查询最近 90 天。精确匹配 shared ID 时返回各项目；site ID 只查询其项目。响应为 `enabled,timezone,range,visitorId,identityScope,generatedAt,coverage:{truncated,eventLimit},totals:{projects,visits,pageViews,events},records`。记录包含项目、访客编号、范围、会话编号、IP、时间、页面完整 URL、聚合路径、事件名、目标和设备/地区上下文。按时间倒序及项目/事件哈希稳定排序，最多 20000 条，截断时 totals 仅统计已返回样本；访问数按项目与会话组合去重。未记录身份的历史事件无法在此关联；不能把空结果解释为该人从未访问。
+`GET /api/v1/analytics/visitor?visitorId=...&from=YYYY-MM-DD&to=YYYY-MM-DD` 仅管理员可用，按北京时间查询最近 90 天。精确匹配 shared ID 时返回各项目；site ID 只查询其项目。响应为 `enabled,timezone,range,visitorId,identityScope,generatedAt,coverage:{truncated,eventLimit},totals:{projects,visits,pageViews,events},records`。记录包含项目、访客编号、范围、会话编号、IP、时间、去敏后的页面 URL、聚合路径、事件名、目标和设备/地区上下文。按时间倒序及项目/事件哈希稳定排序，最多 20000 条，截断时 totals 仅统计已返回样本；访问数按项目与会话组合去重。未记录身份的历史事件无法在此关联；不能把空结果解释为该人从未访问。
 
-`pageUrl` 来自当前 `location.origin + location.pathname`，服务端验证同源，再去掉凭据、query、hash；仅逐次行为保留完整路径，原有 PV/UV 聚合路径及漏斗语义不变。原始 pathname 可能包含站点自行设计的动态内容，管理员展示和导出须文本转义，不能将它当 HTML。访客编号、完整 IP 和逐次 URL 仅存在管理员接口，保留期沿用行为事件 90 天。
+`pageUrl` 来自当前 `location.origin + location.pathname`，服务端验证同源，再去掉凭据、query、hash；逐次行为记录会遮盖常见敏感路径段，原有 PV/UV 聚合路径及漏斗语义不变。去敏后的 pathname 仍可能包含站点自行设计的动态内容，管理员展示和导出须文本转义，不能将它当 HTML。访客编号、完整 IP 和逐次 URL 仅存在管理员接口，保留期沿用行为事件 90 天。
 
 
 ### 当前 IP 在线查询诊断
@@ -216,9 +228,9 @@ UV 使用已有 `(project, visitorHash)` 组内跨日、跨桶去重，不使用
 
 `direct` means **来源未知**: no usable entry Referrer was provided. It does not establish a typed URL or a human visit. Entry attribution retains only reviewed `utm_source` and `ref` labels through the existing 30-minute tab window. See the [source vocabulary](../src/analytics/source.ts). The reviewed UTM vocabulary includes the console's established social, developer, search and AI channels; `ref` remains limited to Xinquji and Product Hunt.
 
-The collector accepts optional `linkSource: { param: "utm_source" | "ref", value: <reviewed alias> }`. A real Referrer wins; otherwise the existing source dimension uses an explicit `utm_source:chatgpt.com` / `ref:producthunt.com` key. These are link assertions. Raw query, campaign, `sessionid`, `flow_extra`, app UA and document IDs are not collected as acquisition sources.
+The collector accepts optional `linkSource: { param: "utm_source" | "ref", value: <reviewed alias> }`. An observed referrer takes precedence. Without one, the source dimension preserves the parameter name, for example `ref:producthunt.com`. The acquisition report separately stores validated campaign labels and sanitized external referrer paths. A missing referrer cannot be reconstructed from a campaign or an app name.
 
-An explicitly reported `android-app://<package>` Referrer is accepted only for `com.google.android.googlequicksearchbox`, `com.google.android.gm`, or `org.telegram.messenger`. The tracker retains only that app origin; the collector stores `android-app:<package>` as a distinct source key. Paths, query, fragments, credentials, ports and unknown packages are omitted. This is reported app provenance, not proof of a specific app feature or independently authenticated identity: Google app must not be labeled Google Search. The existing inactivity and opt-out rules apply; no app installation inventory or UA inference is collected. These fixes affect future collection and do not rewrite historical unknown rows.
+An explicit `android-app://<package>` referrer is accepted only for [reviewed package names](../src/analytics/source.ts). The tracker retains the app origin and the collector stores `android-app:<package>`. This identifies a reported app, not a specific feature. For example, a Google app referral does not establish a search. Historical unknown rows remain unchanged.
 
 Event contexts expose optional `sourceParam`, `sourceValue`, `sourceEvidence`. `tracker` identifies directly collected link metadata. `log_candidate` is an unconfirmed historical supplement matched from retained logs; it never changes source rankings, PV or UV. All source metadata follows event retention and admin-only access. Apply the reviewed additive migration before deployment. Older API versions tolerate the new empty-default columns.
 

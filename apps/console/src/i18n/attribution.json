@@ -1,0 +1,20 @@
+{
+  "下载链接点击": "Download link clicks",
+  "应用包与 ZIP 点击": "Package and ZIP clicks",
+  "哪些来源带来了操作？": "Actions by traffic source",
+  "按操作筛选": "Filter by action",
+  "全部操作": "All actions",
+  "正在读取来源与操作…": "Loading actions by source…",
+  "北京时间 · 含自动化流量。按行为明细记录操作当时的来源。": "Beijing time · Includes automated traffic. Uses the source recorded at the time of each action.",
+  "相关 UTC 日已触发采集上限，明细可能不全。": "The event limit was reached on an overlapping UTC day. Some records may be missing.",
+  "所选范围内没有行为明细。": "No events in this period match these filters.",
+  "明细 PV": "Views logged",
+  "操作次数": "Actions",
+  "触发访问": "Visits with actions",
+  "全部来源": "All sources",
+  "触发访问按项目和会话去重。同一次访问可有多个来源，各行不能相加。": "Visits count once per project and session. A visit may appear under several sources, so rows may not add up.",
+  "仅列操作次数前 20 的来源，合计包含全部来源。": "Showing the top 20 sources by actions. Totals include all sources.",
+  "按链接后缀识别 DMG、EXE、MSI、PKG、APK、DEB、RPM、AppImage 和 ZIP。点击不代表完成安装。": "Includes links ending in DMG, EXE, MSI, PKG, APK, DEB, RPM, AppImage or ZIP. Clicks do not confirm installs.",
+  "来源未知的 {0} PV 中，{1} 次带 UTM，{2} 次在应用内打开。两者可能重叠。": "Of {0} views with no known source, {1} had UTM tags and {2} opened in an app. These groups can overlap.",
+  "来源与操作数据无效，请刷新后重试。": "Invalid traffic source data. Refresh and try again."
+}

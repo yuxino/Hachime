@@ -146,7 +146,7 @@ export function normalizeAnalyticsUtm(input: unknown): AnalyticsUtm | null {
     if (!trimmed || trimmed.length > limit) return null;
     if (/[\u0000-\u001f\u007f]|:\/\/|@|[?#\\<>"'`]/.test(trimmed)) return null;
     // Reject obvious high-entropy opaque secrets/tokens (>= 28 contiguous hex/base64 chars).
-    if (/^[a-f0-9]{28,}$/i.test(trimmed) || /^[a-z0-9_-]{40,}$/i.test(trimmed)) return null;
+    if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(trimmed) || /^[a-f0-9]{28,}$/i.test(trimmed) || /^[a-z0-9_-]{40,}$/i.test(trimmed)) return null;
     const normalized = trimmed.replace(/\s+/g, '-');
     if (!/^[\p{L}\p{N}][\p{L}\p{N}._:/-]{0,99}$/u.test(normalized)) return null;
     return applyAlias && Object.prototype.hasOwnProperty.call(aliases, normalized) ? aliases[normalized] : normalized;
@@ -185,8 +185,9 @@ export function normalizeAnalyticsReferrerUrl(input: unknown, currentHost: strin
       let decoded = segment;
       try { decoded = decodeURIComponent(segment); } catch { return ':id'; }
       const sensitive = redactNext;
-      redactNext = /^(users?|accounts?|profiles?|emails?|tokens?|invite|reset|verify|auth|oauth|session|secret)$/i.test(decoded);
-      if (sensitive || /@/.test(decoded) || decoded.length > 96 || /[a-f0-9]{32,}/i.test(decoded)) return ':id';
+      redactNext = /^(users?|accounts?|profiles?|emails?|tokens?|invite|reset|verify|auth|oauth|session|secret|password|recover|reset-password|magic-link)$/i.test(decoded);
+      if (sensitive || decoded === ':id' || /[@/?#\\\u0000-\u001f]|%[a-f\d]{2}|[a-z\d_-]{32,}/i.test(decoded)
+        || decoded.length > 96 || /^\d{5,}$/.test(decoded)) return ':id';
       return encodeURIComponent(decoded);
     });
     const path = safeSegments.length > 0 ? `/${safeSegments.join('/')}` : '/';

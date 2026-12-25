@@ -55,8 +55,9 @@ describe('analytics chart interaction and counts', () => {
     expect(chart.getAttribute('aria-valuetext')).toContain(`${data.daily[1].date}，当期 3 UV，前一周期 2 UV`);
     fireEvent.click(screen.getByRole('button', { name: '只看这一天' }));
     expect(select).toHaveBeenLastCalledWith(data.daily[1].date);
-    fireEvent.click(screen.getByText('每日明细 · PV 与 UV'));
     const table = screen.getByRole('table', { name: '每日访问明细' });
+    expect(table.closest('details')).toBeNull();
+    expect(within(table).getAllByRole('row')[1].textContent).toContain(data.daily.at(-1)!.date);
     fireEvent.click(within(table).getByRole('button', { name: `只看 ${data.daily[2].date}` }));
     expect(select).toHaveBeenLastCalledWith(data.daily[2].date);
   });
@@ -134,4 +135,34 @@ it('starts hourly readings at the recorded peak, supports selection, curve/bar t
   expect(screen.queryByText(/已记录最高/)).toBeNull();
   fireEvent.focus(screen.getByRole('button', { name: '12:00 北京时间，— UV' }));
   expect(screen.getByText('12:00 · — UV')).toBeTruthy();
+});
+
+it('never sums hourly visitors or assigns visitor shares to overlapping time bands', () => {
+  const data = dashboardFixture();
+  const hours = data.hours.map(item => ({
+    ...item, pageViews: 10, uniqueVisitors: item.hour === 12 ? 8 : 4, uvComplete: true,
+  }));
+  const { rerender } = render(<AnalyticsHours hours={hours} range={data.range} metric="uv" />);
+  const bands = within(screen.getByLabelText('全天四时段分布'));
+  expect(bands.getByText('8')).toBeTruthy();
+  expect(bands.getAllByText('4')).toHaveLength(3);
+  expect(bands.queryByText(/%/)).toBeNull();
+  expect(screen.getByText(/单小时 UV 峰值/)).toBeTruthy();
+
+  rerender(<AnalyticsHours hours={hours} range={data.range} metric="pv" />);
+  expect(bands.getAllByText('60')).toHaveLength(4);
+  expect(bands.getAllByText('25%')).toHaveLength(4);
+});
+
+it('shows an unknown or lower bound for peak hourly visitors when coverage is incomplete', () => {
+  const data = dashboardFixture();
+  const hours = data.hours.map(({ hour }) => ({
+    hour, pageViews: hour >= 18 ? 0 : 10, uniqueVisitors: hour >= 18 ? 0 : hour === 12 ? 6 : null, uvComplete: hour >= 18,
+  }));
+  render(<AnalyticsHours hours={hours} range={data.range} metric="uv" />);
+  const bands = within(screen.getByLabelText('全天四时段分布'));
+  expect(bands.getAllByText('—')).toHaveLength(2);
+  expect(bands.getByText('≥6')).toBeTruthy();
+  expect(bands.getByText('0')).toBeTruthy();
+  expect(bands.queryByText(/%/)).toBeNull();
 });

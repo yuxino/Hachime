@@ -12,7 +12,10 @@ it('refreshes active behavior and funnels only in the exact scope, preserving na
   const browsers = vi.fn(async () => 1), otherBrowsers = vi.fn(async () => 1), visitor = vi.fn(async () => 1);
   const behavior = vi.fn(async () => 1), funnel = vi.fn(async () => 1), otherBehavior = vi.fn(async () => 1), otherFunnel = vi.fn(async () => 1);
   const quality = vi.fn(async () => 1), acquisition = vi.fn(async () => 1), otherQuality = vi.fn(async () => 1);
+  const attribution = vi.fn(async () => 1), otherAttribution = vi.fn(async () => 1);
   function Harness() {
+    useQuery({ queryKey: ['analytics-attribution', scope, 'signup'], queryFn: attribution });
+    useQuery({ queryKey: ['analytics-attribution', other, 'signup'], queryFn: otherAttribution });
     useQuery({ queryKey: ['analytics-quality', scope], queryFn: quality });
     useQuery({ queryKey: ['analytics-acquisition', scope], queryFn: acquisition });
     useQuery({ queryKey: ['analytics-quality', other], queryFn: otherQuality });
@@ -35,6 +38,8 @@ it('refreshes active behavior and funnels only in the exact scope, preserving na
   expect(snapshot).toHaveBeenCalledOnce();
   expect(quality).toHaveBeenCalledTimes(2);
   expect(acquisition).toHaveBeenCalledTimes(2);
+  expect(attribution).toHaveBeenCalledTimes(2);
+  expect(otherAttribution).toHaveBeenCalledOnce();
   expect(otherQuality).toHaveBeenCalledOnce();
   expect(otherBehavior).toHaveBeenCalledOnce();
   expect(otherFunnel).toHaveBeenCalledOnce();

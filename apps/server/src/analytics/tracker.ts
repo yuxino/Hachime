@@ -82,16 +82,7 @@ function visitor(){
  return id;
 }
 function collect(payload){
- return fetch('/api/v1/analytics/collect',{method:'POST',credentials:'same-origin',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-}
-function beaconCollect(payload){
- try{
-  if(typeof navigator!=='undefined'&&typeof navigator.sendBeacon==='function'){
-   var blob=new Blob([JSON.stringify(payload)],{type:'application/json'});
-   if(navigator.sendBeacon('/api/v1/analytics/collect',blob))return;
-  }
- }catch(e){}
- collect(payload).catch(function(){});
+ return fetch('/api/v1/analytics/collect',{method:'POST',credentials:'same-origin',referrerPolicy:'origin',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
 }
 var sourceKey='mofu:analytics:source:v1';
 var acqKey='mofu:analytics:acq:v1';
@@ -102,8 +93,6 @@ var visitKey='mofu:analytics:session:v1';
 var visitState=null;
 var privacyPaused=false;
 var checkCopiedVisit=true;
-var pageCountInSession=0;
-var hadInteractionInSession=false;
 function uuid(){
  var crypto=window.crypto;if(!crypto)return null;
  try{if(typeof crypto.randomUUID==='function'){var id=normalizeVisitor(crypto.randomUUID());if(id)return id;}}catch(e){}
@@ -121,14 +110,14 @@ function visit(){
  if(!visitState&&!privacyPaused&&!copied){try{visitState=JSON.parse(storage.getItem(visitKey));}catch(e){}}
  privacyPaused=false;
  if(!visitState||!normalizeVisitor(visitState.id)||!Number.isSafeInteger(visitState.touched)||visitState.touched<=0||visitState.touched>now||now-visitState.touched>=sourceLifetime||!Number.isSafeInteger(visitState.sequence)||visitState.sequence<0||visitState.sequence>=1000000){
-  var id=uuid();if(!id)return null;visitState={id:id,touched:now,sequence:0};pageCountInSession=0;hadInteractionInSession=false;
+  var id=uuid();if(!id)return null;visitState={id:id,touched:now,sequence:0};
  }
  var eventId=uuid();if(!eventId)return null;
  visitState.touched=now;visitState.sequence++;
  try{storage.setItem(visitKey,JSON.stringify(visitState));}catch(e){}
  return {sessionId:visitState.id,eventId:eventId,sequence:visitState.sequence,timestamp:now};
 }
-function optedOut(){var paused=false;try{paused=collectionPaused(document.cookie);}catch(e){}var blocked=paused||navigator.doNotTrack==='1'||window.doNotTrack==='1'||navigator.globalPrivacyControl===true;if(blocked){visitState=null;sourceState=null;acqState=null;privacyPaused=true;}return blocked;}
+function optedOut(){var paused=false;try{paused=collectionPaused(document.cookie);}catch(e){}var blocked=paused||navigator.doNotTrack==='1'||window.doNotTrack==='1'||navigator.globalPrivacyControl===true;if(blocked){visitState=null;sourceState=null;acqState=null;currentTrackedPath=null;activeStart=null;last=null;privacyPaused=true;}return blocked;}
 function originOf(value){
  var app=normalizeAppReferrer(value);if(app)return app;
  try{var url=new URL(value);if(url.protocol==='https:'||url.protocol==='http:')return url.protocol+'//'+url.hostname.toLowerCase().replace(/\\.$/,'');}catch(e){}
@@ -148,7 +137,12 @@ function parseUtmParams(){
   var params=new URLSearchParams(location.search||'');
   var raw={};
   var single=function(key){var values=params.getAll(key);return values.length===1?values[0]:undefined;};
-  var src=single('utm_source')||single('ref')||single('via')||single('from');
+  var src=single('utm_source');
+  // Generic referral parameters are also used for invitation codes. Only keep known channels.
+  if(!src)for(var key of ['ref','via','from']){
+   var reviewed=normalizeLinkSource({param:key==='ref'?'ref':'utm_source',value:single(key)});
+   if(reviewed){src=reviewed.value;break;}
+  }
   if(src)raw.source=src;
   var medium=single('utm_medium');if(medium)raw.medium=medium;
   var campaign=single('utm_campaign');if(campaign)raw.campaign=campaign;
@@ -162,45 +156,49 @@ function validSource(value,now){
  if(marker!==undefined&&(!normalized||marker.param!==normalized.param||marker.value!==normalized.value))return false;
  return value&&Object.keys(value).every(function(key){return ['referrer','touched','linkSource'].includes(key);})&&typeof value.referrer==='string'&&value.referrer===originOf(value.referrer)&&rememberable(value.referrer)&&Number.isSafeInteger(value.touched)&&value.touched>0&&value.touched<=now&&now-value.touched<sourceLifetime;
 }
-function validAcq(value,now,host){
- if(!value||typeof value!=='object'||!Number.isSafeInteger(value.touched)||value.touched<=0||value.touched>now||now-value.touched>=sourceLifetime)return false;
- if(value.utm!==undefined&&!normalizeUtm(value.utm))return false;
- if(value.referrerUrl!==undefined&&normalizeReferrerUrl(value.referrerUrl,host)!==value.referrerUrl)return false;
- return true;
+function restoreAcq(stored,source,host){
+ // A tab can have only one of the two historic keys after a blocked or partial write.
+ if(!stored||stored.touched!==source.touched)return null;
+ var acq={touched:source.touched};
+ var utm=normalizeUtm(stored.utm);if(utm)acq.utm=utm;
+ var url=normalizeReferrerUrl(stored.referrerUrl,host);
+ if(url&&originOf(url)===source.referrer)acq.referrerUrl=url;
+ return acq;
 }
-function entrySource(){
+function entrySource(pageView,historyReturn){
  var now=Date.now();
  var current=originOf(location.origin);
  var host='';try{host=new URL(location.origin).hostname;}catch(e){}
  if(!sourceState){
   var incoming=originOf(document.referrer);
   var sameHost=false;try{sameHost=!!incoming&&new URL(incoming).hostname===new URL(current).hostname;}catch(e){}
-  var restored=false;try{var navigation=window.performance.getEntriesByType('navigation')[0];restored=navigation&&(navigation.type==='reload'||navigation.type==='back_forward');}catch(e){}
+  var restored=historyReturn;
+  try{var navigation=window.performance.getEntriesByType('navigation')[0];restored=restored||navigation&&(navigation.type==='reload'||navigation.type==='back_forward');}catch(e){}
   var stored=null,storedAcq=null;
   if(sameHost||restored){
    try{stored=JSON.parse(window.sessionStorage.getItem(sourceKey));}catch(e){}
    try{storedAcq=JSON.parse(window.sessionStorage.getItem(acqKey));}catch(e){}
   }
-  sourceState=validSource(stored,now)?stored:{referrer:restored?current:incoming,touched:now};
-  if(!sameHost&&!restored){var marker=linkSource();if(marker)sourceState.linkSource=marker;}
-  if(validAcq(storedAcq,now,host)){acqState=storedAcq;}
-  else{
-   acqState={touched:now};
-   if(!sameHost&&!restored){
-    var parsedUtm=parseUtmParams();if(parsedUtm)acqState.utm=parsedUtm;
-    var refUrl=normalizeReferrerUrl(document.referrer,host);if(refUrl)acqState.referrerUrl=refUrl;
-   }
+  var valid=validSource(stored,now);
+  sourceState=valid?stored:{referrer:restored?current:incoming,touched:now};
+  acqState=(valid&&restoreAcq(storedAcq,sourceState,host))||{touched:now};
+  if(!sameHost&&!restored){
+   var marker=linkSource();if(marker)sourceState.linkSource=marker;
+   var parsedUtm=parseUtmParams();if(parsedUtm)acqState.utm=parsedUtm;
+   var refUrl=normalizeReferrerUrl(document.referrer,host);if(refUrl)acqState.referrerUrl=refUrl;
   }
  }else if(now<sourceState.touched||now-sourceState.touched>=sourceLifetime){
   sourceState={referrer:current,touched:now};
   acqState={touched:now};
  }
+ if(!pageView)return sourceState.referrer;
  sourceState.touched=now;
  if(acqState)acqState.touched=now;
  try{
-  if(rememberable(sourceState.referrer))window.sessionStorage.setItem(sourceKey,JSON.stringify(sourceState));
+  var save=rememberable(sourceState.referrer);
+  if(save)window.sessionStorage.setItem(sourceKey,JSON.stringify(sourceState));
   else window.sessionStorage.removeItem(sourceKey);
-  if(acqState&&(acqState.utm||acqState.referrerUrl))window.sessionStorage.setItem(acqKey,JSON.stringify(acqState));
+  if(save&&acqState&&(acqState.utm||acqState.referrerUrl))window.sessionStorage.setItem(acqKey,JSON.stringify(acqState));
   else window.sessionStorage.removeItem(acqKey);
  }catch(e){}
  return sourceState.referrer;
@@ -220,13 +218,22 @@ function colorScheme(){
  }catch(e){}
  return null;
 }
-function attachContext(payload){
+function attachRelease(payload){
  if(releaseVersion)payload.releaseVersion=releaseVersion;
  if(rolloutVariant)payload.rolloutVariant=rolloutVariant;
+}
+function attachAcquisition(payload){
+ attachRelease(payload);
  if(acqState&&acqState.utm)payload.utm=acqState.utm;
- if(acqState&&acqState.referrerUrl)payload.referrerUrl=acqState.referrerUrl;
+}
+function attachDisplay(payload){
  var vp=viewportBucket();if(vp)payload.viewportBucket=vp;
  var cs=colorScheme();if(cs)payload.colorScheme=cs;
+}
+function attachContext(payload){
+ attachAcquisition(payload);
+ attachDisplay(payload);
+ if(acqState&&acqState.referrerUrl)payload.referrerUrl=acqState.referrerUrl;
 }
 var last=null;
 var currentTrackedPath=null;
@@ -274,23 +281,22 @@ function flushEngagement(isPageHide){
  if(isPageHide&&cfg.collectVitals&&!vitalsSent)readTtfb();
  var hasVitals=isPageHide&&cfg.collectVitals&&!vitalsSent&&Object.keys(vitals).length>0;
  if(!hasEng&&!hasVitals)return;
- var referrer=entrySource();
- var payload={path:currentTrackedPath,referrer:referrer,type:'telemetry'};
- if(sourceState&&sourceState.linkSource)payload.linkSource=sourceState.linkSource;
- // Signals bypass the behavior table. Advancing its sequence here breaks funnels.
+ // Signals bypass the behavior table and must not consume sequence numbers or prolong attribution.
  if(!visitState)return;
- attachContext(payload);
+ var payload={path:currentTrackedPath,type:'telemetry'};
+ attachRelease(payload);attachDisplay(payload);
  if(hasEng){
-  payload.engagement={activeDurationMs:duration,maxScrollDepth:maxScroll,bounced:pageCountInSession<=1&&!hadInteractionInSession&&duration<10000};
+  payload.engagement={activeDurationMs:duration,maxScrollDepth:maxScroll,bounced:isPageHide&&visitState.sequence===1&&duration<10000};
  }
  if(hasVitals){payload.vitals=vitals;vitalsSent=true;}
- beaconCollect(payload);
+ // keepalive permits delivery on navigation while avoiding the full document URL in Referer.
+ collect(payload).catch(function(){});
 }
-function send(path,eventName,target,props){
+function send(path,eventName,target,props,historyReturn){
  if(typeof document!=='undefined'&&document.prerendering)return;
  if(optedOut())return;
  if(privacyPaused){sourceState={referrer:originOf(location.origin),touched:Date.now()};acqState={touched:Date.now()};}
- var referrer=entrySource();
+ var referrer=entrySource(!eventName,historyReturn);
  var payload={path:path,referrer:referrer};
  if(sourceState.linkSource)payload.linkSource=sourceState.linkSource;
  var id=visitor();if(id)payload.visitorId=id;
@@ -304,25 +310,24 @@ function send(path,eventName,target,props){
    payload.eventName=eventName;
    if(target)payload.target=target;
    var safeProps=normalizeProps(props);if(safeProps)payload.eventProps=safeProps;
-   hadInteractionInSession=true;
-  }else{
-   pageCountInSession++;
   }
   attachContext(payload);
  }
  else if(eventName)return;
+ else attachAcquisition(payload);
  collect(payload).then(function(response){
   if(!eventName&&(id||event)&&response.status===400&&!optedOut())return collect({path:path,referrer:referrer});
  }).catch(function(){});
 }
-function track(){
+function track(historyReturn){
  if(typeof document!=='undefined'&&document.prerendering)return;
  if(optedOut())return;
  var raw=location.pathname;if(raw===last)return;
  if(last!==null)flushEngagement(false);
+ currentTrackedPath=null;
  last=raw;
  var path=normalize(raw,publicPaths);if(path===null)return;
- send(path);
+ send(path,null,null,null,historyReturn===true);
  if(cfg.collectEngagement)startEngagement(path);
  else if(cfg.collectVitals)currentTrackedPath=path;
 }
@@ -406,13 +411,12 @@ if(typeof window.addEventListener==='function'){
    if(count>3)return;
    errorCounts[key]=count;totalErrors++;
    var path=normalize(location.pathname,publicPaths);if(path===null)return;
-   var referrer=entrySource();
    if(!visitState)return;
-   var payload={path:path,referrer:referrer,type:'error',error:{name:String(name||'Error').slice(0,64),message:String(message).slice(0,240),firstInSession:count===1}};
+   var payload={path:path,type:'error',error:{name:String(name||'Error').slice(0,64),message:String(message).slice(0,240),firstInSession:count===1}};
    if(source)payload.error.source=String(source).slice(0,256);
    if(typeof line==='number'&&line>=0)payload.error.line=line;
    if(typeof col==='number'&&col>=0)payload.error.col=col;
-   attachContext(payload);
+   attachRelease(payload);attachDisplay(payload);
    collect(payload).catch(function(){});
   };
   window.addEventListener('error',function(e){
@@ -429,6 +433,12 @@ if(typeof window.addEventListener==='function'){
 }
 ['pushState','replaceState'].forEach(function(name){var original=history[name];history[name]=function(){var result=original.apply(this,arguments);track();return result;};});
 window.addEventListener('popstate',track);
+window.addEventListener('pageshow',function(event){
+ if(!event||!event.persisted||optedOut())return;
+ // A cached document's in-memory sequence can be behind another page in this tab.
+ visitState=null;sourceState=null;acqState=null;last=null;currentTrackedPath=null;
+ track(true);
+});
 if(typeof document!=='undefined'&&document.prerendering&&typeof document.addEventListener==='function')document.addEventListener('prerenderingchange',function(){if(!document.prerendering)track();},{once:true});
 else track();
 })();`;

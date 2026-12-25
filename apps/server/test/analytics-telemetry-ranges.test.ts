@@ -35,7 +35,6 @@ describe('daily telemetry reporting boundaries', () => {
     expect(db.query.mock.calls.map(([, args]) => args)).toEqual([
       [day, day, 'docs', 'direct'],
       [day, day, 'docs', '/help', 'desktop'],
-      [day, day, 'docs'],
       ['docs', day, day],
       ['docs', day, day],
     ]);
@@ -44,6 +43,7 @@ describe('daily telemetry reporting boundaries', () => {
       expect(data).not.toHaveProperty('unavailableReason');
     }
     expect(acquisition.filters).toEqual({ project: 'docs', referrer: 'direct' });
+    expect(quality.errorsUnavailable).toBe(true);
     expect(quality.filters).toEqual({ project: 'docs', path: '/help', device: 'desktop' });
   });
 

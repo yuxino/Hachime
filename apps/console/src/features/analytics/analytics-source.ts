@@ -39,11 +39,17 @@ const sites: { domains: string[]; name: string; category: ReferrerDescription['c
 
 // Keep app identity separate from a website or search engine. These exact packages
 // match the server's reviewed Android referrer allowlist; never guess from a suffix.
-const apps = new Map([
-  ['com.google.android.googlequicksearchbox', 'Google App'],
-  ['com.google.android.gm', 'Gmail'],
-  ['org.telegram.messenger', 'Telegram'],
-]);
+const apps: Record<string, string> = {
+  'com.google.android.googlequicksearchbox': 'Google App',
+  'com.google.android.gm': 'Gmail',
+  'org.telegram.messenger': 'Telegram',
+  'com.reddit.frontpage': 'Reddit',
+  'com.twitter.android': 'X / Twitter',
+  'com.github.android': 'GitHub',
+  'com.tencent.mm': '微信',
+  'com.Slack': 'Slack',
+  'com.discord': 'Discord',
+};
 const unknownSource = (): ReferrerDescription => ({ name: '来源未知', label: '来源未知', host: null, category: '直接 / 未知' });
 
 export function describeReferrer(value: string): ReferrerDescription {
@@ -55,7 +61,8 @@ export function describeReferrer(value: string): ReferrerDescription {
   };
   if (Object.hasOwn(special, value)) return { ...special[value], label: special[value].name, host: null };
   if (value.startsWith('android-app:')) {
-    const label = apps.get(value.slice('android-app:'.length));
+    const key = value.slice('android-app:'.length);
+    const label = Object.hasOwn(apps, key) ? apps[key] : undefined;
     return label ? { name: `${label}（应用来源）`, label, host: null, category: '应用', evidence: 'app' } : unknownSource();
   }
   const marker = /^(utm_source|ref):(.+)$/.exec(value);

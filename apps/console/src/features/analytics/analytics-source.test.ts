@@ -42,6 +42,12 @@ describe('source evidence display', () => {
     ['com.google.android.googlequicksearchbox', 'Google App'],
     ['com.google.android.gm', 'Gmail'],
     ['org.telegram.messenger', 'Telegram'],
+    ['com.reddit.frontpage', 'Reddit'],
+    ['com.twitter.android', 'X / Twitter'],
+    ['com.github.android', 'GitHub'],
+    ['com.tencent.mm', '微信'],
+    ['com.Slack', 'Slack'],
+    ['com.discord', 'Discord'],
   ])('shows the reviewed app %s as app evidence without inventing a website or search origin', (app, name) => {
     const source = `android-app:${app}`;
     expect(describeReferrer(source)).toEqual({ name: `${name}（应用来源）`, label: name, host: null, category: '应用', evidence: 'app' });

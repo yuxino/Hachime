@@ -48,6 +48,26 @@ it('never labels project-wide errors as page or device errors', async () => {
   expect(screen.getByText(/UTC/)).toBeTruthy();
 });
 
+it('omits out-of-scope exceptions even when the server alone marks them unavailable', async () => {
+  show(<AnalyticsQualityPanel filters={filters} />, {
+    ...empty, errorsUnavailable: true, engagement: { ...empty.engagement, pageViews: 1 },
+    errors: [{ project: 'sora', fingerprint: 'example', errorMessage: 'unrelated', occurrences: 4 }],
+  });
+  expect(await screen.findByText('阅读参与度')).toBeTruthy();
+  expect(screen.queryByText('unrelated')).toBeNull();
+  expect(screen.getByText(/当前筛选.*异常/)).toBeTruthy();
+});
+
+it('does not invent a missing referrer count or discard content-only UTM tags', async () => {
+  show(<AnalyticsAcquisitionPanel filters={filters} />, {
+    ...base, totals: { pageViews: 4, utmPageViews: 1, appContainerPageViews: 0, referrerUrlPageViews: 0 },
+    appContainers: [], referrerUrls: [], utmCampaigns: [],
+  });
+  expect(await screen.findByText(/未识别 HTTP 来源/)).toBeTruthy();
+  expect(screen.getByText(/未识别 HTTP 来源/).textContent).toContain('—');
+  expect(screen.getByText(/utm_content/)).toBeTruthy();
+});
+
 it('distinguishes an empty report from a missing schema and a disabled tracker', async () => {
   show(<AnalyticsQualityPanel filters={filters} />, empty);
   expect(await screen.findByText(/暂无体验样本/)).toBeTruthy();

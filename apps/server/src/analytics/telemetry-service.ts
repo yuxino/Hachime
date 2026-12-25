@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { AnalyticsAppContainer } from './enrichment';
-import { measuredUniqueVisitors, type DashboardQuery } from './dashboard';
+import { DEFAULT_EXCLUDED_ANALYTICS_PROJECTS, measuredUniqueVisitors, type DashboardQuery } from './dashboard';
 import { BEIJING_OFFSET_MS } from './timezone';
 import {
   VITALS_THRESHOLDS,
@@ -303,6 +303,7 @@ export type AcquisitionReport = {
     entries: number;
     utmPageViews: number;
     appContainerPageViews: number;
+    unknownReferrerPageViews: number;
     referrerUrlPageViews: number;
     overflowPageViews: number;
   };
@@ -322,7 +323,10 @@ export function emptyAcquisitionReport(query: DashboardQuery, enabled: boolean, 
       ...(query.filters.referrer && { referrer: query.filters.referrer }),
     },
     generatedAt: now.toISOString(),
-    totals: { pageViews: 0, entries: 0, utmPageViews: 0, appContainerPageViews: 0, referrerUrlPageViews: 0, overflowPageViews: 0 },
+    totals: {
+      pageViews: 0, entries: 0, utmPageViews: 0, appContainerPageViews: 0,
+      unknownReferrerPageViews: 0, referrerUrlPageViews: 0, overflowPageViews: 0,
+    },
     utmSources: [],
     utmCampaigns: [],
     referrerUrls: [],
@@ -332,16 +336,22 @@ export function emptyAcquisitionReport(query: DashboardQuery, enabled: boolean, 
 
 // Daily telemetry has no hour column. Compare the exact stored UTC dates;
 // expanding either end to the UTC days touched by a Beijing day adds a whole day.
-export async function readAcquisitionReport(db: Queryable, query: DashboardQuery, now = new Date()): Promise<AcquisitionReport> {
-  const result = emptyAcquisitionReport(query, true, now);
+function dailyReportScope(query: DashboardQuery) {
   const where: string[] = ['`day` BETWEEN ? AND ?'];
   const params: unknown[] = [query.from, query.to];
   if (query.filters.project) {
     where.push('`project` = ?');
     params.push(query.filters.project);
-  } else {
-    where.push("`project` <> 'mofu'");
+  } else if (DEFAULT_EXCLUDED_ANALYTICS_PROJECTS.length) {
+    where.push(`\`project\` NOT IN (${DEFAULT_EXCLUDED_ANALYTICS_PROJECTS.map(() => '?').join(',')})`);
+    params.push(...DEFAULT_EXCLUDED_ANALYTICS_PROJECTS);
   }
+  return { where, params };
+}
+
+export async function readAcquisitionReport(db: Queryable, query: DashboardQuery, now = new Date()): Promise<AcquisitionReport> {
+  const result = emptyAcquisitionReport(query, true, now);
+  const { where, params } = dailyReportScope(query);
   if (query.filters.referrer) {
     where.push('`referrerHost` = ?');
     params.push(query.filters.referrer);
@@ -350,7 +360,7 @@ export async function readAcquisitionReport(db: Queryable, query: DashboardQuery
   let rows: any[] = [];
   try {
     rows = await db.query(
-      `SELECT \`utmSource\`,\`utmMedium\`,\`utmCampaign\`,\`appContainer\`,\`referrerHost\`,\`referrerUrl\`,\`pageViews\`,\`entries\`,\`isOverflow\`
+      `SELECT \`utmSource\`,\`utmMedium\`,\`utmCampaign\`,\`utmContent\`,\`appContainer\`,\`referrerHost\`,\`referrerUrl\`,\`pageViews\`,\`entries\`,\`isOverflow\`
        FROM \`analytics_acquisition_daily\` WHERE ${where.join(' AND ')}`,
       params,
     );
@@ -373,8 +383,13 @@ export async function readAcquisitionReport(db: Queryable, query: DashboardQuery
       result.totals.overflowPageViews += pv;
       continue;
     }
-    if (row.utmSource) {
+    // Link tags and Android packages can identify a channel without an HTTP referrer.
+    const missingReferrer = !row.referrerHost || /^(?:direct$|utm_source:|ref:|android-app:)/i.test(row.referrerHost);
+    if (missingReferrer) result.totals.unknownReferrerPageViews += pv;
+    if (row.utmSource || row.utmMedium || row.utmCampaign || row.utmContent) {
       result.totals.utmPageViews += pv;
+    }
+    if (row.utmSource) {
       const item = sources.get(row.utmSource) ?? { source: row.utmSource, pageViews: 0, entries: 0 };
       item.pageViews += pv; item.entries += entries;
       sources.set(row.utmSource, item);
@@ -395,7 +410,7 @@ export async function readAcquisitionReport(db: Queryable, query: DashboardQuery
       result.totals.appContainerPageViews += pv;
       const item = containers.get(row.appContainer) ?? { container: row.appContainer, pageViews: 0, entries: 0, unknownReferrerPageViews: 0 };
       item.pageViews += pv; item.entries += entries;
-      if (!row.referrerHost || row.referrerHost === 'direct') item.unknownReferrerPageViews += pv;
+      if (missingReferrer) item.unknownReferrerPageViews += pv;
       containers.set(row.appContainer, item);
     }
   }
@@ -453,6 +468,7 @@ export type QualityReport = {
   viewports: { bucket: string; pageViews: number }[];
   colorSchemes: { scheme: string; pageViews: number }[];
   errors: QualityErrorItem[];
+  errorsUnavailable?: boolean;
 };
 
 const emptyVital = (): VitalSummary => ({ samples: 0, p50: null, p75: null, p95: null, goodRate: null });
@@ -482,6 +498,8 @@ export function emptyQualityReport(query: DashboardQuery, enabled: boolean, now 
     viewports: [],
     colorSchemes: [],
     errors: [],
+    // Error groups only have one sample path per fingerprint and no device.
+    errorsUnavailable: Boolean(query.filters.path || query.filters.device),
   };
 }
 
@@ -555,14 +573,7 @@ export async function readQualityReport(
   now = new Date(),
 ): Promise<QualityReport> {
   const result = emptyQualityReport(query, true, now);
-  const where: string[] = ['`day` BETWEEN ? AND ?'];
-  const params: unknown[] = [query.from, query.to];
-  if (query.filters.project) {
-    where.push('`project` = ?');
-    params.push(query.filters.project);
-  } else {
-    where.push("`project` <> 'mofu'");
-  }
+  const { where, params } = dailyReportScope(query);
   if (query.filters.path) { where.push('`path` = ?'); params.push(query.filters.path); }
   if (query.filters.device) { where.push('`device` = ?'); params.push(query.filters.device); }
   if (query.releaseVersion) { where.push('`releaseVersion` = ?'); params.push(query.releaseVersion); }
@@ -572,21 +583,17 @@ export async function readQualityReport(
   let errorRows: any[] = [];
   try {
     rows = await db.query(`SELECT * FROM \`analytics_quality_daily\` WHERE ${where.join(' AND ')}`, params);
-    const errWhere: string[] = ['`day` BETWEEN ? AND ?'];
-    const errParams: unknown[] = [query.from, query.to];
-    if (query.filters.project) { errWhere.push('`project` = ?'); errParams.push(query.filters.project); }
-    else { errWhere.push("`project` <> 'mofu'"); }
-    if (query.releaseVersion) { errWhere.push('`releaseVersion` = ?'); errParams.push(query.releaseVersion); }
-    if (query.rolloutVariant) { errWhere.push('`rolloutVariant` = ?'); errParams.push(query.rolloutVariant); }
-    errorRows = await db.query(
-      `SELECT \`project\`,\`releaseVersion\`,\`rolloutVariant\`,\`fingerprint\`,\`errorName\`,\`errorMessage\`,\`sourcePath\`,\`line\`,\`col\`,\`samplePath\`,
-              SUM(\`occurrences\`) AS \`occurrences\`, SUM(\`affectedSessions\`) AS \`affectedSessions\`,
-              MIN(\`firstSeenAt\`) AS \`firstSeenAt\`, MAX(\`lastSeenAt\`) AS \`lastSeenAt\`
-       FROM \`analytics_error_groups\` WHERE ${errWhere.join(' AND ')}
-       GROUP BY \`project\`,\`releaseVersion\`,\`rolloutVariant\`,\`fingerprint\`,\`errorName\`,\`errorMessage\`,\`sourcePath\`,\`line\`,\`col\`,\`samplePath\`
-       ORDER BY \`occurrences\` DESC, \`lastSeenAt\` DESC LIMIT 50`,
-      errParams,
-    );
+    if (!result.errorsUnavailable) {
+      errorRows = await db.query(
+        `SELECT \`project\`,\`releaseVersion\`,\`rolloutVariant\`,\`fingerprint\`,\`errorName\`,\`errorMessage\`,\`sourcePath\`,\`line\`,\`col\`,\`samplePath\`,
+                SUM(\`occurrences\`) AS \`occurrences\`, SUM(\`affectedSessions\`) AS \`affectedSessions\`,
+                MIN(\`firstSeenAt\`) AS \`firstSeenAt\`, MAX(\`lastSeenAt\`) AS \`lastSeenAt\`
+         FROM \`analytics_error_groups\` WHERE ${where.join(' AND ')}
+         GROUP BY \`project\`,\`releaseVersion\`,\`rolloutVariant\`,\`fingerprint\`,\`errorName\`,\`errorMessage\`,\`sourcePath\`,\`line\`,\`col\`,\`samplePath\`
+         ORDER BY \`occurrences\` DESC, \`lastSeenAt\` DESC LIMIT 50`,
+        params,
+      );
+    }
   } catch (error) {
     if (isMissingTableError(error)) return { ...result, enabled: false, unavailableReason: 'schema' };
     throw error;

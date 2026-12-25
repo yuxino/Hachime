@@ -1,7 +1,7 @@
 import { hashKey, useIsFetching, useQueryClient } from '@tanstack/react-query';
 import type { AnalyticsDashboardFilters } from '../../types';
 
-/** Refresh the aggregate and the visits/funnel currently shown for this scope. */
+/** Refresh visible reports and details for this scope, including the selected event. */
 export function useAnalyticsRefresh(filters: AnalyticsDashboardFilters, refetchSnapshot: () => Promise<unknown>) {
   const client = useQueryClient();
   const behaviorKey = ['analytics-behavior', filters];
@@ -10,7 +10,7 @@ export function useAnalyticsRefresh(filters: AnalyticsDashboardFilters, refetchS
   const visitorQueries = { queryKey: ['analytics-visitor'], predicate: (query: { queryKey: readonly unknown[] }) => { const scope = query.queryKey[1] as { from?: string; to?: string } | undefined; return scope?.from === filters.from && scope?.to === filters.to; } };
   const telemetry = {
     predicate: (query: { queryKey: readonly unknown[] }) => (
-      (query.queryKey[0] === 'analytics-quality' || query.queryKey[0] === 'analytics-acquisition') &&
+      (query.queryKey[0] === 'analytics-quality' || query.queryKey[0] === 'analytics-acquisition' || query.queryKey[0] === 'analytics-attribution') &&
       hashKey([query.queryKey[1]]) === hashKey([filters])
     ),
   };

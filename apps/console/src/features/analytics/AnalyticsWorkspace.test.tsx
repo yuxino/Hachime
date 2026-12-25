@@ -11,7 +11,7 @@ import { projectTrendsFixture } from './project-trends-fixture.test-data';
 import type { BehaviorStep } from './behavior-types';
 import { behaviorFixture } from './behavior-fixture.test-data';
 import { browserDirectoryFixture } from './browser-directory-fixture.test-data';
-import { parseAnalyticsSearch, parseAnalyticsView } from './analytics-model';
+import { parseAnalyticsSearch, parseAnalyticsView, rangeForDays } from './analytics-model';
 
 configure({ asyncUtilTimeout: 3000 });
 function NavigationProbe() {
@@ -71,6 +71,23 @@ function mockApi(dashboard = dashboardFixture()) {
       range: { from: params.get('from') || dashboard.range.from, to: params.get('to') || dashboard.range.to },
       filters: Object.fromEntries([...params].filter(([key]) => !['from', 'to', 'breakdownMetric', 'steps', 'windowMinutes', 'explore'].includes(key))),
     };
+    if (url.includes('/analytics/attribution')) {
+      const { event, target, ...filters } = scoped.filters as Record<string, string>;
+      const totals = { pageViews: 4, actions: target ? 1 : 2, actionVisits: 1 };
+      return Promise.resolve(response({
+        enabled: true, timezone: 'Asia/Shanghai', range: scoped.range, filters, event: event ?? null, packages: target === 'package',
+        totals, sources: [{ ...totals, referrer: filters.referrer || 'news.example.org' }], eventNames: ['download'],
+        coverage: { directViews: 0, directTagged: 0, directInApp: 0, captureLimited: false, moreSources: false },
+      }));
+    }
+    if (url.includes('/analytics/acquisition')) {
+      return Promise.resolve(response({
+        enabled: true, timezone: 'UTC', range: scoped.range, filters: scoped.filters,
+        totals: { pageViews: 14, entries: 7, utmPageViews: 3, appContainerPageViews: 0, referrerUrlPageViews: 0, unknownReferrerPageViews: 2, overflowPageViews: 1 },
+        utmSources: [], appContainers: [], referrerUrls: [],
+        utmCampaigns: [{ source: 'newsletter', medium: 'email', campaign: 'launch', pageViews: 3, entries: 1 }],
+      }));
+    }
     const trends = projectTrendsFixture(scoped);
     if (url.includes('/analytics/funnel')) {
       const report = behaviorFixture({ ...scoped.range, ...scoped.filters, project: scoped.filters.project || 'lumen' });
@@ -108,18 +125,20 @@ const locationParams = () => new URLSearchParams(screen.getByTestId('location').
 
 it('stops refreshing hidden overview readers when switching to the visitor directory and resumes on return', async () => {
   const fetch = mockApi();
-  show('?from=2026-10-06&to=2026-10-12', 'lumen');
+  const range = rangeForDays(7);
+  show(`?from=${range.from}&to=${range.to}`, 'lumen');
   await screen.findByLabelText('总体访问趋势');
   fireEvent.click(screen.getByRole('button', { name: '访客记录' }));
   await screen.findByRole('list', { name: '日期范围内的浏览器列表' });
   fetch.mockClear();
   await ready('刷新访问统计');
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('/analytics/browsers'))).toBe(true));
-  expect(fetch.mock.calls.some(([url]) => /analytics\/(behavior|dashboard|project-trends|funnel)/.test(url))).toBe(false);
+  expect(fetch.mock.calls.some(([url]) => /analytics\/(behavior|dashboard|project-trends|funnel|acquisition|attribution)/.test(url))).toBe(false);
   fetch.mockClear();
   fireEvent.click(screen.getByRole('button', { name: '概览' }));
   await screen.findByLabelText('总体访问趋势');
-  await openMore();
+  expect(fetch.mock.calls.some(([url]) => /analytics\/(behavior|funnel)/.test(url))).toBe(false);
+  await ready('查看访问路径与转化');
   await screen.findByLabelText('行为记录概览');
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('/analytics/behavior'))).toBe(true));
 });
@@ -131,8 +150,8 @@ async function ready(name: string) {
 async function view(name: string) {
   fireEvent.click(await screen.findByRole('button', { name }));
 }
-async function openMore() {
-  fireEvent.click(await screen.findByRole('link', { name: '更多分析' }));
+async function jumpToSources() {
+  fireEvent.click(await screen.findByRole('link', { name: '来源与流量' }));
   await screen.findByRole('region', { name: '流量构成' });
 }
 async function chooseDate(name: string) {
@@ -147,6 +166,29 @@ afterEach(() => {
 });
 
 describe('analytics workspace', () => {
+  it('shows attribution, traffic and daily data without opening visitor records', async () => {
+    const fetch = mockApi();
+    show('', 'sample');
+    await screen.findByLabelText('总体访问趋势');
+    expect(screen.getByRole('region', { name: '流量构成' }).closest('details')).toBeNull();
+    expect(screen.getByRole('table', { name: '每日访问明细' }).closest('details')).toBeNull();
+    const channels = within(await screen.findByRole('region', { name: '渠道归因与打开环境' }));
+    expect(channels.getByText('launch')).toBeTruthy();
+    expect(channels.getByRole('button', { name: /UTM 活动.*3 PV/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(channels.getByText(/未识别 HTTP 来源/).textContent).toContain('2 PV');
+    expect(channels.getByText(/合并/).textContent).toContain('1 PV');
+    const attribution = within(await screen.findByRole('region', { name: '哪些来源带来了操作？' }));
+    expect(await attribution.findByText('news.example.org')).toBeTruthy();
+    fireEvent.click(attribution.getByRole('combobox', { name: '按操作筛选' }));
+    fireEvent.click(await screen.findByRole('option', { name: '应用包与 ZIP 点击' }));
+    await attribution.findByText('news.example.org');
+    const requests = fetch.mock.calls.filter(([url]) => url.includes('/analytics/attribution'));
+    expect(requests).toHaveLength(2);
+    const params = new URL(requests[1][0], 'https://qa.test').searchParams;
+    expect(Object.fromEntries(params)).toMatchObject({ project: 'sample', event: 'download', target: 'package' });
+    expect(fetch.mock.calls.filter(([url]) => url.includes('/analytics/acquisition'))).toHaveLength(1);
+    expect(fetch.mock.calls.some(([url]) => /analytics\/(behavior|browsers|funnel|visitors)/.test(url))).toBe(false);
+  });
   it('opens the readable overview by default without requesting the hidden visitor directory', async () => {
     const fetch = mockApi();
     show();
@@ -172,7 +214,8 @@ describe('analytics workspace', () => {
   it('opens a project as a clear page destination rather than a modal', async () => {
     mockApi();
     show('?breakdownMetric=pv');
-    await ready('查看 Lumen 的访问统计');
+    const summary = within(await screen.findByRole('table', { name: '各项目访问表现' }));
+    fireEvent.click(summary.getByRole('button', { name: '查看 Lumen 的访问统计' }));
     expect(await screen.findByRole('heading', { name: 'Lumen 的访问统计' })).toBeTruthy();
     expect(locationParams().get('project')).toBe('lumen');
     expect(locationParams().get('section')).toBe('trend');
@@ -222,15 +265,14 @@ describe('analytics workspace', () => {
     fireEvent.click(modal.getByRole('button', { name: '返回访问记录' }));
     expect(visits.querySelector('details')?.open).toBe(true);
   });
-  it('surfaces geography and client dimensions directly on the overview while keeping ASN in more analysis', async () => {
+  it('shows geography, client dimensions and network organizations without expansion', async () => {
     mockApi();
     show('?breakdownMetric=pv');
     const geography = await screen.findByRole('region', { name: '访问地区' });
     expect(within(geography).getByRole('button', { name: '查看相关访客：中国' })).toBeTruthy();
     fireEvent.click(within(screen.getByRole('group', { name: '客户端维度' })).getByRole('button', { name: '浏览器' }));
     expect(screen.getByRole('region', { name: '访问地区' })).toBe(geography);
-    await openMore();
-    expect(await screen.findByRole('region', { name: '网络组织' })).toBeTruthy();
+    expect((await screen.findByRole('region', { name: '网络组织' })).closest('details')).toBeNull();
     await ready('查看相关访客：中国');
     expect(await screen.findByRole('list', { name: '日期范围内的浏览器列表' })).toBeTruthy();
     expect(locationParams().get('country')).toBe('CN');
@@ -263,7 +305,7 @@ describe('analytics workspace', () => {
     expect(screen.getByRole('region', { name: '总体访问趋势' }).closest('details')).toBeNull();
     expect(screen.queryByRole('navigation', { name: '统计视图' })).toBeNull();
     expect(screen.queryByRole('option', { name: 'Hachime' })).toBeNull();
-    await openMore();
+    await jumpToSources();
     const calls = fetchMock.mock.calls.length;
     fireEvent.change(screen.getByLabelText('搜索全部项目趋势'), { target: { value: 'Lumen' } });
     fireEvent.click(screen.getByLabelText('项目趋势排序'));
@@ -317,11 +359,10 @@ describe('analytics workspace', () => {
       return response(payload.data);
     });
     show();
-    await openMore();
     const bots = within(await screen.findByLabelText('已识别机器人'));
     expect(bots.getByText('8')).toBeTruthy();
     expect(bots.queryByText('59')).toBeNull();
-    expect(screen.getByRole('table', { name: '每日访问明细' }).closest('details')?.open).toBe(false);
+    expect(screen.getByRole('table', { name: '每日访问明细' }).closest('details')).toBeNull();
   });
   it('keeps available project statistics and official links when only the distribution report fails', async () => {
     const fetchMock = mockApi(),
@@ -330,7 +371,8 @@ describe('analytics workspace', () => {
       url.includes('/analytics/dashboard') ? Promise.resolve(failure()) : original(url),
     );
     show('?country=CN&path=%2Fdocs');
-    const link = await screen.findByRole('link', { name: '打开官网：Lumen（新标签页）' });
+    const summary = within(await screen.findByRole('table', { name: '各项目访问表现' }));
+    const link = await summary.findByRole('link', { name: '打开官网：Lumen（新标签页）' });
     expect(link.getAttribute('href')).toBe('https://lumen.example.com/');
     expect(screen.getByText(/访问分布暂时无法加载/)).toBeTruthy();
   });
@@ -542,5 +584,5 @@ it('refreshes the visible quality report without showing the overview timestamp 
   fetch.mockClear();
   await ready('刷新访问统计');
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('/analytics/quality'))).toBe(true));
-  expect(fetch.mock.calls.some(([url]) => /analytics\/(behavior|dashboard|project-trends|funnel)/.test(url))).toBe(false);
+  expect(fetch.mock.calls.some(([url]) => /analytics\/(behavior|dashboard|project-trends|funnel|acquisition|attribution)/.test(url))).toBe(false);
 });
