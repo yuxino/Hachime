@@ -107,8 +107,8 @@ try {
   assert.deepEqual(listing.files, first.files);
   assert.equal(listing.buildInfo, undefined);
   assert.equal(listing.previewId, first.previewId);
-  async function preview(version) {
-    const issue = await fetch(api+'/admin/previews',{method:'POST', headers:admin, body:JSON.stringify({project:'demo',version,mode:'private'})});
+  async function preview(version, project = 'demo') {
+    const issue = await fetch(api+'/admin/previews',{method:'POST', headers:admin, body:JSON.stringify({project,version,mode:'private'})});
     assert.equal(issue.status,200);
     const access = new URL((await issue.json()).data.url);
     const host = access.hostname.split('.')[0];
@@ -125,6 +125,25 @@ try {
     });
     return site(host,'/',200,cookie);
   }
+  // Preview a first draft, promote the same files, then keep normal auto-publish.
+  const draft = (...flags) => cli('deploy', 'dist', '--project', 'review', ...flags);
+  assert.match(await draft('--preview'), /候选版本已就绪/);
+  await site('review', '/', 404);
+  assert.match(await preview(1, 'review'), /Version 2/);
+  const reviewUrl = api + '/releases/projects/review/builds';
+  const [build] = (await (await fetch(reviewUrl, { headers: admin })).json()).data;
+  const promote = await fetch(reviewUrl + '/' + build.id + '/activate', {
+    method: 'POST', headers: admin, body: JSON.stringify({ expectedCurrentBuildId: null, expectedRevision: 0 }),
+  });
+  assert.equal(promote.status, 200);
+  assert.match(await site('review'), /Version 2/);
+  await writeFile('dist/index.html', '<!doctype html><html><body>Next draft</body></html>');
+  await draft('--preview');
+  assert.match(await preview(2, 'review'), /Next draft/);
+  assert.match(await site('review'), /Version 2/);
+  await draft();
+  assert.match(await site('review'), /Next draft/);
+
   const policy = (await (await fetch(policyUrl, { headers: admin })).json()).data;
   const update = await fetch(policyUrl, {
     method: 'PUT', headers: admin,
@@ -139,7 +158,7 @@ try {
   assert.match(await site('demo'), /Version 1/);
   assert.match(await preview(2), /Version 2/);
   const history = await fetch(api + '/releases/projects/overview', { headers: { Authorization: 'Bearer ' + data.adminToken } });
-  const [project] = (await history.json()).data;
+  const project = (await history.json()).data.find(item => item.project === 'demo');
   assert.equal(project.currentVersion, 1);
   assert.equal(project.lastBuildVersion, 3);
   assert.equal(project.lastBuildActivatedAt, null);
@@ -240,7 +259,7 @@ try {
   assert.match(await cli('versions', 'docs-site'), /gitlab/);
   await cli('pass', 'demo', 'offline');
   await site('demo', '/', 503);
-  console.log('Smoke test passed: setup, CLI deploy, assets, history, rollback, canary integrity and concurrent promotion, deep links, GitLab retries and offline policy.');
+  console.log('Smoke test passed: setup, CLI deploy, one-off previews and promotion, assets, history, rollback, canary integrity and concurrent promotion, deep links, GitLab retries and offline policy.');
 } finally {
   server?.closeAllConnections();
   server?.close();

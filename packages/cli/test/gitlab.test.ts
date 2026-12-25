@@ -133,6 +133,18 @@ describe('GitLab release workflow', () => {
     await expect(readFile(statePath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it('keeps one job key when preview intent changes across retries and respects the conflict', async () => {
+    const staged = (await reservation('uploaded').json()).data;
+    request.mockResolvedValueOnce(Response.json({ code: 0, data: {
+      ...staged, activationModeSnapshot: 'stage', previewId: '1234'.repeat(6),
+    } })).mockResolvedValueOnce(Response.json({ code: 409, message: 'conflict' }, { status: 409 }));
+    await runReleaseWorkflow(['deploy', 'dist', '--preview']);
+    vi.stubEnv('CI_JOB_ID', '900');
+    await expect(runReleaseWorkflow(['deploy', 'dist'])).rejects.toThrow('409');
+    const key = gitLabRequestKey(context, 'docs-ui', env);
+    expect(request.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).requestKey)).toEqual([key, key]);
+  });
+
   it('revalidates cached reservations before writing and skips the build on completed retries', async () => {
     request.mockResolvedValueOnce(reservation('pending')).mockResolvedValueOnce(reservation('active'));
     await runReleaseWorkflow(['reserve']);

@@ -42,6 +42,20 @@ hachime versions demo-site
 
 `versions` 用 `*` 标记当前线上版本，时间使用 UTC。`uploaded` 既可能是待验收的候选，也可能是切换下来的旧版本。请看「未上线」或「曾上线」标记，并在控制台打开对应的私密预览。
 
+### 只预览这一次
+
+想先看效果，又不想改变项目的默认发布方式，可以给这次上传加上 `--preview`。先用 `hachime --help` 确认当前 CLI 支持该参数，建议从与网关相同的源码构建。网关不支持时，命令会在上传前停止。
+
+```sh
+hachime deploy dist --project demo-site --preview
+```
+
+只需发布密钥。已有站点继续提供原版本，新项目暂时没有线上版本。请管理员在控制台按输出的 `pv-` 标识打开私密预览，需要时生成 24 小时分享链接。验收后可在版本详情直接上线同一份文件。下次普通上传仍按项目设置执行。
+
+`--preview` 仅用于 `deploy`，不能与 `--pass` 或 `--passcode` 同用。使用 `--preview --build` 时，构建进程收到的 `BUILD_PUBLIC_BASE_URL` 为 `/`。这样资源会跟随当前域名，预览和上线可共用同一份文件。普通 `--build` 仍使用网关返回的产物地址。
+
+预览仍受项目访问限制，公开的存储桶或 CDN 可能直接暴露文件。不要上传密钥或私密数据。
+
 ### 识别一次发布
 
 例如 `spring-27 · pv-38c0187a4d`。左边优先显示标签或短提交号，右边是随机版本标识的前 10 位。CLI 会识别 GitLab、GitHub 的标签和当前 Git 提交的精确标签，也可以自己指定展示名称。
@@ -72,7 +86,7 @@ hachime versions demo-site
 
 ### 连接中断
 
-如果提示**发布结果暂时无法确认**，请保留运行命令目录下的 `.release-build.json`。在同一目录、同一实例和项目上重新执行原 `deploy` 命令。若已进入确认阶段，CLI 只重试原版本的确认，不再构建、上传或预留新版本。不要同时在同一目录启动另一个发布。
+如果提示**发布结果暂时无法确认**，请保留运行命令目录下的 `.release-build.json`。在同一目录、同一实例和项目上重新执行原 `deploy` 命令。若已进入确认阶段，CLI 只核对和确认原版本，不再构建或上传。重试时保持 `--preview` 选项与原命令一致，在 CI 中重试同一作业也一样。不要同时在同一目录启动另一个发布。
 
 如果提示配置无法读取，请先检查命令中指定的项目、`.hachime.json` 和登录配置。回滚或访问策略等管理操作遇到超时，请先执行 `hachime versions demo-site` 或 `hachime ls` 核实结果，再决定是否重试。
 
@@ -158,6 +172,10 @@ hachime versions demo-site
 ```
 
 A release such as `spring-27 · pv-38c0187a4d` shows a tag or short commit and a random selector. Open private previews from the console. A bare `pv-` URL may return 404. The CLI never issues share links.
+
+Run `hachime deploy dist --project demo-site --preview` to stage just this build, even on a new project. The current site and default deployment policy stay unchanged. An administrator can preview, share and promote the same files from the console. Use a matching CLI and gateway, keep the flag on retries, and omit `--pass` and `--passcode`. A public bucket or CDN may still expose the files directly.
+
+`deploy --preview --build` sets `BUILD_PUBLIC_BASE_URL` to `/` so assets load from the current host both before and after promotion. Ordinary `--build` continues to use the gateway’s artifact URL.
 
 `deploy --build` passes runtime essentials, common public settings and `BUILD_VERSION`, `RELEASE_PROJECT` and `BUILD_PUBLIC_BASE_URL` to the build. Names suggesting credentials are filtered. For custom settings, build separately, then run `hachime deploy dist --project demo-site`. Scripts can read files accessible to the same user. `--pass off` requires a gateway that can verify this build is still live after activation.
 

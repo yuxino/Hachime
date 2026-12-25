@@ -45,6 +45,7 @@ export function printCliHelp() {
   --project <name>                显式指定项目名
   --dir <path>                    指定产物目录（--build 默认 dist，纯静态目录可用 .）
   --build                         先预留版本再注入 BUILD_PUBLIC_BASE_URL 执行 npm run build
+  --preview                       仅本次上传为候选，不改线上版本或项目设置。仅限 deploy，不能与 --pass 同用
   --pass <on|off|offline>         on 和 offline 在发布确认前影响整个项目，off 仅在本次上线后核对版本再公开
   --no-index-check                跳过本地 index.html 检查，服务端仍核对项目入口
   --force                         跳过确认或强制覆盖
@@ -55,6 +56,7 @@ export function printCliHelp() {
 常见操作:
   hachime login --api http://localhost:2003
   hachime deploy dist --project demo-site
+  hachime deploy dist --project demo-site --preview
   hachime versions demo-site
   hachime rollback demo-site       只回滚到曾经上线的版本
   hachime rollback demo-site pv-38c0187a4d    按历史中的唯一标识切换，可上线候选

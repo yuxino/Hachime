@@ -349,7 +349,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
   for (let index = 0; index < nextArgv.length; index += 1) {
     const current = nextArgv[index];
     if (['--project', '--name', '-p', '--dir', '-d', '--api', '--admin-token', '--release-token'].includes(current)
-      && (!nextArgv[index + 1]?.trim() || (nextArgv[index + 1].startsWith('--') && !current.endsWith('-token')))) {
+      && (!nextArgv[index + 1]?.trim() || nextArgv[index + 1] === '--preview'
+        || (nextArgv[index + 1].startsWith('--') && !current.endsWith('-token')))) {
       throw new Error(current + ' 缺少参数值');
     }
 
@@ -379,6 +380,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
     if (current === '--build' || current === '-b') {
       args.build = true;
+      continue;
+    }
+
+    if (current === '--preview') {
+      if (args.command !== 'deploy') throw new Error('--preview 仅适用于 hachime deploy。');
+      args.preview = true;
       continue;
     }
 
@@ -422,6 +429,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     positionals.push(current);
   }
 
+  if (args.preview && args.pass) throw new Error('--preview 不能与 --pass 或 --passcode 同用，访问策略会影响整个项目。');
   const maxPositionals: Partial<Record<CliCommand, number>> = {
     deploy: args.dir ? 0 : 1,
     versions: args.project ? 0 : 1,
@@ -826,7 +834,9 @@ async function deployCommand(runtime: Runtime, cliConfig: HachimeCliConfig) {
   if (runtime.args.build && pending?.phase !== 'finalize-attempted') {
     const state = await ensureReservedBuild(runtime);
     if (await skipCompletedBuild(state)) return;
-    const publicUrl = requireReservedPublicUrl(state.reservedBuild);
+    // Keep asset requests on the authorized preview host, then on the live
+    // host after promotion. The raw storage URL may reject unpublished files.
+    const publicUrl = state.previewOnly ? '/' : requireReservedPublicUrl(state.reservedBuild);
     logStep('Build', '执行本地构建');
     try {
       await runLocalNpmBuild({
@@ -996,12 +1006,12 @@ export function validateArtifactOutput(
   }
 }
 
-function printReleaseResult(build: ReservedBuild, info: BuildInfo) {
+function printReleaseResult(build: ReservedBuild, info: BuildInfo, previewOnly = false) {
   const staged = build.status === 'uploaded' && !build.isCurrent;
   console.log(`${staged ? '候选版本已就绪' : '版本已上线'}: ${build.project} ${describeBuild(build, info)}`);
   const live = publicOrigin(build.liveUrl);
   const preview = publicOrigin(build.versionUrl, build.previewId);
-  if (live) console.log(`项目地址: ${live}`);
+  if (live && !previewOnly) console.log(`项目地址: ${live}`);
   if (preview) console.log(`版本地址: ${preview}`);
   if (isPreviewId(build.previewId)) console.log(previewHint);
 }
@@ -1011,10 +1021,11 @@ async function reserveOnly(runtime: Runtime) {
   console.log(`已预留构建版本: ${runtime.project} ${describeBuild(state.reservedBuild, state.buildInfo)}`);
 }
 
-async function skipCompletedBuild({ reservedBuild: build }: ReleaseState) {
+async function skipCompletedBuild({ reservedBuild: build, previewOnly }: ReleaseState) {
   if (build.status !== 'active' && build.status !== 'uploaded') return false;
   await clearReleaseState();
-  console.log(build.project + ' ' + describeBuild(build) + ' 已完成发布，跳过重复上传和策略变更。');
+  console.log(build.project + ' ' + describeBuild(build) + ' 已完成上传，跳过重复上传和策略变更。');
+  if (previewOnly) console.log(previewHint);
   return true;
 }
 
@@ -1030,7 +1041,7 @@ async function failPending(runtime: Runtime) {
 
     console.log('本地发布状态缺失，正在用当前 CI 作业恢复预留记录');
     state = await ensureReservedBuild(runtime);
-  } else if (state.buildInfo.gitlab && state.phase !== 'finalize-attempted') {
+  } else if (state.previewOnly || (state.buildInfo.gitlab && state.phase !== 'finalize-attempted')) {
     state = await ensureReservedBuild(runtime);
   }
 
@@ -1082,7 +1093,7 @@ async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
       state.finalizePayload,
     );
     await clearReleaseState();
-    printReleaseResult(recoveredBuild, buildInfo);
+    printReleaseResult(recoveredBuild, buildInfo, state.previewOnly);
     return recoveredBuild;
   }
 
@@ -1177,7 +1188,7 @@ async function release(runtime: Runtime, beforeFinalize?: () => Promise<void>) {
     );
   }
 
-  printReleaseResult(finalizedBuild, buildInfo);
+  printReleaseResult(finalizedBuild, buildInfo, state.previewOnly);
   return finalizedBuild;
 }
 
@@ -1310,20 +1321,34 @@ function formatError(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+function isStagedPreview(build: ReservedBuild) {
+  return build.activationModeSnapshot === 'stage' && isPreviewId(build.previewId);
+}
+
 async function ensureReservedBuild(runtime: Runtime) {
   const existingState = await readReleaseState(runtime);
+  const preview = existingState?.previewOnly ?? runtime.args.preview ?? false;
+  if (preview && runtime.reservedBuild && !existingState) {
+    throw new Error('构建期间丢失了 .release-build.json，已停止上传。请在控制台核对预览版本。');
+  }
   // A runner may restore a stale reservation after a different attempt finished.
   // Recheck the server before uploading, including with direct OSS credentials.
-  if (existingState && (runtime.reservedBuild || existingState.phase === 'finalize-attempted')) {
+  // A preview must also recheck the mode and identity before retrying finalize.
+  if (existingState && !preview && (runtime.reservedBuild || existingState.phase === 'finalize-attempted')) {
     runtime.reservedBuild = existingState.reservedBuild;
     return existingState;
   }
 
   const buildInfo = existingState && !existingState.buildInfo.gitlab
     ? existingState.buildInfo : await collectBuildInfo(runtime);
+  // Keep the CI key stable. Changing intent on a retry must conflict instead of
+  // creating a second, potentially live, release.
   const requestKey = existingState?.requestKey || createReleaseRequestKey(buildInfo);
-  logStep('Step 1/4', '预留构建版本');
-  const reserved = await reserveBuild(runtime, buildInfo, requestKey);
+  const confirmedPreview = preview ? runtime.reservedBuild : null;
+  if (!confirmedPreview) logStep('Step 1/4', preview ? '核对预览版本' : '预留构建版本');
+  const reserved = confirmedPreview ?? await reserveBuild(runtime, buildInfo, requestKey, {
+    preview, expectedPreviewId: preview ? existingState?.reservedBuild.previewId : undefined,
+  });
   if (existingState && (String(existingState.reservedBuild.id) !== String(reserved.id) ||
       Number(existingState.reservedBuild.version) !== Number(reserved.version) ||
       (existingState.reservedBuild.previewId && existingState.reservedBuild.previewId !== reserved.previewId))) {
@@ -1333,13 +1358,15 @@ async function ensureReservedBuild(runtime: Runtime) {
     if (existingState) await clearReleaseState();
     throw new Error(runtime.project + ' ' + describeBuild(reserved) + ' 已标记失败，请修复后启动新流水线。');
   }
-  if ((buildInfo.gitlab || reserved.status !== undefined) &&
+  if ((preview || buildInfo.gitlab || reserved.status !== undefined) &&
       !['pending', 'active', 'uploaded'].includes(reserved.status || '')) {
     throw new Error('无法确认服务端返回的构建状态，请核对版本后再发布。');
   }
   runtime.reservedBuild = reserved;
+  if (existingState?.phase === 'finalize-attempted') return { ...existingState, reservedBuild: reserved };
 
   const state: ReleaseState = {
+    ...(preview && { previewOnly: true }),
     apiBaseUrl: runtime.releaseApiBaseUrl,
     requestKey,
     project: runtime.project,
@@ -1391,17 +1418,27 @@ async function collectBuildInfo(runtime: Runtime): Promise<BuildInfo> {
   };
 }
 
-async function reserveBuild(runtime: Runtime, buildInfo: BuildInfo, requestKey: string) {
-  const response = await requestJson(runtime, '/releases/builds/reserve', {
+async function reserveBuild(
+  runtime: Runtime, buildInfo: BuildInfo, requestKey: string,
+  { preview, expectedPreviewId }: { preview: boolean; expectedPreviewId?: string | null },
+) {
+  const endpoint = preview ? '/releases/builds/reserve-preview' : '/releases/builds/reserve';
+  const response = await requestJson(runtime, endpoint, {
     method: 'POST',
     body: JSON.stringify({
       project: runtime.project,
       requestKey,
+      // Recovery must never allocate a replacement after project deletion.
+      expectedPreviewId,
       buildInfo: { ...buildInfo, manifestRequired: true },
     }),
   });
 
-  return validateReservedBuild(response.data, runtime.project);
+  const build = validateReservedBuild(response.data, runtime.project);
+  if (preview && !isStagedPreview(build)) {
+    throw new Error('网关未确认本次仅预览，已停止上传。请核对网关版本和项目记录。');
+  }
+  return build;
 }
 
 class ArtifactMismatchError extends Error {}
@@ -1636,6 +1673,9 @@ async function requestJson(runtime: Runtime, url: string, init: RequestInit) {
     | null;
 
   if (!response.ok || payload?.code !== 0) {
+    if (url.endsWith('/reserve-preview') && response.status === 404) {
+      throw new Error('网关不支持本次仅预览，未上传文件。请升级网关并核对 API 地址。');
+    }
     const message = formatApiFailure(response, payload, '发布');
     if (response.status === 409 && payload?.code === 409 && url.endsWith('/finalize') &&
         (payload.data as { reason?: unknown } | null)?.reason === 'artifact_mismatch') {
@@ -1918,6 +1958,12 @@ async function readReleaseState(runtime: Runtime) {
   if (state.reservedBuild.project !== runtime.project || state.project !== runtime.project ||
       (state.apiBaseUrl && state.apiBaseUrl !== runtime.releaseApiBaseUrl)) {
     throw new Error('当前目录有其他项目或实例未完成的发布，请先核对 .release-build.json');
+  }
+  if (runtime.args.command !== 'fail-pending' && state.previewOnly !== runtime.args.preview) {
+    throw new Error('本次 --preview 选项与 .release-build.json 不一致，请在原目录重新执行原命令。');
+  }
+  if (state.previewOnly && (!state.apiBaseUrl || !state.requestKey || !isStagedPreview(state.reservedBuild))) {
+    throw new Error('无法确认 .release-build.json 中的预览版本，请在控制台核对。');
   }
   const gitlab = collectGitLabContext();
   if ((gitlab || state.buildInfo.gitlab) && (!gitlab || !state.buildInfo.gitlab ||
