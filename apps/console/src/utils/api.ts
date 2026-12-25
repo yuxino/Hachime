@@ -222,9 +222,13 @@ export function updateProjectRuntimeSettings(
   });
 }
 
-export function activateReleaseBuild(buildId: number, project = RELEASE_PROJECT) {
+export function activateReleaseBuild(buildId: number, project: string, snapshot: {
+  expectedCurrentBuildId: number | null;
+  expectedRevision: number;
+}) {
   return request<ReleaseBuild>(`/releases/projects/${project}/builds/${buildId}/activate`, {
     method: 'POST',
+    body: JSON.stringify(snapshot),
   });
 }
 

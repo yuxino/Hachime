@@ -37,7 +37,7 @@
 ## 使用 Node.js 运行
 
 ```bash
-git clone --depth 1 --branch v0.2.5 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.6 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&
@@ -61,7 +61,7 @@ HACHIME_BIND_HOST=127.0.0.1 PORT=8080 MOFU_DATA_DIR=/var/lib/hachime npm start
 ## 使用 Docker Compose
 
 ```bash
-git clone --depth 1 --branch v0.2.5 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.6 https://github.com/yuxino/Hachime.git &&
 cd Hachime/deploy &&
 export HACHIME_PUBLISHED_PORT=127.0.0.1:2003 &&
 docker compose up -d --build &&

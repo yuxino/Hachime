@@ -22,6 +22,13 @@ it('installs the matching verified archive locally and never suggests deploying 
   fireEvent.change(project, { target: { value: 'sora-stg' } });
   expect(screen.getByDisplayValue(`${cli} deploy dist --project sora-stg`)).toBeTruthy();
   expect(screen.getByText(/首次发布默认公开/)).toBeTruthy();
+  fireEvent.click(screen.getByLabelText('本次仅预览'));
+  expect(screen.getByLabelText('1. 安装 CLI')).toBe(install);
+  expect(screen.getByLabelText('2. 登录当前实例')).toHaveProperty('value', `${cli} login --api ${location.origin}/api/v1`);
+  expect(screen.getByLabelText('3. 创建预览')).toHaveProperty('value', `${cli} deploy dist --project sora-stg --preview`);
+  expect(screen.queryByDisplayValue(`${cli} deploy dist --project sora-stg`)).toBeNull();
+  fireEvent.click(screen.getByLabelText('本次仅预览'));
+  expect(screen.getByLabelText('3. 在站点目录中发布')).toHaveProperty('value', `${cli} deploy dist --project sora-stg`);
 });
 
 it.each([

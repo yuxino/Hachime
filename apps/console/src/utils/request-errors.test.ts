@@ -10,8 +10,10 @@ describe('recoverable request errors', () => {
   it('does not replay a write on network loss', async () => {
     const fetcher = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
     vi.stubGlobal('fetch', fetcher);
-    await expect(activateReleaseBuild(1)).rejects.toMatchObject({ status: 0, outcomeUnknown: true, message: expect.stringContaining('避免重复提交') });
+    const snapshot = { expectedCurrentBuildId: null, expectedRevision: 0 };
+    await expect(activateReleaseBuild(1, 'demo', snapshot)).rejects.toMatchObject({ status: 0, outcomeUnknown: true, message: expect.stringContaining('避免重复提交') });
     expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual(snapshot);
   });
   it('aborts hanging reads with a retry hint', async () => {
     vi.useFakeTimers();

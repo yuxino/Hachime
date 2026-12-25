@@ -192,6 +192,23 @@ function createFakeService(
 }
 
 describe('release reservation concurrency', () => {
+  it.each(['immediate', 'stage'] as const)('keeps preview requests distinct under %s policy', async mode => {
+    const database = new FakeReservationDatabase();
+    const service = createFakeService(database, mode);
+    const request = { project: 'demo', requestKey: 'preview:once', previewOnly: true,
+      buildInfo: { activationModeSnapshot: 'immediate', previewOnly: false } };
+    const [first, retry] = await Promise.all([service.reserveBuild(request), service.reserveBuild(request)]);
+    expect(first).toMatchObject({ id: retry.id, version: 1, activationModeSnapshot: 'stage',
+      buildInfo: { previewOnly: true } });
+    await expect(service.reserveBuild({ ...request, previewOnly: false })).rejects.toMatchObject({ statusCode: 409 });
+    const normal = { project: 'demo', requestKey: 'normal:next', buildInfo: { previewOnly: true } };
+    const next = await service.reserveBuild(normal);
+    expect(next.activationModeSnapshot).toBe(mode);
+    expect(next.buildInfo).not.toHaveProperty('previewOnly');
+    await expect(service.reserveBuild({ ...normal, previewOnly: true })).rejects.toMatchObject({ statusCode: 409 });
+    expect(database.releases).toHaveLength(2);
+  });
+
   it('returns one durable row for many concurrent requests with the same key', async () => {
     const database = new FakeReservationDatabase();
     const service = createFakeService(database);
@@ -377,5 +394,15 @@ describe.skipIf(!runMySqlIntegration)('release reservation against MySQL', () =>
       Array.from({ length: 10 }, (_, index) => index + 2),
     );
     expect(await dataSource.getRepository(BuildRelease).count()).toBe(11);
+
+    const draft = { project: 'mofu', requestKey: 'mysql:preview', previewOnly: true };
+    const candidate = await service.reserveBuild(draft);
+    const [same, incompatible] = await Promise.allSettled([
+      service.reserveBuild({ ...draft, expectedPreviewId: candidate.previewId! }),
+      service.reserveBuild({ ...draft, previewOnly: false }),
+    ]);
+    expect(same).toMatchObject({ status: 'fulfilled', value: { id: candidate.id, activationModeSnapshot: 'stage' } });
+    expect(incompatible).toMatchObject({ status: 'rejected', reason: { statusCode: 409 } });
+    expect(await dataSource.getRepository(BuildRelease).count()).toBe(12);
   }, 30_000);
 });

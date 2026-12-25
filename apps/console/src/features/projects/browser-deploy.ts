@@ -59,6 +59,9 @@ async function releaseRequest<T>(path: string, token: string, body: object): Pro
   });
   const json = await res.json().catch(() => null) as ApiResponse<T> | null;
   if (res.status === 401 || res.status === 403) throw new CredentialError('请检查发布密钥和控制台访问权限。');
+  if (path === 'reserve-preview' && res.status === 404) {
+    throw new Error('网关不支持本次仅预览，未上传文件。请升级网关并核对 API 地址。');
+  }
   if (res.status === 409 && json?.code === 409 && json.data && typeof json.data === 'object'
     && 'reason' in json.data && json.data.reason === 'artifact_mismatch') {
     throw new ArtifactMismatch('构建文件不完整，未切换线上版本。请检查入口文件和构建结果，重新选择目录上传。');
@@ -101,12 +104,14 @@ export async function confirmRelease(id: number, version: number, token: string,
 // a second pending version when the reservation response was lost.
 const reservations = new WeakMap<UploadFolder, Map<string, string>>();
 
-async function reserve(project: string, folder: UploadFolder, token: string, buildInfo: object) {
+async function reserve(project: string, folder: UploadFolder, token: string, buildInfo: object, previewOnly: boolean) {
   const keys = reservations.get(folder) ?? new Map<string, string>();
   reservations.set(folder, keys);
-  const requestKey = keys.get(project) ?? 'console:' + Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
-  keys.set(project, requestKey);
-  const request = () => releaseRequest<ReleaseBuild>('reserve', token, { project, requestKey, buildInfo });
+  const endpoint = previewOnly ? 'reserve-preview' : 'reserve';
+  const intent = endpoint + ':' + project;
+  const requestKey = keys.get(intent) ?? 'console:' + Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+  keys.set(intent, requestKey);
+  const request = () => releaseRequest<ReleaseBuild>(endpoint, token, { project, requestKey, buildInfo });
   const build = await request().catch(error => {
     if (!lostResponse(error)) throw error;
     return request();
@@ -115,18 +120,21 @@ async function reserve(project: string, folder: UploadFolder, token: string, bui
     !Number.isSafeInteger(build.id) || build.id < 1 || !Number.isSafeInteger(build.version) || build.version < 1) {
     throw new Error('预留版本与当前项目不匹配，已停止上传。请刷新版本列表核对。');
   }
-  keys.delete(project);
+  if (previewOnly && (build.activationModeSnapshot !== 'stage' || !isPreviewId(build.previewId))) {
+    throw new Error('网关未确认本次仅预览，已停止上传。请核对网关版本和项目记录。');
+  }
+  keys.delete(intent);
   return build;
 }
 
 export async function deployFolder(
   project: string, folder: UploadFolder, token: string, progress: (done: number, total: number) => void,
-  tag = '',
+  tag = '', previewOnly = false,
 ) {
   if (tag && !isVersionTag(tag)) throw new Error('请检查版本标签。');
   const buildInfo = { deploySource: 'console', manifestRequired: true, artifactDir: folder.name || '.', fileCount: folder.files.length };
   // Keep labels and local folder names in the authenticated release record.
-  const reserved = await reserve(project, folder, token, tag ? { ...buildInfo, tag } : buildInfo);
+  const reserved = await reserve(project, folder, token, tag ? { ...buildInfo, tag } : buildInfo, previewOnly);
   const { id, version, previewId } = reserved;
   const identity = { previewId, versionLabel: reserved.versionLabel || tag };
   let done = 0;

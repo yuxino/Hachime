@@ -1,4 +1,4 @@
-import { locale, useLocale } from './i18n/locale';
+import { formError, locale, useLocale } from './i18n/locale';
 import { lazy, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -549,6 +549,7 @@ function App({ adminAuthRequired = true }: AppProps) {
     build: ReleaseBuild;
     project: string;
     current: number | null;
+    currentId: number | null;
     revision?: number;
     candidate: number | null;
     offline: boolean;
@@ -1735,7 +1736,8 @@ function App({ adminAuthRequired = true }: AppProps) {
       ]) ?? rolloutPolicy;
       // Never change the action from direct activation to promotion (or vice
       // versa) if a refresh changed the policy while confirmation was open.
-      if (!activation || activationChanged || activation.revision !== currentPolicy?.revision ||
+      if (!activation || activationChanged || !currentPolicy || activation.revision !== currentPolicy.revision ||
+          activation.currentId !== (currentPolicy.stableBuild?.id ?? null) ||
           activation.candidate !== (currentPolicy?.candidateBuildId ?? null)) {
         setError('发布状态已变化，请重新核对线上版本和灰度设置。');
         return;
@@ -1746,10 +1748,13 @@ function App({ adminAuthRequired = true }: AppProps) {
         });
         await syncRolloutMutationResult(selectedProject, policy);
       } else {
-        await activateReleaseBuild(build.id, selectedProject);
+        await activateReleaseBuild(build.id, selectedProject, {
+          expectedCurrentBuildId: activation.currentId, expectedRevision: currentPolicy.revision,
+        });
         await refreshProjectData(selectedProject);
       }
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) await refreshProjectData(selectedProject);
       setError(err instanceof Error ? err.message : '发布版本失败');
     } finally {
       setActivatingId(null);
@@ -2649,6 +2654,9 @@ function App({ adminAuthRequired = true }: AppProps) {
     releaseLabel(releaseAt(rolloutCandidateVersion, selectedProjectOverview, rolloutCandidate));
   const activationChanged = !!activation && (
     !isProjectDetail || activation.project !== selectedProject || activation.current !== currentVersion ||
+    !rolloutPolicy || rolloutPolicy.project !== selectedProject || rolloutPolicyQuery.isError ||
+    activation.currentId !== (rolloutPolicy.stableBuild?.id ?? null) ||
+    activation.current !== (rolloutPolicy.stableBuild?.version ?? null) ||
     activation.revision !== rolloutPolicy?.revision || activation.candidate !== (rolloutPolicy?.candidateBuildId ?? null) ||
     activation.offline !== projectOffline || deriveProduction(selectedProjectOverview, runtime, builds).consistency === 'conflict'
   );
@@ -3742,6 +3750,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                       }
                       onActivateVersion={(build) => setActivation({
                         build, project: selectedProject, current: currentVersion, revision: rolloutPolicy?.revision,
+                        currentId: rolloutPolicy?.stableBuild?.id ?? null,
                         candidate: rolloutPolicy?.candidateBuildId ?? null, offline: projectOffline,
                       })}
                       onOpenWorkflow={(url) => window.open(url, '_blank', 'noopener,noreferrer')}
@@ -4704,7 +4713,7 @@ function App({ adminAuthRequired = true }: AppProps) {
           <div role="alert" className="pointer-events-auto flex w-full max-w-xl items-start gap-3 rounded-xl border border-danger/30 bg-panel px-4 py-3 text-sm text-danger-text shadow-[var(--toast-shadow)]">
             <div className="min-w-0 flex-1">
               <p className="font-medium">操作失败</p>
-              <p className="mt-1 break-words">{error}</p>
+              <p className="mt-1 break-words">{formError(error)}</p>
             </div>
             <button
               type="button"

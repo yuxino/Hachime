@@ -21,6 +21,7 @@ export type ParsedArgs = {
   noIndexCheck: boolean;
   force: boolean;
   build?: boolean;
+  preview?: boolean;
   pass?: AccessPolicyFlag;
   api?: string;
   releaseToken?: string;
@@ -87,6 +88,7 @@ export type OssConfig = {
 };
 
 export type ReservedBuild = {
+  activationModeSnapshot?: 'stage' | 'immediate';
   canGuardAccessByBuild?: boolean;
   previewId?: string | null;
   versionLabel?: string | null;
@@ -132,6 +134,7 @@ export type ReleaseFinalizePayload = {
 };
 
 export type ReleaseState = {
+  previewOnly?: true;
   apiBaseUrl?: string;
   requestKey?: string;
   project: string;

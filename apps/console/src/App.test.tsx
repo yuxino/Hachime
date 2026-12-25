@@ -1431,7 +1431,8 @@ describe('App history and draft navigation', () => {
     const key = ['project-rollout-policy', 'demo-stg'];
     mount(['/projects/demo-stg/versions/' + previewId], client);
     await screen.findByRole('button', { name: '全量发布 spring' });
-    const policy = { project: 'demo-stg', revision: 4, enabled: true, candidateBuildId: 42, candidateBuild: target };
+    const policy = { project: 'demo-stg', revision: 4, enabled: true, candidateBuildId: 42, candidateBuild: target,
+      stableBuild: { id: 28, version: 1, status: 'active', isCurrent: true } };
     await act(async () => { client.setQueryData(key, policy); });
     await screen.findByRole('button', { name: '管理当前灰度' });
     fireEvent.click(screen.getByRole('button', { name: '全量发布 spring' }));
@@ -1448,6 +1449,24 @@ describe('App history and draft navigation', () => {
     expect(button).toHaveProperty('disabled', true);
     fireEvent.click(button);
     expect(routes.mock.calls.some(([url]) => /\/(activate|promote)$/.test(String(url)))).toBe(false);
+  });
+
+  it.each([null, { id: 28, version: 1 }])('binds direct activation to the live build and policy shown at confirmation', async stableBuild => {
+    const target = { id: 42, project: 'site', version: 2, versionLabel: 'spring', previewId: 'd'.repeat(24),
+      legacyPreview: false, status: 'uploaded' as const, createdAt: '2026-10-15T00:00:00Z', activatedAt: null, isCurrent: false };
+    const routes = mockProjectRoutes([project('Site', {
+      currentVersion: stableBuild?.version ?? null, currentStatus: stableBuild ? 'active' : null,
+    })], [target]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mount(['/projects/site/versions/' + target.previewId], client);
+    await screen.findByRole('button', { name: '全量发布 spring' });
+    await act(async () => { client.setQueryData(['project-rollout-policy', 'site'],
+      { project: 'site', revision: 4, enabled: false, candidateBuildId: null, stableBuild }); });
+    fireEvent.click(screen.getByRole('button', { name: '全量发布 spring' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认全量发布' }));
+    const writes = routes.mock.calls.filter(([url]) => String(url).endsWith('/builds/42/activate'));
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(writes[0][1].body)).toEqual({ expectedCurrentBuildId: stableBuild?.id ?? null, expectedRevision: 4 });
   });
 
   it('keeps list return context through automatic version selection, another build and project settings', async () => {

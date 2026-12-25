@@ -89,6 +89,15 @@ it('rejects ambiguous projects and surplus positional arguments', () => {
   expect(() => parseArgs(['deploy', 'dist', '--pass', 'ofline'])).toThrow();
 });
 
+it('keeps --preview exclusive to deploy without project-wide side effects', () => {
+  expect(parseArgs(['deploy', '--preview', '--build'])).toMatchObject({ preview: true, build: true });
+  for (const options of [
+    ['release'], ['reserve'], ['fail-pending'], ['rollback', 'demo'],
+    ['deploy', '--pass'], ['deploy', '--pass', 'off'], ['deploy', '--passcode'], ['deploy', '--admin-token'],
+  ]) expect(() => parseArgs([...options, '--preview'])).toThrow();
+  expect(() => parseArgs(['deploy', '--preview', '--pass', 'offline'])).toThrow('--pass');
+});
+
 it('does not publish when a project configuration cannot be parsed', async () => {
   await writeFile(path.join(dir, '.hachime.json'), '{"project":');
   await expect(runReleaseWorkflow(['rm', '--force'])).rejects.toThrow('.hachime.json');
@@ -139,7 +148,9 @@ describe('upload consistency', () => {
     publicUrl: 'https://cdn.test/fe-build/demo/3/', ossRegion: 'local', ossBucket: 'local',
   };
   type Put = (path: string) => Promise<Response>;
-  async function setup(overrides: object, put: Put, labels: { previewId?: string; versionUrl?: string } = {}) {
+  async function setup(overrides: object, put: Put, labels: {
+    previewId?: string; versionUrl?: string; activationModeSnapshot?: string;
+  } = {}) {
     for (const key of ['OSS_ACCESS_KEY_ID', 'OSS_ACCESS_KEY_SECRET', 'OSS_REGION', 'OSS_BUCKET']) vi.stubEnv(key, '');
     await mkdir(path.join(dir, 'dist'));
     await writeFile(path.join(dir, 'dist', 'index.html'), '<p>Hi!</p>');
@@ -147,7 +158,7 @@ describe('upload consistency', () => {
     request.mockImplementation(async (url, init) => {
       const pathname = new URL(String(url)).pathname;
       events.push(pathname);
-      if (pathname.endsWith('/reserve')) return result({ ...reservation, ...labels });
+      if (pathname.endsWith('/reserve') || pathname.endsWith('/reserve-preview')) return result({ ...reservation, ...labels });
       if (pathname.endsWith('/readyz')) return new Response('ok');
       if (pathname.endsWith('/upload-urls')) {
         const { files } = JSON.parse(String(init?.body)) as { files: { path: string }[] };
@@ -161,11 +172,74 @@ describe('upload consistency', () => {
       }
       if (init?.method === 'PUT') return put(pathname);
       if (pathname.endsWith('/fail')) return result(null);
-      if (pathname.endsWith('/finalize')) return result({ ...live, ...labels });
+      if (pathname.endsWith('/finalize')) return result({
+        ...live, ...labels, ...(labels.activationModeSnapshot === 'stage' && { status: 'uploaded', isCurrent: false }),
+      });
       throw new Error('Unexpected URL ' + pathname);
     });
     return events;
   }
+
+  const previewArgs = ['deploy', 'dist', '--project', 'demo', '--preview'];
+  const previewId = 'abc123'.repeat(4);
+  const staged = { activationModeSnapshot: 'stage', previewId, versionUrl: 'https://pv-' + previewId + '.test' };
+
+  it('uploads a preview with just the release key and no access grants or project mutations', async () => {
+    vi.stubEnv('HACHIME_ADMIN_TOKEN', '');
+    const events = await setup({}, async () => new Response(), staged);
+    await runReleaseWorkflow(previewArgs);
+    expect(JSON.parse(String(request.mock.calls[0][1]?.body))).not.toHaveProperty('expectedPreviewId');
+    // Both PUTs run concurrently, between signing and confirmation.
+    expect([...events.slice(0, 3), ...events.slice(3, 5).sort(), ...events.slice(5)]).toEqual([
+      '/api/v1/releases/builds/reserve-preview', '/readyz', '/api/v1/releases/builds/42/upload-urls',
+      '/index.html', '/meta.json', '/api/v1/releases/builds/42/finalize',
+    ]);
+    const logs = vi.mocked(console.log).mock.calls.flat().join('\n');
+    expect(logs).toContain('候选版本已就绪');
+    expect(logs).toContain(staged.versionUrl);
+    expect(logs).toContain('预览地址需要授权');
+    expect(logs).not.toMatch(/版本已上线|publisher/);
+    await expect(readFile(statePath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.each([
+    { activationModeSnapshot: 'immediate' }, { activationModeSnapshot: undefined },
+    { previewId: null }, { previewId: 'bad' }, { status: undefined }, { status: 'unexpected' },
+  ])('refuses a preview with an invalid reservation %j before uploading', async invalid => {
+    await setup({}, async () => new Response());
+    request.mockResolvedValueOnce(result({ ...reservation, ...staged, ...invalid }));
+    await expect(runReleaseWorkflow(previewArgs)).rejects.toThrow();
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0][0]).toBe(base + '/releases/builds/reserve-preview');
+    await expect(readFile(statePath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('never retries a preview as a normal deployment on an older gateway', async () => {
+    await setup({}, async () => new Response());
+    request.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await expect(runReleaseWorkflow(previewArgs)).rejects.toThrow(/升级网关/);
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0][0]).toBe(base + '/releases/builds/reserve-preview');
+  });
+
+  it('retains preview mode after an interrupted confirmation and skips an already uploaded retry', async () => {
+    const events = await setup({}, async () => new Response(), staged);
+    const handle = request.getMockImplementation()!;
+    request.mockImplementation(async (url, init) => String(url).endsWith('/finalize')
+      ? new Response(null, { status: 503 }) : handle(url, init));
+    await expect(runReleaseWorkflow(previewArgs)).rejects.toThrow('尚未确认');
+    const saved = JSON.parse(await readFile(statePath, 'utf8'));
+    expect(saved).toMatchObject({ previewOnly: true, phase: 'finalize-attempted', reservedBuild: staged });
+    expect(events.filter(url => url.endsWith('reserve-preview'))).toHaveLength(1);
+    request.mockReset().mockResolvedValueOnce(result({ ...reservation, ...staged, status: 'uploaded' }));
+    await runReleaseWorkflow(previewArgs);
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0][0]).toBe(base + '/releases/builds/reserve-preview');
+    expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toMatchObject({
+      requestKey: saved.requestKey, expectedPreviewId: staged.previewId,
+    });
+    await expect(readFile(statePath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
 
   it.each(['cli', 'github'] as const)('deploys from %s with a label and keeps private metadata out of public output', async (deploySource) => {
     vi.stubEnv('GITLAB_CI', '');
@@ -201,8 +275,8 @@ describe('upload consistency', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it('passes build metadata and frontend config to npm without deployment or runner credentials', async () => {
-    await setup({}, async () => new Response());
+  it.each([false, true])('passes the correct asset base to npm without deployment or runner credentials (preview: %s)', async preview => {
+    await setup({}, async () => new Response(), preview ? staged : {});
     const privateNames = ['HACHIME_RELEASE_TOKEN', 'HACHIME_ADMIN_TOKEN', 'MOFU_RELEASE_TOKEN', 'MOFU_ADMIN_TOKEN',
       'HACHIME_CONFIG_PATH', 'GITHUB_TOKEN', 'CI_JOB_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'NPM_TOKEN', 'VITE_ADMIN_TOKEN',
       'OSS_SECURITY_TOKEN', 'SERVICE_PASSWORD'];
@@ -217,9 +291,9 @@ describe('upload consistency', () => {
         BUILD_VERSION, BUILD_PUBLIC_BASE_URL, RELEASE_PROJECT, VITE_PUBLIC_API,
         leaked: ${JSON.stringify(privateNames)}.filter(key => key in process.env),
       }));`);
-    await runReleaseWorkflow(['deploy', '--build', '--project', 'demo']);
+    await runReleaseWorkflow(['deploy', '--build', '--project', 'demo', ...(preview ? ['--preview'] : [])]);
     expect(JSON.parse(await readFile(path.join(dir, 'build-observed.json'), 'utf8'))).toEqual({
-      RELEASE_PROJECT: 'demo', BUILD_VERSION: '3', BUILD_PUBLIC_BASE_URL: 'https://cdn.test/fe-build/demo/3',
+      RELEASE_PROJECT: 'demo', BUILD_VERSION: '3', BUILD_PUBLIC_BASE_URL: preview ? '/' : 'https://cdn.test/fe-build/demo/3',
       VITE_PUBLIC_API: 'https://public.test', leaked: [],
     });
   });
@@ -229,16 +303,19 @@ describe('upload consistency', () => {
     expect(console.log).toHaveBeenCalledWith(expect.stringMatching(/on.*offline.*确认前.*整个项目.*off.*上线后/));
   });
 
-  it('publishes only the generated dist on the first --build even when the source root contains index.html', async () => {
+  it.each([false, true])('uploads only generated dist on first --build with a root index.html (preview: %s)', async preview => {
     const put = vi.fn(async () => new Response());
-    await setup({}, put);
+    const events = await setup({}, put, preview ? staged : {});
     await rm(path.join(dir, 'dist'), { recursive: true });
     await writeFile(path.join(dir, 'index.html'), 'source');
     await writeFile(path.join(dir, 'src.ts'), 'source code');
     await writeFile(path.join(dir, 'package.json'), JSON.stringify({ scripts: { build: 'node build.cjs' } }));
     await writeFile(path.join(dir, 'build.cjs'),
       "const fs = require('node:fs'); fs.mkdirSync('dist'); fs.writeFileSync('dist/index.html', 'bundled');");
-    await runReleaseWorkflow(['deploy', '--build', '--project', 'demo']);
+    await runReleaseWorkflow(['deploy', '--build', '--project', 'demo', ...(preview ? ['--preview'] : [])]);
+    expect(events.filter(url => url.includes('/reserve'))).toEqual([
+      '/api/v1/releases/builds/' + (preview ? 'reserve-preview' : 'reserve'),
+    ]);
     expect(put).toHaveBeenCalledTimes(2);
     const uploaded = request.mock.calls.filter(([, init]) => init?.method === 'PUT');
     expect(uploaded.map(([url]) => String(url)).sort()).toEqual(['https://cdn.test/index.html', 'https://cdn.test/meta.json']);
@@ -305,6 +382,7 @@ describe('release recovery on another CLI invocation', () => {
     expect(request).toHaveBeenCalledOnce();
     expect(request.mock.calls[0][0]).toBe(base + '/releases/builds/reserve');
     expect(JSON.parse(String(request.mock.calls[0][1]?.body)).requestKey).toBe(key);
+    expect(JSON.parse(String(request.mock.calls[0][1]?.body))).not.toHaveProperty('expectedPreviewId');
     await expect(readFile(statePath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
@@ -324,6 +402,48 @@ describe('release recovery on another CLI invocation', () => {
       phase: 'finalize-attempted', finalizePayload: { buildInfo: { fileCount: 1 } },
     }));
   };
+
+  it.each(['deploy', 'fail-pending'])('only recovers the saved preview after project deletion via %s', async command => {
+    const requestKey = await start();
+    const old = JSON.parse(await readFile(statePath, 'utf8'));
+    const state = { ...old, previewOnly: true, reservedBuild: { ...reservation, activationModeSnapshot: 'stage' } };
+    await writeFile(statePath, JSON.stringify(state));
+    request.mockResolvedValueOnce(Response.json({ code: 409, message: '预览已删除' }, { status: 409 }));
+    const args = command === 'deploy' ? ['deploy', 'dist', '--preview'] : ['fail-pending'];
+    await expect(runReleaseWorkflow([...args, '--project', 'demo'])).rejects.toThrow('409');
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0][0]).toBe(base + '/releases/builds/reserve-preview');
+    const body = JSON.parse(String(request.mock.calls[0][1]?.body));
+    expect(body).toMatchObject({ requestKey, expectedPreviewId: reservation.previewId });
+    expect(body.buildInfo).not.toHaveProperty('expectedPreviewId');
+    expect(JSON.parse(await readFile(statePath, 'utf8'))).toEqual(state);
+  });
+
+  it('keeps preview intent and verifies the original identity when retrying a lost confirmation', async () => {
+    await saveConfirmation();
+    const args = ['deploy', 'dist', '--project', 'demo'];
+    await expect(runReleaseWorkflow([...args, '--preview'])).rejects.toThrow('--preview');
+    const staged = { ...reservation, activationModeSnapshot: 'stage' };
+    const state = { ...JSON.parse(await readFile(statePath, 'utf8')), previewOnly: true, reservedBuild: staged };
+    await writeFile(statePath, JSON.stringify(state));
+    await expect(runReleaseWorkflow(args)).rejects.toThrow('--preview');
+    expect(request).not.toHaveBeenCalled();
+
+    request.mockResolvedValueOnce(result({ ...staged, previewId: 'abcd'.repeat(6) }));
+    await expect(runReleaseWorkflow([...args, '--preview'])).rejects.toThrow('不符');
+    expect(JSON.parse(await readFile(statePath, 'utf8'))).toEqual(state);
+    request.mockResolvedValueOnce(result(staged)).mockResolvedValueOnce(result({ ...staged, status: 'uploaded' }));
+    await runReleaseWorkflow([...args, '--preview']);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      base + '/releases/builds/reserve-preview', base + '/releases/builds/reserve-preview',
+      base + '/releases/builds/42/finalize',
+    ]);
+    expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toMatchObject({
+      requestKey: state.requestKey, expectedPreviewId: staged.previewId,
+    });
+    expect(JSON.parse(String(request.mock.calls[2][1]?.body))).toEqual(state.finalizePayload);
+    await expect(readFile(statePath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
 
   it.each(['uploaded', 'legacy', 'current'])('only removes protection on a verified current build (%s)', async scenario => {
     await saveConfirmation();

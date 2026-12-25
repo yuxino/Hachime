@@ -24,7 +24,7 @@ One Node.js process serves the console and gateway. SQLite and local disk work o
 Use Node.js 22.12 or later. If you downloaded a source archive, start at `npm ci` in its root directory. [Docker Compose](docs/deployment.md#run-with-docker-compose) is also supported.
 
 ```bash
-git clone --depth 1 --branch v0.2.5 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.6 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&
@@ -60,7 +60,9 @@ Change the heading to “Good evening”. Choose **Deploy version** in the same 
 | [demo-site.localhost:2003](http://demo-site.localhost:2003) | The live site now says “Good evening” |
 | **Private preview** on the first build | That build still says “Good morning” |
 
-Switch back to the first build in the timeline and reload the project URL. To review future builds before activation, choose **Enable staged releases** in rollout settings. This setting is permanent. Leave the default in place while trying Hachime.
+Switch back to the first build in the timeline and reload the project URL.
+
+Want to review just one change? Choose [Preview only this time](docs/usage.md#preview-just-this-build) or run `hachime deploy dist --project demo-site --preview`. Promote the same files after review. Future uploads keep their usual behavior. To review every build, choose **Enable staged releases** in rollout settings.
 
 Preview hosts start with `pv-`. Copying the hostname grants no access. Use the console to create a [24-hour share link](docs/previews.md) and revoke it when needed. For ongoing testing, create a [private environment](docs/environments.md) such as `demo-site-stg` and deploy to that project separately.
 

@@ -22,16 +22,38 @@ Save both tokens after setup. The console keeps the admin token in session stora
 
 1. Choose **Upload build folder** (**Deploy site** in 0.2.1) on an empty workspace, **New project → Upload folder** for additional projects or **Deploy version** inside an existing project.
 2. Enter a project name and select only the public output folder. The default entry is `index.html`. Local disk uploads allow 50 MiB per file. The uploader skips `node_modules` and hidden files except `.well-known`. Hachime reserves the root `meta.json` for its manifest.
-3. Enter the release token and publish. If the final response is lost, choose **Check version again** to confirm the same version without uploading again.
+3. Review the entry file warnings and deployment target. For a [one-off preview](#preview-just-this-build), select **Preview only this time**. Enter the deploy key and submit. If the final response is lost, choose **Check version again** to confirm the same version without uploading again.
 4. Inspect the files and preview. Immediate mode switches the live version automatically. Staged builds require activation. The passcode protects gateway requests. See [Security](../SECURITY.md) for the separate storage boundary.
 
 With a blank root domain and an HTTP console on `localhost` or `127.0.0.1`, browsers supporting `*.localhost` can open `http://demo-site.localhost:2003`. Use the console to open a [private preview](previews.md) of a specific build. Configure real domains and HTTPS for team access.
 
 ![Release timeline and version previews](images/versions-en.png)
 
+### Check the entry file before upload
+
+The browser reads the entry HTML locally up to 256 KiB. It compares script, stylesheet and module preload paths with the upload list without running the page or fetching its resources. An empty entry blocks upload. Other warnings let you decide.
+
+| Warning | What to check |
+| --- | --- |
+| The entry references `/repo/assets/app.js` but the file is at `/assets/app.js` | Check the public base path. Vite usually uses `base: '/'` for sites at the domain root. |
+| The entry still loads `src/main.tsx` | Run the project's build command and select its output folder. |
+| A nested route might miss `./assets/app.js` | Reload `/notes/42` in the preview. With history routing the browser may request `/notes/assets/app.js`. |
+
+The check covers common local references in the entry file and shows up to five findings. Verify external resources, dynamic imports, URLs inside CSS and runtime behavior in a preview. The CLI skips this browser check.
+
+### Preview just this build
+
+One-off previews are available from v0.2.6, including for the first build. Use the console and CLI from the [same release](https://github.com/yuxino/Hachime/releases/tag/v0.2.6) as the gateway. A new CLI stops before uploading if the gateway lacks preview support.
+
+1. Select **Preview only this time** and **Create preview**, or run `hachime deploy dist --project demo-site --preview`. Projects that already stage every build use **Upload candidate**.
+2. Choose **Preview this version** on the result screen. Administrators can use the adjacent share button to create or revoke a [24-hour link](previews.md). The CLI prints an identifier and URL. The URL alone grants no access.
+3. Choose **View version**, compare the live and target builds, check any rollout and choose **Promote**. Promotion reuses the uploaded files. If the live version or rollout changes during confirmation, the console asks you to review again.
+
+The preview leaves current traffic, rollout rules and future deployments alone. New projects have no live content until activation. Builds remain in history and use storage after links expire. Passcodes, organization sign-in and offline policies still apply. Public buckets or CDN URLs may expose files directly.
+
 ### Preview before going live
 
-Hachime records the policy when it reserves a version. Changing the policy leaves in-progress builds on their original setting.
+Ordinary uploads use the project policy at reservation time. Change that policy to review every future build.
 
 | Policy | After upload | Useful for |
 | --- | --- | --- |
