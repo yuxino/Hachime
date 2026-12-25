@@ -47,8 +47,9 @@ it('shows masked credentials and saves only the admin session after confirmation
   vi.stubGlobal('fetch', request);
   render(<SetupGate>工作台</SetupGate>);
   fireEvent.change(await screen.findByLabelText('一次性 Setup Token'), { target: { value: 'setup-only' } });
-  fireEvent.click(screen.getByText('初始化并生成密钥'));
-  const enter = await screen.findByRole<HTMLButtonElement>('button', { name: '进入控制台' });
+  // Flush the async response and the beforeunload effect before testing the guard.
+  await act(async () => { fireEvent.click(screen.getByText('初始化并生成密钥')); });
+  const enter = screen.getByRole<HTMLButtonElement>('button', { name: '进入控制台' });
   expect(enter.disabled).toBe(true);
   expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
   expect(sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY)).toBeNull();
