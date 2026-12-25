@@ -51,8 +51,6 @@ One-off previews are available from v0.2.6, including for the first build. Use t
 
 The preview leaves current traffic, rollout rules and future deployments alone. New projects have no live content until activation. Builds remain in history and use storage after links expire. Passcodes, organization sign-in and offline policies still apply. Public buckets or CDN URLs may expose files directly.
 
-For a phone-only issue, choose [Mobile debugging](previews.md#mobile-debugging) after upload or on the build details page. The scan authorizes just this preview without enabling a project-wide script.
-
 ### Preview before going live
 
 Ordinary uploads use the project policy at reservation time. Change that policy to review every future build.

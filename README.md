@@ -64,7 +64,7 @@ PORT=2003 HACHIME_BIND_HOST=127.0.0.1 npm start
 
 只想让同事先看这一次？上传时勾选[本次仅预览](docs/usage.zh-CN.md#本次仅预览)，或运行 `hachime deploy dist --project demo-site --preview`。验收后直接上线这份构建，下次发布照旧。若每次都要先验收，可在灰度设置里**开启候选发布**。
 
-只有手机上白屏？在待上线版本点[手机调试](docs/previews.zh-CN.md#手机调试)，扫码查看启动日志、报错和请求耗时。调试面板只发给这次授权的浏览器，10 分钟后失效，也能随时撤销。
+只有手机上白屏？在待上线版本点[手机调试](docs/previews.zh-CN.md#手机调试)，扫码查看启动报错和请求耗时。调试面板只发给这次授权的浏览器。
 
 预览域名以 `pv-` 开头，直接复制地址并不授予访问权限。用控制台生成 [24 小时分享链接](docs/previews.zh-CN.md)，需要时可撤销。长期验收可以先创建[独立环境](docs/environments.zh-CN.md)，例如 `demo-site-stg`，使用原发布命令单独部署。
 

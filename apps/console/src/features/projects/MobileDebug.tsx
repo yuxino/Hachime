@@ -179,17 +179,17 @@ function DebugDialog({ project, version, previewId, label, origin, close }: Targ
         {session.url && <QRCodeSVG value={session.url} level="M" marginSize={4} size={228}
           className="mx-auto mb-3 h-auto max-w-full rounded-lg" aria-label="一次性调试二维码" />}
         <p role="status" className="font-medium">{session.state === 'connected' ? '已授权，请在设备上查看调试面板'
-          : session.url ? local ? '调试码已就绪 · 仅限一次' : '等待扫码 · 仅限一次' : '已有待使用的调试码'}</p>
+          : session.url ? local ? '本机使用 · 仅限一次' : '等待扫码 · 仅限一次' : '已有待使用的调试码'}</p>
         <Countdown key={session.expiresAt} expiresAt={session.expiresAt} />
       </section> : activity === 'ended' ? <p role="status" className="font-medium">调试已结束。</p> : null}
-    <div className="space-y-1.5 leading-5 text-ink-secondary">
-      {!session && <p>扫码查看启动日志、报错和请求耗时。仅用于自己的可信站点，日志留在调试设备上。</p>}
-      {!session && <p className="text-xs">调试时只运行构建自带的站点脚本，跳过项目脚本。</p>}
+    {session ? <p className="text-xs leading-5 text-ink-secondary">
+      {session.state === 'waiting' && !session.url ? '重新生成会使旧码和原会话失效。'
+        : '关闭窗口不会结束调试。全量上线或撤销后，调试访问失效。'}
+    </p> : !error && activity !== 'ended' && <div className="space-y-2 leading-5 text-ink-secondary">
+      <p>在设备上查看启动日志、报错和请求耗时。仅用于可信构建，日志留在本机。</p>
+      <p className="text-xs">授权 10 分钟，跳过项目脚本，不影响普通分享和线上流量。</p>
       {local && <p className="text-xs">localhost 仅限本机打开。手机扫码需要可访问的 HTTPS 域名。</p>}
-      <p className="text-xs">{!session ? '单次授权，10 分钟后失效。普通分享、灰度和线上站点不受影响。'
-        : session.state === 'waiting' && !session.url ? '重新生成会使旧码和原会话失效。'
-        : '关闭窗口不会结束调试。全量上线或撤销后，调试访问失效。'}</p>
-    </div>
+    </div>}
     {error && <p role="alert" className="text-danger-text">{error}</p>}
     <div className="flex flex-wrap gap-2">
       {activity === 'checking' ? <button type="button" className="mofu-btn-primary min-h-11 flex-auto px-3" disabled>

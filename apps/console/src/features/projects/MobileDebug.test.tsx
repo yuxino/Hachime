@@ -78,6 +78,7 @@ describe('mobile debugging', () => {
     expect(body(2)).toEqual({ ...target, status: true });
     fireEvent.click(button('撤销调试'));
     await screen.findByText('调试已结束。');
+    expect(screen.queryByText(/启动日志/)).toBeNull();
     expect(body(3)).toEqual(target);
     for (const [index, [path, init]] of fetchMock.mock.calls.entries()) {
       expect(path).toBe('/api/v1/admin/previews/debug');

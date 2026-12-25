@@ -64,7 +64,7 @@ Switch back to the first build in the timeline and reload the project URL.
 
 Want to review just one change? Choose [Preview only this time](docs/usage.md#preview-just-this-build) or run `hachime deploy dist --project demo-site --preview`. Promote the same files after review. Future uploads keep their usual behavior. To review every build, choose **Enable staged releases** in rollout settings.
 
-Blank screen on a phone? Choose [Mobile debugging](docs/previews.md#mobile-debugging) on a staged build and scan the code to see startup logs, errors and request timings. Only the authorized browser receives the panel. Revoke access at any time or let it expire after ten minutes.
+Blank screen on a phone? Choose [Mobile debugging](docs/previews.md#mobile-debugging) on a staged build and scan the code to see startup errors and request timings. Only the authorized browser receives the panel.
 
 Preview hosts start with `pv-`. Copying the hostname grants no access. Use the console to create a [24-hour share link](docs/previews.md) and revoke it when needed. For ongoing testing, create a [private environment](docs/environments.md) such as `demo-site-stg` and deploy to that project separately.
 
