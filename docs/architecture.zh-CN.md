@@ -40,12 +40,12 @@ flowchart LR
 
 ## 从上传到回滚
 
-1. **预留。** 客户端使用发布密钥请求 `POST /api/v1/releases/builds/reserve`，网关分配版本号并记录当时的发布策略。
+1. **预留。** 客户端使用发布密钥请求 `POST /api/v1/releases/builds/reserve`，网关分配版本号并记录当时的发布策略。单次预览改用同级的 `reserve-preview`，只将本次快照设为 `stage`。两个入口不能混用同一个请求键。恢复预览时传 `expectedPreviewId`，原记录消失或不匹配时返回 `409`。
 2. **上传。** 客户端分批申请上传地址，传输文件和 `meta.json`。文件上传成功后还要确认版本。
 3. **确认。** 客户端对已预留的构建执行 finalize。若丢失响应，重试同一版本的确认。自动模式会切换线上版本，候选模式保留现有线上版本。
 4. **回滚。** 执行 `hachime rollback demo-site` 时，CLI 将观察到的线上构建 ID 传给 `POST /api/v1/releases/projects/demo-site/builds/rollback-previous`。服务端在项目锁内核对 ID，按最近激活时间选择其他曾经上线的版本。若线上版本已变、没有历史上线记录或时间戳并列，则中止操作。需要激活从未上线的候选时，必须明确指定目标版本。
 
-控制台根据 `activatedAt` 区分未上线候选和切换下来的旧版，两者的状态都可能是 `uploaded`。全量切换会结束当前灰度。版本切换只更新元数据，不改写文件。
+控制台根据 `activatedAt` 区分未上线候选和切换下来的旧版，两者的状态都可能是 `uploaded`。全量切换会结束当前灰度。控制台直接激活版本时同时提交 `expectedCurrentBuildId`（首次为 `null`）和 `expectedRevision`。服务端在项目锁内核对两者，变化时返回 `409`。旧客户端的空请求仍兼容，缺少此保护。切换只更新元数据，不改写文件。
 
 ## 版本与域名模型
 

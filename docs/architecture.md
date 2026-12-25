@@ -40,12 +40,12 @@ Management and publishing endpoints use separate Bearer tokens. Setup, authorize
 
 ## From upload to rollback
 
-1. **Reserve.** A release token authorizes `POST /api/v1/releases/builds/reserve`. The gateway reserves a version number and records the activation policy for that build.
+1. **Reserve.** A release token authorizes `POST /api/v1/releases/builds/reserve`. The gateway reserves a version number and records the activation policy for that build. The sibling `reserve-preview` endpoint sets only this build's snapshot to `stage`. Reusing a request key across endpoints fails. Preview recovery supplies `expectedPreviewId` and returns `409` if the original reservation is missing or has a different identity.
 2. **Upload.** The client requests upload URLs in batches and sends the files and `meta.json`. A successful transfer alone does not activate a version.
 3. **Finalize.** The client confirms the reserved build. If the response is lost, retry confirmation for the same build. Staged uploads remain available for preview. Immediate builds go live.
 4. **Roll back.** For `hachime rollback demo-site`, the CLI sends the observed live build ID to `POST /api/v1/releases/projects/demo-site/builds/rollback-previous`. Under the project lock, the server rechecks that ID and selects a non-current build by its last activation time. It rejects stale requests, missing history and ambiguous timestamps. Only an explicit version can activate a never-live candidate through the rollback command.
 
-The console distinguishes an unused candidate from a former live build using `activatedAt`. Both can have status `uploaded`. A full switch ends the current conditional rollout. Activating a version changes metadata and preserves files.
+The console distinguishes an unused candidate from a former live build using `activatedAt`. Both can have status `uploaded`. A full switch ends the current conditional rollout. Direct activation from the console sends both `expectedCurrentBuildId` (`null` for first activation) and `expectedRevision`. The gateway checks both under the project lock and returns `409` on a change. Legacy empty requests remain compatible without this protection. Activation changes metadata and preserves files.
 
 ## Release and domain model
 

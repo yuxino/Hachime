@@ -60,7 +60,9 @@ Change the heading to “Good evening”. Choose **Deploy version** in the same 
 | [demo-site.localhost:2003](http://demo-site.localhost:2003) | The live site now says “Good evening” |
 | **Private preview** on the first build | That build still says “Good morning” |
 
-Switch back to the first build in the timeline and reload the project URL. To review future builds before activation, choose **Enable staged releases** in rollout settings. This setting is permanent. Leave the default in place while trying Hachime.
+Switch back to the first build in the timeline and reload the project URL.
+
+Want to review just one change? In a source build with [one-off previews](docs/usage.md#preview-just-this-build), choose **Preview only this time** or run `hachime deploy dist --project demo-site --preview`. Promote the same files after review. Future uploads keep their usual behavior. The v0.2.5 quick start above predates this option. To review every build, choose **Enable staged releases** in rollout settings.
 
 Preview hosts start with `pv-`. Copying the hostname grants no access. Use the console to create a [24-hour share link](docs/previews.md) and revoke it when needed. For ongoing testing, create a [private environment](docs/environments.md) such as `demo-site-stg` and deploy to that project separately.
 
