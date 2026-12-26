@@ -83,7 +83,7 @@ Preview hosts start with `pv-`. Copying the hostname grants no access. Use the c
 
 Enable staged releases and use HTTPS. A signed cookie keeps browsers in their sample as you expand from 10% to 20% for the same two builds. Actual pageview shares vary. Stop the rollout or promote the candidate when ready.
 
-![Console showing ten candidate views and two JavaScript errors from a test run](docs/images/rollout-en.png)
+[![Console showing ten candidate views and two JavaScript errors from a test run](https://cdn.jsdelivr.net/gh/yuxino/Hachime@main/docs/images/rollout-en.png)](docs/images/rollout-en.png)
 
 This [isolated MySQL test](https://github.com/yuxino/Hachime/actions/runs/51602331962/job/159493910271) recorded two errors in ten candidate pageviews. Pause and investigate before expanding. These reports require MySQL 8 and explicit collection. The default SQLite setup runs without them.
 
