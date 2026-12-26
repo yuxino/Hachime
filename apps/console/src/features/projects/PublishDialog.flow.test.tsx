@@ -43,8 +43,12 @@ function mount(project?: ProjectOverview) {
 }
 
 function choose(...paths: string[]) {
+  chooseFrom('dist', ...paths);
+}
+
+function chooseFrom(folder: string, ...paths: string[]) {
   const files = paths.map(path => Object.defineProperty(new File(['data'], path.split('/').at(-1)!), 'webkitRelativePath', {
-    value: 'dist/' + path,
+    value: folder + '/' + path,
   }));
   fireEvent.change(screen.getByLabelText('选择站点目录'), { target: { files } });
 }
@@ -58,6 +62,52 @@ async function fill() {
 }
 
 describe('first deploy', () => {
+  it('deploys a replacement folder under its own suggested project ID', async () => {
+    mount();
+    vi.mocked(deployFolder).mockResolvedValueOnce(build);
+    chooseFrom('Old Site', 'index.html');
+    expect(screen.getByLabelText('项目标识')).toHaveProperty('value', 'old-site');
+    chooseFrom('Demo', 'index.html');
+    fireEvent.change(screen.getByLabelText('发布密钥'), { target: { value: 'release-fixture' } });
+    const submit = screen.getByRole('button', { name: '上传并发布' });
+    await waitFor(() => expect(submit).toHaveProperty('disabled', false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(deployFolder).toHaveBeenCalledOnce());
+    const [slug, folder] = vi.mocked(deployFolder).mock.calls[0];
+    expect([slug, folder.name]).toEqual(['demo', 'Demo']);
+  });
+
+  it('does not carry an inferred project ID into a generic build directory or its CLI command', async () => {
+    mount();
+    chooseFrom('Old Site', 'index.html');
+    choose('index.html');
+    await screen.findByText('dist');
+    expect(screen.getByLabelText('项目标识')).toHaveProperty('value', '');
+    expect(screen.getByRole('button', { name: '上传并发布' })).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('button', { name: '命令行' }));
+    expect(screen.queryByDisplayValue(/--project/)).toBeNull();
+  });
+
+  it('removes the old folder suggestion if the replacement has no entry file', async () => {
+    mount();
+    chooseFrom('Old Site', 'index.html');
+    chooseFrom('Bad Build', 'app.js');
+    await screen.findByText(/缺少入口/);
+    expect(screen.getByLabelText('项目标识')).toHaveProperty('value', '');
+    expect(deployFolder).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, prior])('preserves explicit project IDs when the folder changes', async project => {
+    mount(project);
+    const field = screen.getByLabelText<HTMLInputElement>('项目标识');
+    if (!project) fireEvent.change(field, { target: { value: 'demo' } });
+    chooseFrom('Demo', 'index.html');
+    chooseFrom('Other', 'index.html');
+    await screen.findByText('Other');
+    expect(field.value).toBe('demo');
+    expect(deployFolder).not.toHaveBeenCalled();
+  });
+
   it.each([undefined, prior])('keeps a one-off preview private and opens sharing only on request', async project => {
     saveAdminToken('admin-fixture');
     vi.mocked(deployFolder).mockResolvedValueOnce({ ...build, isCurrent: false, status: 'uploaded', activatedAt: null });
