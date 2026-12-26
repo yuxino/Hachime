@@ -2,7 +2,7 @@
 
 [简体中文](usage.zh-CN.md) · **English**
 
-For a first deployment, follow the [quick start](../README.en.md#quick-start). This guide uses the same `demo-site` project. See [Deployment](deployment.md) for upgrades and HTTPS.
+For a first deployment, follow the [quick start](../README.md#quick-start). This guide uses the same `demo-site` project. See [Deployment](deployment.md) for upgrades and HTTPS.
 
 ## Core concepts
 

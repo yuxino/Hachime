@@ -2,7 +2,7 @@
 
 **简体中文** · [English](usage.md)
 
-初次使用请先按 [README](../README.md#快速开始) 启动实例并发布第一个站点。下文沿用项目名 `demo-site`。升级实例或配置 HTTPS 请查[部署说明](deployment.zh-CN.md)。
+初次使用请先按 [README](../README.zh-CN.md#快速开始) 启动实例并发布第一个站点。下文沿用项目名 `demo-site`。升级实例或配置 HTTPS 请查[部署说明](deployment.zh-CN.md)。
 
 ## 核心概念
 
