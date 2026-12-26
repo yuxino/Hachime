@@ -200,6 +200,7 @@ function SettingsDrawer({
   const descriptionId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const advancedRef = useRef<HTMLButtonElement>(null);
   const validationRef = useRef<HTMLDivElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const initialRevisionRef = useRef(policy.revision);
@@ -280,6 +281,8 @@ function SettingsDrawer({
   }
 
   function addPreset(kind: 'preview' | 'mobile' | 'sample') {
+    // Adding the first rule replaces the preset buttons.
+    advancedRef.current?.focus();
     setDraft((current) => ({
       ...current,
       rules: {
@@ -305,7 +308,13 @@ function SettingsDrawer({
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
         onKeyDown={(event) => {
-          if (event.key === 'Escape') requestClose();
+          if (event.key === 'Escape') {
+            // The same key must not also dismiss the confirmation we just opened.
+            event.preventDefault();
+            event.stopPropagation();
+            requestClose();
+            return;
+          }
           trapDialogFocus(event, dialogRef.current);
         }}
         className="flex h-full w-full flex-col border-l border-edge/15 bg-panel sm:max-w-2xl"
@@ -436,6 +445,7 @@ function SettingsDrawer({
               )}
 
               <button
+                ref={advancedRef}
                 type="button"
                 onClick={() => setShowAdvanced((current) => !current)}
                 className="mt-3 flex min-h-11 w-full items-center justify-between rounded-xl border border-edge/15 bg-canvas/25 px-4 py-3 text-left text-sm font-medium text-ink transition hover:border-edge/30"

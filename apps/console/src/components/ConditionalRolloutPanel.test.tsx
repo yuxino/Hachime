@@ -351,7 +351,17 @@ describe('ConditionalRolloutPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '设置灰度' }));
     fireEvent.change(screen.getByLabelText('候选版本'), { target: { value: '12' } });
-    fireEvent.click(screen.getByRole('button', { name: '预览链接 ?preview=yes' }));
+    const preset = screen.getByRole('button', { name: '预览链接 ?preview=yes' });
+    preset.focus();
+    fireEvent.click(preset);
+    const advanced = screen.getByRole('button', { name: '编辑高级规则' });
+    expect(document.activeElement).toBe(advanced);
+    expect(fireEvent.keyDown(advanced, { key: 'Escape' })).toBe(false);
+    const confirm = screen.getByRole('alertdialog');
+    expect(confirm.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(document.activeElement).toBe(advanced);
     fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
 
     await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
