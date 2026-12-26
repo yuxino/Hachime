@@ -473,6 +473,10 @@ type AppProps = {
   adminAuthRequired?: boolean;
 };
 
+function useAppModal(key: string, open: boolean, onEscape: () => void, preferInput = true) {
+  useModalFocus(open ? key : '', { selector: `[data-app-dialog="${key}"]`, onEscape, preferInput, lockScroll: true });
+}
+
 function App({ adminAuthRequired = true }: AppProps) {
   const language = useLocale();
   const location = useLocation();
@@ -590,9 +594,6 @@ function App({ adminAuthRequired = true }: AppProps) {
   const hydratedProjectKeyRef = useRef<string | null>(null);
   const previousVersionBuildStatusRef = useRef<string | null>(null);
   const previousProjectBuildsRef = useRef<{ project: string; builds: readonly ReleaseBuild[] } | null>(null);
-  const buildDispatchDialogRef = useRef<HTMLDivElement | null>(null);
-  const activationConfirmDialogRef = useRef<HTMLDivElement | null>(null);
-  const scriptChangeReviewDialogRef = useRef<HTMLDivElement | null>(null);
   const projectBuildRequestInFlightRef = useRef(false);
   const handledCompletedBootstrapTaskIdsRef = useRef(new Set<number>());
   const ciActivityOpenerRef = useRef<HTMLElement | null>(null);
@@ -1181,147 +1182,6 @@ function App({ adminAuthRequired = true }: AppProps) {
 
     return () => window.clearInterval(timer);
   }, [hasPendingSelectedBuild, isProjectsView, refetchBuilds]);
-
-  useEffect(() => {
-    if (!isBuildDispatchConfirmOpen) return;
-
-    const dialog = buildDispatchDialogRef.current;
-    const previouslyFocused = document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    const focusableElements = () => Array.from(
-      dialog?.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      ) ?? [],
-    );
-    (focusableElements()[0] ?? dialog)?.focus();
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setIsBuildDispatchConfirmOpen(false);
-        setIsBuildDispatchRetryConfirm(false);
-        return;
-      }
-
-      if (event.key !== 'Tab') return;
-      const elements = focusableElements();
-      if (elements.length === 0) {
-        event.preventDefault();
-        dialog?.focus();
-        return;
-      }
-
-      const first = elements[0];
-      const last = elements[elements.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = previousOverflow;
-      previouslyFocused?.focus();
-    };
-  }, [isBuildDispatchConfirmOpen]);
-
-  useEffect(() => {
-    if (!isScriptChangeReviewOpen) return;
-
-    const dialog = scriptChangeReviewDialogRef.current;
-    const previouslyFocused = document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
-    const focusableElements = () => Array.from(
-      dialog?.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      ) ?? [],
-    );
-    (focusableElements()[0] ?? dialog)?.focus();
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (libraryActionKey === 'save-script') return;
-        event.preventDefault();
-        setIsScriptChangeReviewOpen(false);
-        return;
-      }
-
-      if (event.key !== 'Tab') return;
-      const elements = focusableElements();
-      if (elements.length === 0) {
-        event.preventDefault();
-        dialog?.focus();
-        return;
-      }
-
-      const first = elements[0];
-      const last = elements[elements.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      previouslyFocused?.focus();
-    };
-  }, [isScriptChangeReviewOpen, libraryActionKey]);
-
-  useEffect(() => {
-    if (!activationConfirmBuild) return;
-
-    const dialog = activationConfirmDialogRef.current;
-    const previouslyFocused = document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
-    const focusableElements = () => Array.from(
-      dialog?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])') ?? [],
-    );
-    (focusableElements()[0] ?? dialog)?.focus();
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && activatingId == null) {
-        event.preventDefault();
-        setActivation(null);
-        return;
-      }
-      if (event.key !== 'Tab') return;
-      const elements = focusableElements();
-      const first = elements[0];
-      const last = elements[elements.length - 1];
-      if (!first || !last) {
-        event.preventDefault();
-        dialog?.focus();
-      } else if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      previouslyFocused?.focus();
-    };
-  }, [activationConfirmBuild, activatingId]);
 
   useEffect(() => {
     if (
@@ -2864,107 +2724,36 @@ function App({ adminAuthRequired = true }: AppProps) {
   }
 
 
-  useEffect(() => {
-    const isDialogOpen =
-      scriptVariableValuesDraft != null ||
-      pendingScriptNavigation != null ||
-      isBuildDispatchConfirmOpen ||
-      activationConfirmBuild != null ||
-      isBootstrapDialogOpen ||
-      isAddScriptDialogOpen ||
-      isDeleteScriptDialogOpen ||
-      isScriptChangeReviewOpen ||
-      isDeleteProjectDialogOpen;
-    if (!isDialogOpen) {
-      return;
+  useAppModal('delete-project', isDeleteProjectDialogOpen, () => {
+    if (!deleteProjectPending) { setError(null); setIsDeleteProjectDialogOpen(false); }
+  });
+  useAppModal('attach-script', isAddScriptDialogOpen, () => {
+    if (addScriptPendingId == null) setIsAddScriptDialogOpen(false);
+  });
+  useAppModal('delete-script', isDeleteScriptDialogOpen && Boolean(selectedScriptId), () => {
+    if (libraryActionKey !== 'delete-script') setIsDeleteScriptDialogOpen(false);
+  });
+  useAppModal('script-change-review', isScriptChangeReviewOpen, () => {
+    if (libraryActionKey !== 'save-script') setIsScriptChangeReviewOpen(false);
+  }, false);
+  useAppModal('bootstrap', isBootstrapDialogOpen, () => {
+    if (!bootstrapActionPending) setIsBootstrapDialogOpen(false);
+  });
+  useAppModal('activation-confirm', activationConfirmBuild != null, () => {
+    if (activatingId == null) setActivation(null);
+  }, false);
+  useAppModal('build-dispatch', isBuildDispatchConfirmOpen, () => {
+    if (!projectBuildPending) {
+      setIsBuildDispatchConfirmOpen(false);
+      setIsBuildDispatchRetryConfirm(false);
     }
-
-    const previousOverflow = document.body.style.overflow;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') {
-        return;
-      }
-
-      if (isDeleteProjectDialogOpen) {
-        if (!deleteProjectPending) { setError(null); setIsDeleteProjectDialogOpen(false); }
-        return;
-      }
-
-      if (isAddScriptDialogOpen) {
-        if (addScriptPendingId == null) setIsAddScriptDialogOpen(false);
-        return;
-      }
-
-      if (isDeleteScriptDialogOpen) {
-        if (libraryActionKey !== 'delete-script') setIsDeleteScriptDialogOpen(false);
-        return;
-      }
-
-      if (isScriptChangeReviewOpen) {
-        if (libraryActionKey !== 'save-script') setIsScriptChangeReviewOpen(false);
-        return;
-      }
-
-      if (isBootstrapDialogOpen) {
-        if (!bootstrapActionPending) setIsBootstrapDialogOpen(false);
-        return;
-      }
-
-      if (activationConfirmBuild != null) {
-        if (activatingId == null) setActivation(null);
-        return;
-      }
-
-      if (isBuildDispatchConfirmOpen) {
-        if (!projectBuildPending) {
-          setIsBuildDispatchConfirmOpen(false);
-          setIsBuildDispatchRetryConfirm(false);
-        }
-        return;
-      }
-
-      if (pendingScriptNavigation != null) {
-        if (libraryActionKey !== 'save-script' && libraryActionKey !== 'save-attach-script') {
-          setPendingScriptNavigation(null);
-        }
-        return;
-      }
-
-      if (scriptVariableValuesDraft != null) {
-        if (scriptActionKey?.startsWith('variables-')) return;
-        setScriptVariableValuesDraft(null);
-        return;
-      }
-
-    };
-
-    document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [
-    activationConfirmBuild,
-    activatingId,
-    addScriptPendingId,
-    bootstrapActionPending,
-    deleteProjectPending,
-    isAddScriptDialogOpen,
-    isBootstrapDialogOpen,
-    isBuildDispatchConfirmOpen,
-    isDeleteProjectDialogOpen,
-    isDeleteScriptDialogOpen,
-    isScriptChangeReviewOpen,
-    libraryActionKey,
-    pendingScriptNavigation,
-    projectBuildPending,
-    scriptVariableValuesDraft,
-    scriptActionKey,
-  ]);
-
-  useModalFocus(scriptVariableValuesDraft ? 'script-parameters' : pendingScriptNavigation ? 'leave-draft' : isDeleteProjectDialogOpen ? 'delete-project' : isDeleteScriptDialogOpen ? 'delete-script' : isBootstrapDialogOpen ? 'bootstrap' : isAddScriptDialogOpen ? 'attach-script' : '');
+  }, false);
+  useAppModal('leave-draft', Boolean(pendingScriptNavigation), () => {
+    if (libraryActionKey !== 'save-script' && libraryActionKey !== 'save-attach-script') setPendingScriptNavigation(null);
+  });
+  useAppModal('script-parameters', scriptVariableValuesDraft != null, () => {
+    if (!scriptActionKey?.startsWith('variables-')) setScriptVariableValuesDraft(null);
+  });
 
   const handleScriptSaveShortcut = useEffectEvent(() => {
     if (
@@ -3949,11 +3738,10 @@ function App({ adminAuthRequired = true }: AppProps) {
           }}
         >
           <div
-            ref={scriptChangeReviewDialogRef}
             role="dialog"
             tabIndex={-1}
             aria-modal="true"
-            aria-labelledby="script-change-review-title"
+            aria-labelledby="script-change-review-title" data-app-dialog="script-change-review"
             aria-describedby="script-change-review-description"
             className="max-h-[90svh] w-full max-w-3xl overflow-y-auto rounded-xl border border-edge/20 bg-raised shadow-[var(--modal-shadow)]"
             onClick={(event) => event.stopPropagation()}
@@ -4012,7 +3800,7 @@ function App({ adminAuthRequired = true }: AppProps) {
           onClick={() => { if (!scriptActionKey?.startsWith('variables-')) setScriptVariableValuesDraft(null); }}
         >
           <div
-            role="dialog" aria-modal="true" aria-label="脚本参数"
+            role="dialog" aria-modal="true" aria-label="脚本参数" data-app-dialog="script-parameters"
             className="flex w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-edge/15 bg-panel shadow-[var(--modal-shadow)]"
             onClick={(event) => event.stopPropagation()}
           >
@@ -4087,7 +3875,7 @@ function App({ adminAuthRequired = true }: AppProps) {
           onClick={() => setPendingScriptNavigation(null)}
         >
           <div
-            role="dialog" aria-modal="true" aria-label="还有未保存的修改"
+            role="dialog" aria-modal="true" aria-label="还有未保存的修改" data-app-dialog="leave-draft"
             className="flex w-full max-w-xl flex-col overflow-hidden rounded-xl border border-edge/15 bg-panel shadow-[var(--modal-shadow)]"
             onClick={(event) => event.stopPropagation()}
           >
@@ -4158,7 +3946,7 @@ function App({ adminAuthRequired = true }: AppProps) {
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="delete-script-title"
+            aria-labelledby="delete-script-title" data-app-dialog="delete-script"
             aria-describedby="delete-script-description"
             className="max-h-[90svh] w-full max-w-2xl overflow-y-auto rounded-xl border border-edge/15 bg-panel shadow-[var(--modal-shadow)]"
             onClick={(event) => event.stopPropagation()}
@@ -4206,10 +3994,9 @@ function App({ adminAuthRequired = true }: AppProps) {
           }}
         >
           <div
-            ref={buildDispatchDialogRef}
             role="dialog"
             aria-modal="true"
-            aria-labelledby="build-dispatch-title"
+            aria-labelledby="build-dispatch-title" data-app-dialog="build-dispatch"
             aria-describedby="build-dispatch-description"
             tabIndex={-1}
             className="w-full max-w-md overflow-hidden rounded-xl border border-edge/15 bg-panel shadow-[var(--modal-shadow)]"
@@ -4278,11 +4065,10 @@ function App({ adminAuthRequired = true }: AppProps) {
           onClick={() => setActivation(null)}
         >
           <div
-            ref={activationConfirmDialogRef}
             role="dialog"
             tabIndex={-1}
             aria-modal="true"
-            aria-labelledby="activation-confirm-title"
+            aria-labelledby="activation-confirm-title" data-app-dialog="activation-confirm"
             aria-describedby="activation-confirm-description"
             className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-edge/20 bg-raised text-ink shadow-[var(--modal-shadow)]"
             onClick={(event) => event.stopPropagation()}
@@ -4375,7 +4161,7 @@ function App({ adminAuthRequired = true }: AppProps) {
           onClick={() => setIsBootstrapDialogOpen(false)}
         >
           <div
-            role="dialog" aria-modal="true" aria-label="创建项目"
+            role="dialog" aria-modal="true" aria-label="创建项目" data-app-dialog="bootstrap"
             className="flex w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-edge/15 bg-panel shadow-[var(--modal-shadow)]"
             onClick={(event) => event.stopPropagation()}
           >
@@ -4536,7 +4322,7 @@ function App({ adminAuthRequired = true }: AppProps) {
           onClick={() => setIsAddScriptDialogOpen(false)}
         >
           <div
-            role="dialog" aria-modal="true" aria-label="添加脚本"
+            role="dialog" aria-modal="true" aria-label="添加脚本" data-app-dialog="attach-script"
             className="flex w-full max-w-xl flex-col overflow-hidden rounded-xl border border-edge/15 bg-panel shadow-[var(--modal-shadow)]"
             onClick={(event) => event.stopPropagation()}
           >
@@ -4608,7 +4394,7 @@ function App({ adminAuthRequired = true }: AppProps) {
           }}
         >
           <div
-            role="dialog" aria-modal="true" aria-label="删除项目"
+            role="dialog" aria-modal="true" aria-label="删除项目" data-app-dialog="delete-project"
             className="flex max-h-full w-full max-w-xl flex-col overflow-y-auto rounded-xl border border-edge/15 bg-panel shadow-[var(--modal-shadow)]"
             onClick={(event) => event.stopPropagation()}
           >

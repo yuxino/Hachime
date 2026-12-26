@@ -3,13 +3,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Loader2, X } from 'lucide-react';
 import type { ReleaseBuild } from '../types';
 
-function restoreFocus(
-  preferred: HTMLElement | null,
-  fallbackRef?: Readonly<{ current: HTMLElement | null }>,
-) {
-  const focusTarget = preferred?.isConnected ? preferred : fallbackRef?.current;
-  focusTarget?.focus();
-}
+import { useModalFocus } from './ui/useModalFocus';
 
 export interface ReleaseConfirmationDialogProps {
   build: ReleaseBuild;
@@ -36,22 +30,16 @@ export default function ReleaseConfirmationDialog({
   const descriptionId = useId();
   const errorId = useId();
   const dialogRef = useRef<HTMLElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const [confirmation, setConfirmation] = useState({ buildId: build.id, text: '' });
   const versionLabel = releaseLabel(build);
   const confirmationText = confirmation.buildId === build.id ? confirmation.text : '';
   const canConfirm = !pending && confirmationText.trim() === versionLabel;
 
-  useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    inputRef.current?.focus();
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      restoreFocus(returnFocusTo, fallbackFocusRef);
-    };
-  }, [fallbackFocusRef, returnFocusTo]);
+  useModalFocus(titleId, {
+    dialogRef, lockScroll: true, returnFocusTo, fallbackFocusRef,
+    onEscape: () => { if (!pending) onCancel(); },
+  });
 
   useEffect(() => {
     if (error) errorRef.current?.focus();
@@ -72,27 +60,6 @@ export default function ReleaseConfirmationDialog({
         aria-busy={pending}
         aria-labelledby={titleId}
         aria-describedby={`${descriptionId}${error ? ` ${errorId}` : ''}`}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && !pending) {
-            event.preventDefault();
-            onCancel();
-            return;
-          }
-          if (event.key !== 'Tab' || !dialogRef.current) return;
-
-          const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(
-            'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex="-1"])',
-          ));
-          const first = focusable[0];
-          const last = focusable.at(-1);
-          if (event.shiftKey && document.activeElement === first && last) {
-            event.preventDefault();
-            last.focus();
-          } else if (!event.shiftKey && document.activeElement === last && first) {
-            event.preventDefault();
-            first.focus();
-          }
-        }}
         className="mofu-card w-full max-w-md overflow-hidden shadow-[var(--modal-shadow)]"
       >
         <div className="flex items-start justify-between gap-4 border-b border-edge/15 px-5 py-5">
@@ -132,7 +99,6 @@ export default function ReleaseConfirmationDialog({
               {`输入 ${versionLabel} 确认`}
             </span>
             <input
-              ref={inputRef}
               value={confirmationText}
               onChange={(event) => setConfirmation({ buildId: build.id, text: event.target.value })}
               readOnly={pending}

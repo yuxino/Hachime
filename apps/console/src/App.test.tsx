@@ -371,8 +371,28 @@ describe('App admin session controls', () => {
       'https://github.com/acme-labs/mofu',
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: '构建首个版本' }));
+    const opener = await screen.findByRole('button', { name: '构建首个版本' });
+    opener.focus();
+    const initialOverflow = document.body.style.overflow;
+    fireEvent.click(opener);
+    const cancel = within(screen.getByRole('dialog', { name: '构建新版本' })).getByRole('button', { name: '取消' });
+    const confirm = screen.getByRole('button', { name: '确认构建' });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(cancel, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(confirm);
+    fireEvent.keyDown(confirm, { key: 'Tab' });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(cancel, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '构建新版本' })).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(document.body.style.overflow).toBe(initialOverflow);
+    expect(fetchMock.mock.calls.filter(([input, init]) => (
+      String(input).endsWith('/releases/projects/mofu/dispatch-build') && (init as RequestInit | undefined)?.method === 'POST'
+    ))).toHaveLength(0);
+
+    fireEvent.click(opener);
     fireEvent.click(screen.getByRole('button', { name: '确认构建' }));
+    expect(document.body.style.overflow).toBe(initialOverflow);
 
     expect(await screen.findByText('GitHub 已启动构建')).toBeTruthy();
     expect(screen.getByText(/Hachime 未能保存这次运行的跟踪记录/)).toBeTruthy();

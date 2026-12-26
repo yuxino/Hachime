@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useId, useRef } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { useModalFocus } from './useModalFocus';
 
@@ -28,20 +28,10 @@ export function ConfirmDialog({
   const titleId = useId();
   const descId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
-  useModalFocus(open ? titleId : '');
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) {
-        event.preventDefault();
-        event.stopPropagation();
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, busy, onCancel]);
+  useModalFocus(open ? titleId : '', {
+    dialogRef,
+    onEscape: () => { if (!busy) onCancel(); },
+  });
 
   if (!open) return null;
 

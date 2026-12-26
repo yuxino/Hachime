@@ -1,7 +1,7 @@
 import { isPreviewId, isVersionTag, releaseLabel } from '../../utils/release-identity';
 import { formError } from '../../i18n/locale';
 import { canSendAccessKey } from '../../utils/admin-session';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, FolderUp, GitBranch, Loader2, Terminal, X } from 'lucide-react';
 import { CopyValue } from '../../components/ui/CopyValue';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -11,7 +11,7 @@ import { checkEntry, type EntryIssue } from './entry-check';
 import { PublishDialogResult, PublishDialogTarget } from './PublishDialogTarget';
 import { ArtifactMismatch, confirmRelease, deployFolder, prepareFolder, UnconfirmedRelease, type UploadFolder } from './browser-deploy';
 
-const cliVersion = '0.2.8';
+const cliVersion = '0.2.9';
 const archive = `hachime-${cliVersion}.tgz`;
 const cli = 'node ./.hachime-cli/node_modules/hachime/dist/cli.js';
 
@@ -57,7 +57,8 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
   const api = base.origin + base.pathname;
   const login = /^https?:\/\/[\w.:/-]+$/.test(api) ? ' login --api ' + api : ' login';
 
-  useEffect(() => {
+  // close() must run before removal so a follow-up dialog inherits the opener.
+  useLayoutEffect(() => {
     const el = dialog.current!;
     if (typeof el.showModal === 'function') el.showModal();
     else el.setAttribute('open', '');

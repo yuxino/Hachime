@@ -6,6 +6,16 @@ import { PublishDialog } from './PublishDialog';
 
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
+it('closes the native dialog while still attached so the browser can restore focus', () => {
+  const { unmount } = render(<PublishDialog projects={[]} local onRefresh={vi.fn()} onOpen={vi.fn()} onClose={vi.fn()} />);
+  const dialog = screen.getByRole<HTMLDialogElement>('dialog');
+  // jsdom has no native dialog lifecycle. Removal before close() loses the opener.
+  const close = vi.fn(() => dialog.isConnected);
+  dialog.close = close;
+  unmount();
+  expect(close).toHaveReturnedWith(true);
+});
+
 it('installs the matching verified archive locally and never suggests deploying to a fallback project', () => {
   const { version } = JSON.parse(readFileSync('../../packages/cli/package.json', 'utf8'));
   render(<PublishDialog projects={[]} local onRefresh={vi.fn()} onOpen={vi.fn()} onClose={vi.fn()} />);
