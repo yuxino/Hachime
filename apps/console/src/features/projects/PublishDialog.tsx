@@ -32,6 +32,7 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
   const feedback = useRef<HTMLParagraphElement>(null);
   const [method, setMethod] = useState<'folder' | 'cli'>('folder');
   const [name, setName] = useState(project?.project || '');
+  const nameEdited = useRef(false);
   const [tag, setTag] = useState('');
   const invalidTag = Boolean(tag.trim() && !isVersionTag(tag.trim()));
   const [folder, setFolder] = useState<UploadFolder | null>(null);
@@ -91,14 +92,17 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
     if (!files?.length) return;
     setError('');
     setReview(null);
+    const suggestName = !project && !nameEdited.current;
     try {
       const next = prepareFolder(Array.from(files), index, local);
       setFolder(next);
       setSelection(previous => previous + 1);
-      if (!name && !/^(dist|out|build|public)$/i.test(next.name)) {
-        setName(next.name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63));
+      if (suggestName) {
+        setName(/^(dist|out|build|public)$/i.test(next.name) ? ''
+          : next.name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63));
       }
     } catch (err) {
+      if (suggestName) setName('');
       setFolder(null);
       setError(err instanceof Error ? err.message : '无法读取目录。');
     }
@@ -159,7 +163,10 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
           <div>
             <label className="block text-[13px] font-medium">项目标识
               <input name="project" className="mofu-input mt-2 font-mono !text-base sm:!text-sm" value={name} readOnly={Boolean(project || unconfirmed)} required maxLength={63} spellCheck={false}
-                onChange={e => setName(e.target.value.toLowerCase())} placeholder="demo-site" autoComplete="off" />
+                onChange={e => {
+                  nameEdited.current = Boolean(e.target.value.trim());
+                  setName(e.target.value.toLowerCase());
+                }} placeholder="demo-site" autoComplete="off" />
             </label>
             {duplicate && !unconfirmed ? <button type="button" className="mt-2 text-xs text-warning-text underline" onClick={() => onOpen(slug)}>项目已存在，前往项目发布新版本</button> :
               !project && !valid && <p className={'mt-2 text-xs ' + (slug ? 'text-danger-text' : 'text-ink-tertiary')}>用小写字母、数字或短横线，首字符不能是短横线。</p>}
