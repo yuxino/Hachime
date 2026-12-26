@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/brand/product-icon.png" width="96" height="96" alt="Hachime">
+  <a href="docs/brand/product-icon.png"><img src="https://cdn.jsdelivr.net/gh/yuxino/Hachime@main/docs/brand/product-icon.png" width="96" height="96" alt="Hachime"></a>
   <h1>Hachime</h1>
   <p>在自己的服务器上发布静态站点，按比例灰度，对比两版表现，随时回滚。</p>
   <p><a href="https://hachime.yuxino.cn">官网</a> · <a href="#快速开始">快速开始</a> · <a href="https://hachime.yuxino.cn/docs/zh/deployment.html">站内文档</a> · <a href="docs/usage.zh-CN.md">使用指南</a> · <a href="docs/deployment.zh-CN.md">部署与升级</a></p>
