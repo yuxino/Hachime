@@ -1,8 +1,9 @@
 <div align="center">
-  <img src="docs/images/logo.png" width="128" alt="">
+  <img src="docs/brand/product-icon.png" width="96" height="96" alt="Hachime">
   <h1>Hachime</h1>
-  <p><strong>Self-host your SPA. Test a release with a sample of visitors, compare builds and roll back without rebuilding.</strong></p>
-  <p><a href="README.zh-CN.md">简体中文</a> · <a href="https://hachime.yuxino.cn/en.html">Website</a> · <a href="https://hachime.yuxino.cn/docs/en/deployment.html">Docs</a> · <a href="#quick-start">Quick start</a> · <a href="docs/usage.md">User guide</a> · <a href="docs/deployment.md">Deployment and upgrades</a></p>
+  <p>Deploy a static site on your own server, compare releases and roll back without rebuilding.</p>
+  <p><a href="https://hachime.yuxino.cn/en.html">Website</a> · <a href="#quick-start">Quick start</a> · <a href="https://hachime.yuxino.cn/docs/en/deployment.html">Docs</a> · <a href="docs/usage.md">User guide</a> · <a href="docs/deployment.md">Deployment and upgrades</a></p>
+  <p><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
   <p>
     <a href="https://github.com/yuxino/Hachime/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/yuxino/Hachime/ci.yml?branch=main&amp;label=CI" alt="CI on main"></a>
     <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A522.12-417e38" alt="Node.js 22.12+"></a>
