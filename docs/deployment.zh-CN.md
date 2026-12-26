@@ -37,7 +37,7 @@
 ## 使用 Node.js 运行
 
 ```bash
-git clone --depth 1 --branch v0.2.8 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.9 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&
@@ -61,7 +61,7 @@ HACHIME_BIND_HOST=127.0.0.1 PORT=8080 MOFU_DATA_DIR=/var/lib/hachime npm start
 ## 使用 Docker Compose
 
 ```bash
-git clone --depth 1 --branch v0.2.8 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.9 https://github.com/yuxino/Hachime.git &&
 cd Hachime/deploy &&
 export HACHIME_PUBLISHED_PORT=127.0.0.1:2003 &&
 docker compose up -d --build &&
@@ -173,6 +173,8 @@ curl -fsS http://127.0.0.1:2003/readyz
 - Docker 健康检查使用 `/readyz`。初始化前会返回 HTTP 200，内容为 `status=setup_required`、`database=unconfigured`。初始化后应返回 HTTP 200 和 `status=ok`、`database=connected`。数据库连接失败时返回 HTTP 503。还需单独验证域名、HTTPS 和站点资源。
 
 ## 备份、恢复与升级
+
+v0.2.9 更新了控制台。切换上传目录时，自动建议的项目标识会跟随目录变化，手动填写的标识保持不变。取消构建后，页面恢复滚动，键盘焦点回到入口。与 v0.2.8 相比，网关代码和数据库结构均未变化。
 
 v0.2.8 修复了 CLI 重试发布时对访问选项的处理。与 v0.2.7 相比，网关代码和数据库结构均未变化。若有未确认的发布，升级前请查看 [CLI 恢复说明](../packages/cli/README.md#连接中断)。
 

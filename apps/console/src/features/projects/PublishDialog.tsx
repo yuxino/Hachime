@@ -11,7 +11,7 @@ import { checkEntry, type EntryIssue } from './entry-check';
 import { PublishDialogResult, PublishDialogTarget } from './PublishDialogTarget';
 import { ArtifactMismatch, confirmRelease, deployFolder, prepareFolder, UnconfirmedRelease, type UploadFolder } from './browser-deploy';
 
-const cliVersion = '0.2.8';
+const cliVersion = '0.2.9';
 const archive = `hachime-${cliVersion}.tgz`;
 const cli = 'node ./.hachime-cli/node_modules/hachime/dist/cli.js';
 

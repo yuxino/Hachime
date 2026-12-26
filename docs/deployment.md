@@ -37,7 +37,7 @@ The root launcher runs the server from `apps/server`. Use absolute paths for cus
 ## Run with Node.js
 
 ```bash
-git clone --depth 1 --branch v0.2.8 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.9 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&
@@ -61,7 +61,7 @@ The server does not load a `.env` file automatically. Use systemd `Environment=`
 ## Run with Docker Compose
 
 ```bash
-git clone --depth 1 --branch v0.2.8 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.9 https://github.com/yuxino/Hachime.git &&
 cd Hachime/deploy &&
 export HACHIME_PUBLISHED_PORT=127.0.0.1:2003 &&
 docker compose up -d --build &&
@@ -173,6 +173,8 @@ curl -fsS http://127.0.0.1:2003/readyz
 - Docker uses `/readyz`. Before setup it returns HTTP 200 with `status=setup_required` and `database=unconfigured`. After setup, expect HTTP 200 with `status=ok` and `database=connected`. A lost database connection returns HTTP 503. Check DNS, HTTPS and the hosted files separately.
 
 ## Backup, restore and upgrades
+
+Version 0.2.9 updates the console. When you change upload folders, the suggested project ID follows the new folder unless you edited it. Canceling a build restores page scrolling and keyboard focus. The gateway and database schema are unchanged from v0.2.8.
 
 Version 0.2.8 fixes how the CLI handles access options on retries. Gateway code and the database schema are unchanged from v0.2.7. If you have a pending confirmation, read the [CLI recovery instructions](../packages/cli/README.md#english-quick-reference) before upgrading.
 
