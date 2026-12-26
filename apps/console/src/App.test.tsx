@@ -1481,7 +1481,9 @@ describe('App history and draft navigation', () => {
     mount(['/projects/site/versions/' + target.previewId], client);
     await screen.findByRole('button', { name: '全量发布 spring' });
     await act(async () => { client.setQueryData(['project-rollout-policy', 'site'],
-      { project: 'site', revision: 4, enabled: false, candidateBuildId: null, stableBuild }); });
+      { project: 'site', buildMode: 'stage', revision: 4, enabled: false, candidateBuildId: null, stableBuild }); });
+    // The release button exists before the page has observed the policy.
+    await screen.findByText('候选发布');
     fireEvent.click(screen.getByRole('button', { name: '全量发布 spring' }));
     fireEvent.click(screen.getByRole('button', { name: '确认全量发布' }));
     const writes = routes.mock.calls.filter(([url]) => String(url).endsWith('/builds/42/activate'));
