@@ -91,7 +91,8 @@ export interface ScriptProjectStatus {
   inherited: boolean;
   localConfigId: number | null;
   localEnabled: boolean | null;
-  localVariableValues: Record<string, string> | null;
+  localVariableKeys: string[];
+  isEnvironment?: boolean;
   matchesDefault: boolean;
   hasVariableValues: boolean;
   defaultInjectPosition: InjectPosition;

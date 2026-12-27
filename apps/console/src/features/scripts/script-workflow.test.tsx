@@ -13,7 +13,7 @@ import ScriptDefinitionInspector, { type ScriptDefinitionDraft } from './ScriptD
 import { summarizeScriptImpact } from './script-impact';
 const script: ScriptLibrary = { id: 1, name: 'Alpha', description: 'Stats', category: '监控', scriptContent: '', scriptVariables: [], defaultEnabled: false, defaultInjectPosition: 'head-end', createdAt: '2026-09-01T00:00:00Z', updatedAt: '2026-09-01T00:00:00Z' };
 const scripts = [script, { ...script, id: 2, name: 'Beta', updatedAt: '2026-09-02T00:00:00Z' }];
-const status: ScriptProjectStatus = { project: 'alpha', displayName: 'Alpha', liveDomain: null, defaultEnabled: false, effectiveEnabled: true, inherited: false, localConfigId: 1, localEnabled: true, localVariableValues: { id: 'saved' }, matchesDefault: false, hasVariableValues: true, defaultInjectPosition: 'head-end', customInjectPosition: 'body-end', effectiveInjectPosition: 'body-end' };
+const status: ScriptProjectStatus = { project: 'alpha', displayName: 'Alpha', liveDomain: null, defaultEnabled: false, effectiveEnabled: true, inherited: false, localConfigId: 1, localEnabled: true, localVariableKeys: ['id'], matchesDefault: false, hasVariableValues: true, defaultInjectPosition: 'head-end', customInjectPosition: 'body-end', effectiveInjectPosition: 'body-end' };
 afterEach(cleanup);
 describe('script operation flows', () => {
   it('sorts the table, searches, clears filters and opens the exact script scope', () => {
@@ -58,7 +58,7 @@ describe('script operation flows', () => {
   });
   it('confirms which local values will be removed before restoring inheritance', () => {
     const restore = vi.fn();
-    render(<ScriptRolloutBoard statuses={[status]} onToggleProject={vi.fn()} onConfigureProject={vi.fn()} onChangeInjectPosition={vi.fn()} onRestoreInheritance={restore} actionError={{ project: 'alpha', message: 'network failed' }} />);
+    render(<ScriptRolloutBoard statuses={[status]} onSetProjectEnabled={vi.fn()} onConfigureProject={vi.fn()} onChangeInjectPosition={vi.fn()} onRestoreInheritance={restore} actionError={{ project: 'alpha', message: 'network failed' }} />);
     const row = screen.getByRole('article');
     fireEvent.click(within(row).getByRole('button', { name: '恢复继承' }));
     expect(restore).not.toHaveBeenCalled();
@@ -83,7 +83,7 @@ describe('script operation flows', () => {
       return <ScriptDefinitionInspector draft={draft} creating={creating} defaultRuleAffectedProjectCount={0} variableDraft={{ key: '', label: '' }} variableUsage={{ usedKeys: [], unusedKeys: [], undefinedKeys: [] }} onDraftChange={setDraft} onVariableDraftChange={vi.fn()} onAddVariable={vi.fn()} onRemoveVariable={vi.fn()} onInsertVariable={vi.fn()} canDelete={!creating} onDelete={vi.fn()} />;
     }
     const view = render(<Harness creating />);
-    const toggle = screen.getByRole('checkbox', { name: '继承项目默认启用' }) as HTMLInputElement;
+    const toggle = screen.getByRole('checkbox', { name: '未单独设置的项目默认启用' }) as HTMLInputElement;
     expect(toggle.disabled).toBe(true);
     expect(toggle.checked).toBe(false);
     expect(screen.getByText('创建后再设置生效范围。')).toBeTruthy();

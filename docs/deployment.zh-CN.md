@@ -13,6 +13,8 @@
 
 发布站点与回滚见[使用指南](usage.zh-CN.md)。
 
+下方 Node.js 和 Docker 命令使用 `v0.2.10`。若 [GitHub Releases](https://github.com/yuxino/Hachime/releases) 尚未列出该版本，请换成最新正式版标签。
+
 ## 运行要求
 
 - **源码构建**需要 Node.js 22.12 或更高版本。若安装 `better-sqlite3` 时需要本地编译，Linux 上请准备 `python3`、`make` 和 `g++`。使用 Docker 时镜像在构建阶段安装这些依赖。
@@ -37,7 +39,7 @@
 ## 使用 Node.js 运行
 
 ```bash
-git clone --depth 1 --branch v0.2.9 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.10 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&
@@ -61,7 +63,7 @@ HACHIME_BIND_HOST=127.0.0.1 PORT=8080 MOFU_DATA_DIR=/var/lib/hachime npm start
 ## 使用 Docker Compose
 
 ```bash
-git clone --depth 1 --branch v0.2.9 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.10 https://github.com/yuxino/Hachime.git &&
 cd Hachime/deploy &&
 export HACHIME_PUBLISHED_PORT=127.0.0.1:2003 &&
 docker compose up -d --build &&
@@ -173,6 +175,10 @@ curl -fsS http://127.0.0.1:2003/readyz
 - Docker 健康检查使用 `/readyz`。初始化前会返回 HTTP 200，内容为 `status=setup_required`、`database=unconfigured`。初始化后应返回 HTTP 200 和 `status=ok`、`database=connected`。数据库连接失败时返回 HTTP 503。还需单独验证域名、HTTPS 和站点资源。
 
 ## 备份、恢复与升级
+
+从 v0.2.9 升级到 v0.2.10 无需迁移数据库。请配套更新网关、控制台和 CLI，并检查反向代理是否转发 `Range` 请求头、保留 `Content-Range` 响应头，以便[播放 WebM 音视频并拖动进度条](usage.zh-CN.md#webm-音视频)。
+
+控制台通过两个独立接口分别读取[脚本生效范围摘要](scripts.zh-CN.md#设置生效范围)和所选项目或环境中单个脚本的参数值。若旧网关缺少相应接口，控制台会停止该项读取并提示配套更新，不会改用旧接口读取全部参数值。
 
 v0.2.9 更新了控制台。切换上传目录时，自动建议的项目标识会跟随目录变化，手动填写的标识保持不变。取消构建后，页面恢复滚动，键盘焦点回到入口。与 v0.2.8 相比，网关代码和数据库结构均未变化。
 

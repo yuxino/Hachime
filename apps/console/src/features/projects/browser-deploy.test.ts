@@ -192,6 +192,20 @@ it('distinguishes an incomplete artifact from a transient storage failure', asyn
   expect(requests).toHaveBeenCalledTimes(2);
 });
 
+it('fills only missing or generic WebM types and preserves explicit audio metadata', async () => {
+  const { requests } = service();
+  const typed = (name: string, value: string) => Object.defineProperty(input(name), 'type', { value });
+  const folder = prepareFolder([
+    input('index.html'), input('movie.WEBM'), typed('mic.weba', 'application/octet-stream'),
+    typed('clip.webm', 'binary/octet-stream; charset=binary'), typed('speech.webm', 'audio/webm; codecs=opus'),
+    input('movie.webm.part'),
+  ]);
+  await deployFolder('demo', folder, 'release-key', vi.fn());
+  const batch = requests.mock.calls.find(([url]) => url.endsWith('/upload-urls'))!;
+  expect(JSON.parse(String(batch[1].body)).files.slice(1, -1).map((file: {contentType: string}) => file.contentType))
+    .toEqual(['video/webm', 'audio/webm', 'video/webm', 'audio/webm; codecs=opus', 'application/octet-stream']);
+});
+
 it('sends the AVIF type when a browser omits it or provides a generic binary type', async () => {
   const { requests } = service();
   const binary = Object.defineProperty(input('cover.AVIF'), 'type', { value: 'application/octet-stream' });

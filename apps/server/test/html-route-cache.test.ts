@@ -149,7 +149,11 @@ describe('managed HTML cache policy', () => {
     ['/assets/lake.avif', undefined, 'image/avif'],
     ['/assets/lake.avif', 'image/avif-sequence', 'image/avif-sequence'],
     ['/assets/lake.avif.bin', 'application/octet-stream', 'application/octet-stream'],
-  ])('repairs only missing or generic AVIF metadata for %s (%s)', async (path, original, expected) => {
+    ['/assets/clip.WEBM?v=2', 'Application/Octet-Stream; charset=binary', 'video/webm'],
+    ['/assets/mic.webm', 'audio/webm; codecs=opus', 'audio/webm; codecs=opus'],
+    ['/assets/mic.WeBa', undefined, 'audio/webm'],
+    ['/assets/mic.webm.part', 'application/octet-stream', 'application/octet-stream'],
+  ])('repairs only missing or generic media metadata for %s (%s)', async (path, original, expected) => {
     upstream.fetch.mockImplementation(async () => ({
       data: Readable.from([Buffer.from('fixture')]),
       headers: original ? { 'content-type': original } : {},
@@ -159,6 +163,74 @@ describe('managed HTML cache policy', () => {
       expect(result.headers['content-type']).toBe(expected);
       expect(result.headers['cache-control']).toBe('public, no-cache');
     }
+  });
+
+  it('passes only a single byte range to storage and preserves the partial response', async () => {
+    upstream.fetch.mockResolvedValueOnce({
+      status: 206, data: Readable.from(['cd']),
+      headers: { 'content-type': 'application/octet-stream', 'content-range': 'bytes 2-3/6', 'content-length': '2' },
+    });
+    const result = await load('/assets/clip.%77ebm').set('Range', 'bytes=2-3').set('Cookie', 'site=example').expect(206);
+    expect(upstream.fetch.mock.calls[0][1].headers).toEqual({ Range: 'bytes=2-3', 'Accept-Encoding': 'identity' });
+    expect(result.headers).toMatchObject({
+      'content-type': 'video/webm', 'content-range': 'bytes 2-3/6', 'content-length': '2', 'cache-control': 'public, no-cache',
+    });
+  });
+
+  it.each([
+    ['bytes=2-3', '', true],
+    ['bytes=2-3', '"old-build"', false],
+    ['bytes=0-1,4-5', '', false],
+    ['bytes=4-1', '', false],
+    ['bytes=-', '', false],
+  ] as const)('keeps full WebM responses intact for Range %s and If-Range %s', async (range, condition, forward) => {
+    upstream.fetch.mockResolvedValueOnce({
+      status: 200, data: Readable.from(['abcdef']),
+      headers: { 'content-length': '6', 'content-range': 'bytes 0-1/6' },
+    });
+    const req = load('/assets/voice.weba').set('Range', range);
+    if (condition) req.set('If-Range', condition);
+    const result = await req.expect(200);
+    expect(upstream.fetch.mock.calls[0][1].headers.Range).toBe(forward ? range : undefined);
+    expect(result.headers['content-range']).toBeUndefined();
+    expect(result.headers['content-length']).toBe('6');
+  });
+
+  it.each([['bytes 0-1/6', '2'], ['bytes 2-3/6', '6'], ['invalid', '2']])(
+    'refuses mismatched WebM partial responses (%s, length %s)', async (contentRange, length) => {
+      upstream.fetch.mockResolvedValueOnce({
+        status: 206, data: Readable.from(['cd']),
+        headers: { 'content-range': contentRange, 'content-length': length },
+      });
+      const result = await load('/assets/clip.webm').set('Range', 'bytes=2-3').expect(502);
+      expect(result.headers['content-range']).toBeUndefined();
+      expect(result.headers['cache-control']).toContain('no-store');
+    },
+  );
+
+  it('returns only the unsatisfied range size, without storage metadata or error body', async () => {
+    upstream.fetch.mockRejectedValueOnce({ isAxiosError: true, response: {
+      status: 416, data: Readable.from(['private details']),
+      headers: { 'content-range': 'bytes */6', 'set-cookie': 'upstream=true', 'x-amz-meta-test': 'private' },
+    } });
+    const result = await load('/clip.webm').set('Range', 'bytes=6-').expect(416);
+    expect(result.headers['content-range']).toBe('bytes */6');
+    expect(result.headers['cache-control']).toContain('no-store');
+    expect(result.headers['x-amz-meta-test']).toBeUndefined();
+    expect(result.headers['set-cookie']).toBeUndefined();
+    expect(result.text).toBe('');
+  });
+
+  it('retries precompressed WebM as a full stream without encoded range metadata', async () => {
+    upstream.fetch.mockResolvedValueOnce({
+      status: 206, data: Readable.from(['compressed']), headers: { 'content-encoding': 'gzip' },
+    }).mockResolvedValueOnce({
+      status: 200, data: Readable.from(['abcdef']), headers: { 'content-length': '42', 'accept-ranges': 'bytes' },
+    });
+    const result = await load('/clip.webm').set('Range', 'bytes=2-3').expect(200);
+    expect(upstream.fetch.mock.calls[1][1].headers).toBeUndefined();
+    expect(result.headers['content-length']).toBeUndefined();
+    expect(result.headers['accept-ranges']).toBeUndefined();
   });
 
   it.each(['/sitemap.xml', '/robots.txt', '/llms.txt'])('retains immutable crawler content on an explicit version at %s', async (path) => {

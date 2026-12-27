@@ -13,6 +13,8 @@ A single process serves the management console and routes site traffic. Choose a
 
 See the [user guide](usage.md) to publish or roll back a site.
 
+The Node.js and Docker examples use `v0.2.10`. If it is not yet listed in [GitHub Releases](https://github.com/yuxino/Hachime/releases), substitute the latest published tag.
+
 ## Requirements
 
 - **Source builds** require Node.js 22.12 or later. When building `better-sqlite3` locally on Linux, install `python3`, `make` and `g++`. Docker handles these dependencies in the build stage.
@@ -37,7 +39,7 @@ The root launcher runs the server from `apps/server`. Use absolute paths for cus
 ## Run with Node.js
 
 ```bash
-git clone --depth 1 --branch v0.2.9 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.10 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&
@@ -61,7 +63,7 @@ The server does not load a `.env` file automatically. Use systemd `Environment=`
 ## Run with Docker Compose
 
 ```bash
-git clone --depth 1 --branch v0.2.9 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.10 https://github.com/yuxino/Hachime.git &&
 cd Hachime/deploy &&
 export HACHIME_PUBLISHED_PORT=127.0.0.1:2003 &&
 docker compose up -d --build &&
@@ -173,6 +175,10 @@ curl -fsS http://127.0.0.1:2003/readyz
 - Docker uses `/readyz`. Before setup it returns HTTP 200 with `status=setup_required` and `database=unconfigured`. After setup, expect HTTP 200 with `status=ok` and `database=connected`. A lost database connection returns HTTP 503. Check DNS, HTTPS and the hosted files separately.
 
 ## Backup, restore and upgrades
+
+Upgrading from v0.2.9 to v0.2.10 requires no database migration. Update the gateway, console and CLI together for [WebM playback and seeking](usage.md#webm-video-and-audio). Check that your reverse proxy forwards `Range` and preserves `Content-Range`.
+
+The console uses separate APIs for the [script scope summary](scripts.md#set-the-scope) and the values of a selected script in one project or environment. If an older gateway lacks either API, the console stops that request and prompts you to update both components. It never falls back to loading all parameter values.
 
 Version 0.2.9 updates the console. When you change upload folders, the suggested project ID follows the new folder unless you edited it. Canceling a build restores page scrolling and keyboard focus. The gateway and database schema are unchanged from v0.2.8.
 

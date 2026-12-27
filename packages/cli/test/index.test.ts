@@ -94,6 +94,16 @@ describe('artifact upload headers', () => {
     },
   );
 
+  it.each([
+    ['视频/Clip.WEBM', 'video/webm'],
+    ['voice/audio.weba', 'audio/webm'],
+    ['media/AUDIO.WeBa', 'audio/webm'],
+    ['movie.webm.bak', 'application/octet-stream'],
+    ['app.webmanifest', 'application/manifest+json'],
+  ])('sets the WebM upload type only for a matching extension on %s', (file, type) => {
+    expect(buildHeaders(file)['Content-Type']).toBe(type);
+  });
+
   it.each(['voice/voice-demo.m4a', 'media/VOICE.M4A'])(
     'uploads %s with an audio MIME type and immutable version caching',
     (filePath) => {

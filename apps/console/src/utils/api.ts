@@ -369,8 +369,14 @@ export function getScriptUsageSummaries() {
   return request<ScriptUsageSummary[]>('/script-library/usage-summaries');
 }
 
-export function getScriptProjectStatuses(id: number) {
-  return request<ScriptProjectStatus[]>(`/script-library/${id}/projects`);
+export async function getScriptProjectStatuses(id: number): Promise<ScriptProjectStatus[]> {
+  // Never follow a redirect or retry against the legacy value-bearing list.
+  const rows = await request<ScriptProjectStatus[]>(`/script-library/${id}/project-summaries`, { redirect: 'error' });
+  if (!Array.isArray(rows) || rows.some(row => !row || !Array.isArray(row.localVariableKeys) ||
+      row.localVariableKeys.some(key => typeof key !== 'string') || 'localVariableValues' in row)) {
+    throw new ApiError('项目投放状态加载失败', 200);
+  }
+  return rows;
 }
 
 export function createScriptLibrary(data: {
@@ -412,8 +418,20 @@ export function deleteScriptLibrary(id: number) {
   });
 }
 
-export function getProjectScripts(project = RELEASE_PROJECT) {
-  return request<ProjectScriptConfig[]>(`/releases/projects/${project}/scripts`);
+export async function getProjectScripts(
+  project = RELEASE_PROJECT,
+  { scriptId, signal }: { scriptId?: number; signal?: AbortSignal } = {},
+) {
+  const resource = scriptId == null ? 'scripts' : `script-configs/${scriptId}`;
+  const rows = await request<ProjectScriptConfig[]>(`/releases/projects/${encodeURIComponent(project)}/${resource}`, {
+    signal, redirect: 'error',
+  });
+  if (!Array.isArray(rows) || (scriptId != null && rows.length > 1) ||
+      rows.some(row => row.project !== project || row.scriptId !== row.script.id ||
+        (scriptId != null && row.scriptId !== scriptId))) {
+    throw new Error('项目脚本配置已变化，请刷新后重试');
+  }
+  return rows;
 }
 
 export function addScriptToProject(

@@ -28,8 +28,10 @@ One Node.js process serves the console and gateway. SQLite and local disk work o
 
 Use Node.js 22.12 or later. If you downloaded a source archive, start at `npm ci` in its root directory. [Docker Compose](docs/deployment.md#run-with-docker-compose) is also supported.
 
+If `v0.2.10` is not yet listed in [GitHub Releases](https://github.com/yuxino/Hachime/releases), use the latest published tag in the command below.
+
 ```bash
-git clone --depth 1 --branch v0.2.9 https://github.com/yuxino/Hachime.git &&
+git clone --depth 1 --branch v0.2.10 https://github.com/yuxino/Hachime.git &&
 cd Hachime &&
 npm ci &&
 npm run build &&

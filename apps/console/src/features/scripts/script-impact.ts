@@ -44,22 +44,12 @@ function unique(values: readonly string[]) {
 
 export function getMissingScriptVariableKeys(
   definitions: readonly ScriptVariableDefinition[] | null | undefined,
-  values: Readonly<Record<string, string>> | null | undefined,
+  configuredKeys: readonly string[],
 ) {
+  const configured = new Set(configuredKeys);
   return (definitions || [])
     .map((definition) => definition.key)
-    .filter((key) => !(values?.[key] || '').trim());
-}
-
-function getScriptParameterState(
-  definitions: readonly ScriptVariableDefinition[] | null | undefined,
-  values: Readonly<Record<string, string>> | null | undefined,
-): ScriptParameterState {
-  if (!definitions?.length) {
-    return 'not-required';
-  }
-
-  return getMissingScriptVariableKeys(definitions, values).length > 0 ? 'missing' : 'complete';
+    .filter((key) => !configured.has(key));
 }
 
 export function buildScriptRolloutRows(
@@ -67,8 +57,8 @@ export function buildScriptRolloutRows(
   definitions: readonly ScriptVariableDefinition[] | null | undefined,
 ): ScriptRolloutRow[] {
   return statuses.map((status) => {
-    const missingVariableKeys = getMissingScriptVariableKeys(definitions, status.localVariableValues);
-    const parameterState = getScriptParameterState(definitions, status.localVariableValues);
+    const missingVariableKeys = getMissingScriptVariableKeys(definitions, status.localVariableKeys);
+    const parameterState = !definitions?.length ? 'not-required' : missingVariableKeys.length ? 'missing' : 'complete';
 
     return {
       status,

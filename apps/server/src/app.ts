@@ -19,7 +19,7 @@ import { getEnvironment } from './config/env';
 import { getOrCreateRuntimeSetupToken } from './config/instance-config';
 import { getReleaseRootDomain } from './config/release';
 import { extractHostname } from './utils/project';
-import { avifContentTypeFallback } from './utils/avif-content-type';
+import { assetContentTypeFallback } from './utils/asset-content-type';
 import { ArtifactMismatchError } from './services/release-integrity';
 import { ReleaseStateConflictError } from './config/release-state';
 import { DispatchCorrelationError } from './utils/github-workflow';
@@ -114,7 +114,7 @@ app.get('/__local-releases/*', async (req, res) => {
     // should run a site's scripts in a document.
     res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    const fallback = avifContentTypeFallback(targetPath);
+    const fallback = assetContentTypeFallback(targetPath);
     if (fallback) res.setHeader('Content-Type', fallback);
     res.sendFile(targetPath);
   } catch {

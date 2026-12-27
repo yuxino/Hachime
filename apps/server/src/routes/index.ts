@@ -41,7 +41,8 @@ import {
   getProjectHtmlCacheHeaders,
 } from '../utils/html-cache';
 import { fetchManagedRelease } from '../utils/managed-release-http';
-import { avifContentTypeFallback } from '../utils/avif-content-type';
+import { assetContentTypeFallback } from '../utils/asset-content-type';
+import { singleByteRange, validPartialRange } from '../utils/webm-range';
 import { authVerifyRateLimiter } from '../middleware/auth-verify-rate-limit';
 import { createAnalyticsRouter } from '../analytics/routes';
 import { injectAnalyticsTracker, type AnalyticsTrackerOptions } from '../analytics/tracker';
@@ -552,6 +553,7 @@ function buildStaticAssetCandidates(
 async function fetchReleaseAssetStream(
   runtimeConfig: Awaited<ReturnType<typeof getRuntimeConfig>>,
   candidatePaths: string[],
+  req: Request,
 ) {
   if (!runtimeConfig?.publicUrl) {
     throw new Error('当前项目缺少 publicUrl');
@@ -561,18 +563,38 @@ async function fetchReleaseAssetStream(
 
   for (const candidatePath of candidatePaths) {
     const assetUrl = releaseObjectUrl(runtimeConfig.publicUrl, candidatePath);
+    const webm = /\.web[ma]$/i.test(decodeURIComponent(candidatePath));
+    const range = webm && req.method === 'GET' && !req.get('If-Range')
+      ? singleByteRange(req.get('Range')) : undefined;
 
     try {
       const response = await fetchManagedRelease(assetUrl, {
         timeout: 5000,
         responseType: 'stream',
+        // Byte positions and lengths must describe the same representation.
+        // Never forward cookies or other request headers to object storage.
+        ...(webm && {
+          method: req.method,
+          headers: { 'Accept-Encoding': 'identity', ...(range && { Range: range }) },
+          decompress: false,
+        }),
       });
 
-      return {
-        response,
-        assetPath: candidatePath,
-      };
+      const encoding = response.headers['content-encoding'];
+      if (webm && encoding && encoding !== 'identity') {
+        // A precompressed object can't be sliced at decoded byte offsets.
+        // Fall back to the original, automatically decompressed stream.
+        response.data.destroy();
+        const full = await fetchManagedRelease(assetUrl, { timeout: 5000, responseType: 'stream', method: req.method });
+        delete full.headers['content-length'];
+        delete full.headers['accept-ranges'];
+        return { response: full, assetPath: candidatePath, webm, range: undefined };
+      }
+      return { response, assetPath: candidatePath, webm, range };
     } catch (error) {
+      if (range && axios.isAxiosError(error) && error.response?.status === 416) {
+        return { response: error.response, assetPath: candidatePath, webm, range };
+      }
       if (axios.isAxiosError(error) && error.response?.status === 404) {
         lastError = error;
         continue;
@@ -1497,9 +1519,12 @@ router.get('/script-library/usage-summaries', async (_req, res, next) => {
   }
 });
 
-router.get('/script-library/:id/projects', async (req, res, next) => {
+// Use a distinct route for a summary. Earlier gateways ignore query filters
+// and would send every project's values before the console could reject them.
+const listScriptStatuses = (summary: boolean): RequestHandler => async (req, res, next) => {
   try {
-    const statuses = await scriptConfigService.getScriptProjectStatuses(Number(req.params.id));
+    res.set('Cache-Control', 'private, no-store');
+    const statuses = await scriptConfigService.getScriptProjectStatuses(Number(req.params.id), summary);
     if (!statuses) {
       res.status(404).json({ code: 404, message: '脚本不存在', data: null });
       return;
@@ -1509,7 +1534,10 @@ router.get('/script-library/:id/projects', async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+};
+
+router.get('/script-library/:id/project-summaries', listScriptStatuses(true));
+router.get('/script-library/:id/projects', listScriptStatuses(false));
 
 router.post('/script-library', async (req, res, next) => {
   try {
@@ -1566,8 +1594,24 @@ router.delete('/script-library/:id', async (req, res, next) => {
 });
 
 // 项目脚本配置相关接口
+router.get('/releases/projects/:project/script-configs/:scriptId', async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const scriptId = Number(req.params.scriptId);
+    if (!/^[1-9]\d*$/.test(req.params.scriptId) || !Number.isSafeInteger(scriptId)) {
+      res.status(400).json(errorResponse('无效的脚本 ID', 400));
+      return;
+    }
+    const result = await scriptConfigService.getResolvedProjectScripts(req.params.project);
+    res.json(successResponse(result.filter(item => item.scriptId === scriptId), '获取项目脚本配置成功'));
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/releases/projects/:project/scripts', async (req, res, next) => {
   try {
+    res.set('Cache-Control', 'private, no-store');
     const result = await scriptConfigService.getResolvedProjectScripts(req.params.project);
     res.json(successResponse(result, '获取项目脚本配置成功'));
   } catch (error) {
@@ -2036,10 +2080,34 @@ router.get('/*', async (req, res, next) => {
       return res.send(htmlResult.htmlContent);
     }
 
-    const { response, assetPath } = await fetchReleaseAssetStream(runtimeConfig, candidatePaths);
+    const { response, assetPath, webm, range } = await fetchReleaseAssetStream(runtimeConfig, candidatePaths, req);
+
+    if (webm) {
+      if (response.status === 416) {
+        response.data?.destroy?.();
+        applyErrorCacheHeaders(res, true);
+        const contentRange = response.headers['content-range'];
+        if (typeof contentRange === 'string' && /^bytes \*\/\d+$/.test(contentRange)) {
+          res.setHeader('Content-Range', contentRange);
+        }
+        res.status(416).end();
+        return;
+      }
+      const partial = response.status === 206;
+      const length = response.headers['content-length']?.toString();
+      if (partial && !validPartialRange(range, String(response.headers['content-range']), length)) {
+        response.data.destroy();
+        applyErrorCacheHeaders(res, true);
+        res.sendStatus(502);
+        return;
+      }
+      if (partial) res.status(206);
+      if (length && /^\d+$/.test(length)) res.setHeader('Content-Length', length);
+    }
 
     const privateAsset = isProtected || res.locals.isPreview || res.locals.requiresOidc?.(project);
     Object.entries(response.headers).forEach(([key, value]) => {
+      if (webm && key.toLowerCase() === 'content-range' && response.status !== 206) return;
       // No upstream cookies, storage metadata or CORS overrides on protected responses.
       if (privateAsset && !PRIVATE_ASSET_HEADERS.has(key.toLowerCase())) return;
       if (key.toLowerCase() === 'vary') {
@@ -2054,7 +2122,7 @@ router.get('/*', async (req, res, next) => {
       }
     });
 
-    const fallback = avifContentTypeFallback(decodeURIComponent(assetPath), res.getHeader('Content-Type'));
+    const fallback = assetContentTypeFallback(decodeURIComponent(assetPath), res.getHeader('Content-Type'));
     if (fallback) res.setHeader('Content-Type', fallback);
     applyRolloutCacheHeaders(res, selection.cacheIsolation, 'asset');
     // Stable document URLs can outlive a release. Keep crawler files fresh as well
@@ -2070,8 +2138,16 @@ router.get('/*', async (req, res, next) => {
       // A stable URL may serve different bytes after activation or rollback.
       res.setHeader('Cache-Control', 'public, no-cache');
     }
+    if (webm && req.method === 'HEAD') {
+      response.data.destroy();
+      res.end();
+      return;
+    }
+    if (webm) res.once('close', () => response.data.destroy());
     response.data.on('error', () => {
       if (!res.headersSent) {
+        res.removeHeader('Content-Length');
+        res.removeHeader('Content-Range');
         applyErrorCacheHeaders(res, selection.cacheIsolation);
         res.sendStatus(502);
       } else {

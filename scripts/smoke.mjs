@@ -116,6 +116,29 @@ try {
   assert.deepEqual(listing.files, first.files);
   assert.equal(listing.buildInfo, undefined);
   assert.equal(listing.previewId, first.previewId);
+  async function checkWebm(host, cookie = '') {
+    for (const [path, type] of [['/clip.WEBM', 'video/webm'], ['/voice.weba', 'audio/webm']]) {
+      const read = (Range, method) => gateway(host, path, { method, headers: { Cookie: cookie, Range } });
+      const head = await read('bytes=1-2', 'HEAD');
+      assert.equal(head.status, 200);
+      assert.equal(head.headers['content-type'], type);
+      assert.equal(head.headers['accept-ranges'], 'bytes');
+      assert.equal(head.headers['content-length'], '10');
+      for (const [range, span, bytes] of [['2-4', '2-4', '234'], ['8-', '8-9', '89'], ['-3', '7-9', '789']]) {
+        const result = await read('bytes=' + range);
+        assert.equal(result.status, 206);
+        assert.equal(result.headers['content-type'], type);
+        assert.equal(result.headers['content-range'], 'bytes ' + span + '/10');
+        assert.equal(result.headers['content-length'], String(bytes.length));
+        assert.equal(result.body, bytes);
+        if (cookie) assert.match(result.headers['cache-control'], /no-store/);
+      }
+      const outside = await read('bytes=10-');
+      assert.equal(outside.status, 416);
+      assert.equal(outside.headers['content-range'], 'bytes */10');
+      assert.equal(outside.body, '');
+    }
+  }
   async function preview(version, project = 'demo') {
     const issue = await fetch(api+'/admin/previews',{method:'POST', headers:admin, body:JSON.stringify({project,version,mode:'private'})});
     assert.equal(issue.status,200);
@@ -126,9 +149,18 @@ try {
     const result = await exchange(access);
     assert.equal(result.status, 204);
     const cookie = result.headers['set-cookie'][0].split(';')[0];
+    if (project === 'review' && version === 1) {
+      const denied = await gateway(access.host, '/clip.WEBM', { headers: { Range: 'bytes=1-2' } });
+      assert.equal(denied.status, 404);
+      assert.equal(denied.headers['content-range'], undefined);
+      await checkWebm(access.host, cookie);
+    }
     return site(host,'/',200,cookie);
   }
   // Preview a first draft, promote the same files, then keep normal auto-publish.
+  // Known bytes make incorrect range offsets visible without a codec dependency.
+  await writeFile('dist/clip.WEBM', '0123456789');
+  await writeFile('dist/voice.weba', '0123456789');
   const draft = (...flags) => cli('deploy', 'dist', '--project', 'review', ...flags);
   assert.match(await draft('--preview'), /候选版本已就绪/);
   await site('review', '/', 404);
@@ -140,6 +172,7 @@ try {
   });
   assert.equal(promote.status, 200);
   assert.match(await site('review'), /Version 2/);
+  await checkWebm('review.localhost');
   await writeFile('dist/index.html', '<!doctype html><html><body>Next draft</body></html>');
   await draft('--preview');
   assert.match(await preview(2, 'review'), /Next draft/);

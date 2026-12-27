@@ -46,11 +46,11 @@ export function getScriptAffectedProjects(before: ScriptDefinitionDraft, after: 
     if (nextEnabled !== status.effectiveEnabled) reasons.push(`${status.effectiveEnabled ? '启用' : '关闭'} → ${nextEnabled ? '启用' : '关闭'}`);
     if (before.scriptContent !== after.scriptContent && (status.effectiveEnabled || nextEnabled)) reasons.push('共享内容更新');
     if (before.defaultInjectPosition !== after.defaultInjectPosition && !status.customInjectPosition) reasons.push(`注入位置：${formatInjectPosition(before.defaultInjectPosition)} → ${formatInjectPosition(after.defaultInjectPosition)}`);
-    const missing = nextEnabled ? getMissingScriptVariableKeys(after.scriptVariables, status.localVariableValues) : [];
-    const oldMissing = status.effectiveEnabled ? getMissingScriptVariableKeys(before.scriptVariables, status.localVariableValues) : [];
+    const missing = nextEnabled ? getMissingScriptVariableKeys(after.scriptVariables, status.localVariableKeys) : [];
+    const oldMissing = status.effectiveEnabled ? getMissingScriptVariableKeys(before.scriptVariables, status.localVariableKeys) : [];
     const newMissing = missing.filter((key) => !oldMissing.includes(key));
     if (newMissing.length) reasons.push(`新增待填参数：${newMissing.join('、')}`);
-    const removed = before.scriptVariables.filter((variable) => !after.scriptVariables.some((next) => next.key === variable.key) && !!status.localVariableValues?.[variable.key]);
+    const removed = before.scriptVariables.filter((variable) => !after.scriptVariables.some((next) => next.key === variable.key) && status.localVariableKeys.includes(variable.key));
     if (removed.length) reasons.push(`已填参数不再被定义使用：${removed.map((variable) => variable.key).join('、')}`);
     return reasons.length ? [{ status, reasons, nextEnabled, missing }] : [];
   });

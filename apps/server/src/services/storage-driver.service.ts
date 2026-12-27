@@ -14,7 +14,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { getEnvironment } from '../config/env';
 import type { StorageDriverKind } from '../config/instance-config';
 import { assertManagedReleasePrefix } from '../config/release';
-import { avifContentTypeFallback } from '../utils/avif-content-type';
+import { assetContentTypeFallback } from '../utils/asset-content-type';
 import {
   cloudUploadPrefix,
   DEFAULT_PRESIGN_EXPIRES_SECONDS,
@@ -218,7 +218,7 @@ class StorageDriverService {
       parsedFiles.push({
         relativePath,
         objectKey: `${normalizedPrefix}${relativePath}`,
-        contentType: avifContentTypeFallback(relativePath, contentType) ?? contentType,
+        contentType: assetContentTypeFallback(relativePath, contentType) ?? contentType,
         cacheControl,
       });
     }
