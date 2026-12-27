@@ -1,5 +1,5 @@
 <div align="center">
-  <a href="apps/console/public/avatar.png"><img src="https://cdn.jsdelivr.net/gh/yuxino/Hachime@e944ff03a6f808adc21dd4d67f56a50324d6dca3/docs/brand/product-icon.png" width="96" height="96" alt="Hachime"></a>
+  <a href="apps/console/public/avatar.png"><img src="https://cdn.jsdelivr.net/gh/yuxino/Hachime@e944ff03a6f808adc21dd4d67f56a50324d6dca3/docs/brand/product-icon.png" width="96" alt="Hachime"></a>
   <h1>Hachime</h1>
   <p>Deploy a static site on your own server, compare releases and roll back without rebuilding.</p>
   <p><a href="https://hachime.yuxino.cn/en.html">Website</a> · <a href="#quick-start">Quick start</a> · <a href="https://hachime.yuxino.cn/docs/en/deployment.html">Docs</a> · <a href="docs/usage.md">User guide</a> · <a href="docs/deployment.md">Deployment and upgrades</a></p>
