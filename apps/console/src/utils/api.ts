@@ -370,17 +370,13 @@ export function getScriptUsageSummaries() {
 }
 
 export async function getScriptProjectStatuses(id: number): Promise<ScriptProjectStatus[]> {
-  type Row = Omit<ScriptProjectStatus, 'localVariableKeys'> & {
-    localVariableKeys?: string[];
-    localVariableValues?: Record<string, string> | null;
-  };
-  const rows = await request<Row[]>(`/script-library/${id}/projects?view=summary`);
-  // Older gateways ignore the view parameter. Strip values before they reach the query cache.
-  return rows.map(({ localVariableValues, ...status }) => ({
-    ...status,
-    localVariableKeys: status.localVariableKeys ?? Object.entries(localVariableValues ?? {})
-      .filter(([, value]) => value.trim()).map(([key]) => key),
-  }));
+  // Never follow a redirect or retry against the legacy value-bearing list.
+  const rows = await request<ScriptProjectStatus[]>(`/script-library/${id}/project-summaries`, { redirect: 'error' });
+  if (!Array.isArray(rows) || rows.some(row => !row || !Array.isArray(row.localVariableKeys) ||
+      row.localVariableKeys.some(key => typeof key !== 'string') || 'localVariableValues' in row)) {
+    throw new ApiError('项目投放状态加载失败', 200);
+  }
+  return rows;
 }
 
 export function createScriptLibrary(data: {
@@ -426,13 +422,16 @@ export async function getProjectScripts(
   project = RELEASE_PROJECT,
   { scriptId, signal }: { scriptId?: number; signal?: AbortSignal } = {},
 ) {
-  const query = scriptId == null ? '' : `?scriptId=${scriptId}`;
-  const rows = await request<ProjectScriptConfig[]>(`/releases/projects/${encodeURIComponent(project)}/scripts${query}`, { signal });
-  if (rows.some(row => row.project !== project || row.scriptId !== row.script.id)) {
+  const resource = scriptId == null ? 'scripts' : `script-configs/${scriptId}`;
+  const rows = await request<ProjectScriptConfig[]>(`/releases/projects/${encodeURIComponent(project)}/${resource}`, {
+    signal, redirect: 'error',
+  });
+  if (!Array.isArray(rows) || (scriptId != null && rows.length > 1) ||
+      rows.some(row => row.project !== project || row.scriptId !== row.script.id ||
+        (scriptId != null && row.scriptId !== scriptId))) {
     throw new Error('项目脚本配置已变化，请刷新后重试');
   }
-  // Older gateways can return all scripts even on a single-script read.
-  return scriptId == null ? rows : rows.filter(row => row.scriptId === scriptId);
+  return rows;
 }
 
 export function addScriptToProject(

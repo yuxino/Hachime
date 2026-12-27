@@ -266,7 +266,7 @@ describe('optional private project environments on SQLite', () => {
     }).expect(200);
     const scriptId = script.body.data.id;
     const projects = library + '/' + scriptId + '/projects';
-    const summary = projects + '?view=summary';
+    const summary = library + '/' + scriptId + '/project-summaries';
     const qa = root + '/scope-qa/scripts';
     for (const path of [summary, qa]) {
       await request(app).get(path).expect(401);
@@ -278,14 +278,15 @@ describe('optional private project environments on SQLite', () => {
     expect(await readQa()).toMatchObject({ enabled: false, inherited: true, variableValues: null });
     const override = await request(app).post(qa).set('Authorization', admin)
       .send({ scriptId, enabled: false, variableValues: { site_id: 'private-qa' } }).expect(200);
-    const details = qa + '?scriptId=' + scriptId;
+    const byId = root + '/scope-qa/script-configs/';
+    const details = byId + scriptId;
     await request(app).get(details).expect(401);
     await request(app).get(details).set('Authorization', release).expect(403);
-    const unrelated = await request(app).get(qa + '?scriptId=999999').set('Authorization', admin).expect(200);
+    const unrelated = await request(app).get(byId + '999999').set('Authorization', admin).expect(200);
     expect(unrelated.body.data).toEqual([]);
-    await request(app).get(qa + '?scriptId=bad').set('Authorization', admin).expect(400);
-    await request(app).get(details + '&scriptId=2').set('Authorization', admin).expect(400);
-    const detail = await request(app).get(details).set('Authorization', admin).expect(200);
+    await request(app).get(byId + 'bad').set('Authorization', admin).expect(400);
+    await request(app).get(byId + '0').set('Authorization', admin).expect(400);
+    const detail = await request(app).get(details + '?scriptId=999999').set('Authorization', admin).expect(200);
     expect(detail.headers['cache-control']).toContain('no-store');
     expect(detail.body.data).toMatchObject([{ project: 'scope-qa', scriptId, variableValues: { site_id: 'private-qa' } }]);
     expect(detail.text).not.toContain('private-parent');

@@ -70,7 +70,7 @@ function mount(entry = '/scripts/1?mode=rollout', attachedIds = [1, 2], options:
   status?: Partial<ScriptProjectStatus>;
   config?: Partial<ProjectScriptConfig>;
   read?: (project: string) => Promise<Response>;
-  legacyValues?: Record<string, string>;
+  summary?: () => Response;
 } = {}) {
   let library = [script(1, 'First script'), script(2, 'Second script')];
   const requests: Array<{ url: string; init: RequestInit; result: ReturnType<typeof deferred<Response>> }> = [];
@@ -84,13 +84,16 @@ function mount(entry = '/scripts/1?mode=rollout', attachedIds = [1, 2], options:
     let data: unknown = [];
     if (url.endsWith('/releases/projects/overview')) data = [project('fixture'), { ...project('another'), isEnvironment: true }];
     if (url.endsWith('/script-library')) data = library;
-    const scriptId = url.match(/\/script-library\/(\d+)\/projects(?:\?view=summary)?$/)?.[1];
-    if (scriptId) data = [{ ...status(Number(scriptId)), ...options.status,
-      ...(options.legacyValues && { localVariableKeys: undefined, localVariableValues: options.legacyValues }),
-    }];
-    const target = url.match(/\/releases\/projects\/([^/]+)\/scripts(?:\?scriptId=\d+)?$/)?.[1];
+    const scriptId = url.match(/\/script-library\/(\d+)\/project-summaries$/)?.[1];
+    if (scriptId && options.summary) return Promise.resolve(options.summary());
+    if (scriptId) data = [{ ...status(Number(scriptId)), ...options.status }];
+    if (/\/script-library\/\d+\/projects(?:\?|$)/.test(url)) {
+      data = [{ ...status(1), localVariableValues: { site_id: 'private-legacy' } }];
+    }
+    const [, target, requested] = url.match(/\/releases\/projects\/([^/]+)\/(?:scripts|script-configs\/(\d+))$/) ?? [];
     if (target && options.read) return options.read(target);
-    if (target) data = library.filter(item => attachedIds.includes(item.id)).map(item => ({ ...config(item, target), ...options.config }));
+    if (target) data = library.filter(item => attachedIds.includes(item.id) && (!requested || item.id === Number(requested)))
+      .map(item => ({ ...config(item, target), ...options.config }));
     return Promise.resolve(response(data));
   }));
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -134,8 +137,53 @@ describe('script mutation ownership', () => {
     await settle(requests[0]);
   });
 
-  it('discards old gateway values before caching and cancels restore without a write', async () => {
-    const { requests, queryClient } = mount(undefined, [1], { legacyValues: { site_id: 'private-legacy', region: '  ' } });
+  it.each([
+    () => new Response(null, { status: 404 }),
+    () => new Response('<html>old gateway</html>'),
+    () => response([{ ...status(1), localVariableValues: { site_id: 'private-legacy' } }]),
+  ])('fails closed without a scoped summary and never requests the legacy list', async summary => {
+    const { requests, queryClient } = mount(undefined, [1], { summary });
+    await screen.findByText(/请使用与控制台配套的网关/);
+    fireEvent.click(screen.getByRole('button', { name: '重试投放数据' }));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/project-summaries'))).toHaveLength(2));
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/project-summaries'))
+      .every(([, init]) => init?.redirect === 'error')).toBe(true);
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).not.toContainEqual(
+      expect.stringMatching(/\/script-library\/\d+\/projects(?:\?|$)|\/releases\/projects\/[^/]+\/scripts(?:\?|$)/),
+    );
+    expect(queryClient.getQueryData(['script-project-statuses', 1])).toBeUndefined();
+    expect(screen.queryByRole('article')).toBeNull();
+    expect(document.body.textContent).not.toContain('private-legacy');
+    expect(requests).toHaveLength(0);
+  });
+
+  it('keeps the shared draft but blocks applying changes until scope can be checked', async () => {
+    const { requests } = mount('/scripts/1', [1], { summary: () => new Response(null, { status: 404 }) });
+    const editor = await screen.findByRole('textbox', { name: '脚本代码' });
+    fireEvent.change(editor, { target: { value: '<p>Pending</p>' } });
+    fireEvent.click(screen.getByRole('button', { name: '检查并应用' }));
+    const apply = screen.getByRole('button', { name: '应用变更' });
+    expect(apply.hasAttribute('disabled')).toBe(true);
+    fireEvent.click(apply);
+    expect(requests).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '返回编辑' }));
+    expect(editor).toHaveProperty('value', '<p>Pending</p>');
+  });
+
+  it('does not fall back to every script when the gateway changes before opening parameters', async () => {
+    const { requests } = mount(undefined, [1], { read: async () => new Response(null, { status: 404 }) });
+    const row = within(await screen.findByRole('article'));
+    fireEvent.click(row.getByRole('button', { name: '参数' }));
+    expect((await row.findByRole('alert')).textContent).toContain('请使用与控制台配套的网关');
+    const reads = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/projects/fixture/'));
+    expect(reads.map(([url]) => String(url))).toEqual(['/api/v1/releases/projects/fixture/script-configs/1']);
+    expect(reads[0][1]?.redirect).toBe('error');
+    expect(screen.queryByRole('dialog', { name: '脚本参数' })).toBeNull();
+    expect(requests).toHaveLength(0);
+  });
+
+  it('uses keys in the restore prompt and cancels without a write', async () => {
+    const { requests, queryClient } = mount(undefined, [1]);
     const row = within(await screen.findByRole('article'));
     const cached = queryClient.getQueryData(['script-project-statuses', 1]);
     expect(cached).toMatchObject([{ localVariableKeys: ['site_id'] }]);
@@ -192,11 +240,11 @@ describe('script mutation ownership', () => {
     const { router } = mount(undefined, [1], { status: { project: 'another' }, read });
     await screen.findByRole('article');
     expect(read).not.toHaveBeenCalled();
-    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toContainEqual(expect.stringMatching(/\/script-library\/1\/projects\?view=summary$/));
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toContainEqual(expect.stringMatching(/\/script-library\/1\/project-summaries$/));
     fireEvent.click(within(rolloutRow()).getByRole('button', { name: '参数' }));
     expect(read.mock.calls).toEqual([['another']]);
     expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toContainEqual(
-      expect.stringMatching(/\/releases\/projects\/another\/scripts\?scriptId=1$/),
+      expect.stringMatching(/\/releases\/projects\/another\/script-configs\/1$/),
     );
     await navigate(router, '/scripts/2?mode=rollout');
     await act(async () => { late.resolve(response([config(script(1, 'First script'), 'another')])); });

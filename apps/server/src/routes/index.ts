@@ -1519,10 +1519,12 @@ router.get('/script-library/usage-summaries', async (_req, res, next) => {
   }
 });
 
-router.get('/script-library/:id/projects', async (req, res, next) => {
+// Use a distinct route for a summary. Earlier gateways ignore query filters
+// and would send every project's values before the console could reject them.
+const listScriptStatuses = (summary: boolean): RequestHandler => async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
-    const statuses = await scriptConfigService.getScriptProjectStatuses(Number(req.params.id), req.query.view === 'summary');
+    const statuses = await scriptConfigService.getScriptProjectStatuses(Number(req.params.id), summary);
     if (!statuses) {
       res.status(404).json({ code: 404, message: '脚本不存在', data: null });
       return;
@@ -1532,7 +1534,10 @@ router.get('/script-library/:id/projects', async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+};
+
+router.get('/script-library/:id/project-summaries', listScriptStatuses(true));
+router.get('/script-library/:id/projects', listScriptStatuses(false));
 
 router.post('/script-library', async (req, res, next) => {
   try {
@@ -1589,17 +1594,26 @@ router.delete('/script-library/:id', async (req, res, next) => {
 });
 
 // 项目脚本配置相关接口
-router.get('/releases/projects/:project/scripts', async (req, res, next) => {
+router.get('/releases/projects/:project/script-configs/:scriptId', async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
-    const scriptId = req.query.scriptId;
-    if (scriptId !== undefined && (typeof scriptId !== 'string' || !/^[1-9]\d*$/.test(scriptId) || !Number.isSafeInteger(Number(scriptId)))) {
+    const scriptId = Number(req.params.scriptId);
+    if (!/^[1-9]\d*$/.test(req.params.scriptId) || !Number.isSafeInteger(scriptId)) {
       res.status(400).json(errorResponse('无效的脚本 ID', 400));
       return;
     }
     const result = await scriptConfigService.getResolvedProjectScripts(req.params.project);
-    const rows = scriptId === undefined ? result : result.filter(item => item.scriptId === Number(scriptId));
-    res.json(successResponse(rows, '获取项目脚本配置成功'));
+    res.json(successResponse(result.filter(item => item.scriptId === scriptId), '获取项目脚本配置成功'));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/releases/projects/:project/scripts', async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const result = await scriptConfigService.getResolvedProjectScripts(req.params.project);
+    res.json(successResponse(result, '获取项目脚本配置成功'));
   } catch (error) {
     next(error);
   }

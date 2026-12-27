@@ -477,6 +477,12 @@ function useAppModal(key: string, open: boolean, onEscape: () => void, preferInp
   useModalFocus(open ? key : '', { selector: `[data-app-dialog="${key}"]`, onEscape, preferInput, lockScroll: true });
 }
 
+function scriptScopeError(error: unknown, fallback: string) {
+  return error instanceof ApiError && [200, 404, 405].includes(error.status)
+    ? '无法单独读取脚本配置，请使用与控制台配套的网关'
+    : fallback;
+}
+
 function App({ adminAuthRequired = true }: AppProps) {
   const language = useLocale();
   const location = useLocation();
@@ -2230,9 +2236,9 @@ function App({ adminAuthRequired = true }: AppProps) {
         return;
       }
       handleOpenScriptVariableValues(config);
-    } catch {
+    } catch (error) {
       if (action.isCurrent() && !controller.signal.aborted) {
-        setScriptRowError({ project: status.project, message: '无法读取本项目的脚本参数' });
+        setScriptRowError({ project: status.project, message: scriptScopeError(error, '无法读取本项目的脚本参数') });
       }
     } finally {
       if (parameterRequestRef.current === controller) parameterRequestRef.current = null;
@@ -2656,9 +2662,7 @@ function App({ adminAuthRequired = true }: AppProps) {
     scriptDraft.scriptVariables,
   );
   const scriptRolloutLoadError = selectedScriptProjectStatusesQuery.isError
-    ? selectedScriptProjectStatusesQuery.error instanceof Error
-      ? selectedScriptProjectStatusesQuery.error.message
-      : '项目投放状态加载失败'
+    ? scriptScopeError(selectedScriptProjectStatusesQuery.error, '项目投放状态加载失败')
     : null;
   const baseScriptDraft = scriptBaseDraft;
   const scriptDraftDirty =
@@ -3760,7 +3764,8 @@ function App({ adminAuthRequired = true }: AppProps) {
               <button
                 type="button"
                 onClick={() => void handleSaveScriptLibrary()}
-                disabled={libraryActionKey === 'save-script' || scriptVariableUsage.undefinedKeys.length > 0}
+                disabled={libraryActionKey === 'save-script' || scriptVariableUsage.undefinedKeys.length > 0 ||
+                  (scriptEditorMode === 'edit' && (selectedScriptProjectStatusesQuery.isLoading || !!scriptRolloutLoadError))}
                 className="mofu-btn-primary h-11 px-4"
               >
                 {libraryActionKey === 'save-script' ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

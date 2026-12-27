@@ -45,6 +45,7 @@
   "添加脚本失败": "Could not add the script",
   "项目脚本配置已变化，请刷新后重试": "The project script settings changed. Refresh and try again",
   "无法读取本项目的脚本参数": "Could not load script variables for this project",
+  "无法单独读取脚本配置，请使用与控制台配套的网关": "Scoped script settings are unavailable. Use the gateway that matches this console",
   "更新脚本项目状态失败": "Could not change the script status for this project",
   "更新项目注入位置失败": "Could not update the injection point",
   "恢复继承失败": "Could not restore inheritance",

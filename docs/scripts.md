@@ -20,7 +20,7 @@ Open **Scripts**, select a script and choose **Project scope**. Each project and
 
 Choose **Keep disabled** or **Keep enabled** to lock in the current state without switching it first. Changing the switch, setting a custom position or saving variables also stores the current switch for that row. It stays in place even if you clear the variables, reset the position or select the same state as the default. Choose **Use defaults** and confirm to remove the switch, position override and saved values together.
 
-The scope list shows which variables are filled in. Open **Parameters** on a row to request values for that script and project only. Upgrade the console and gateway together because older gateways still send the full configuration. Visitors can read values inserted into page HTML. Never use credentials here.
+The scope list shows which variables are filled in. Open **Parameters** on a row to request values for that script and project only. If the gateway lacks the dedicated endpoints, the console stops and prompts you to update. It never falls back to the old list containing other projects’ values. Upgrade the console and gateway together, then retry. Visitors can read values inserted into page HTML. Never use credentials here.
 
 ## Enable a test script
 
