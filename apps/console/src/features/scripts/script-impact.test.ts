@@ -19,7 +19,7 @@ function createStatus(
     inherited: true,
     localConfigId: null,
     localEnabled: null,
-    localVariableValues: null,
+    localVariableKeys: [],
     matchesDefault: true,
     hasVariableValues: false,
     defaultInjectPosition: 'head-end',
@@ -35,11 +35,11 @@ const variables = [
 ];
 
 describe('script impact', () => {
-  it('treats blank and absent values as missing', () => {
-    expect(getMissingScriptVariableKeys(variables, { site_id: '  ', region: 'cn' })).toEqual([
+  it('treats keys absent from the summary as missing', () => {
+    expect(getMissingScriptVariableKeys(variables, ['region'])).toEqual([
       'site_id',
     ]);
-    expect(getMissingScriptVariableKeys([], null)).toEqual([]);
+    expect(getMissingScriptVariableKeys([], [])).toEqual([]);
   });
 
   it('builds rollout rows without treating disabled incomplete projects as attention items', () => {
@@ -50,7 +50,7 @@ describe('script impact', () => {
           displayName: 'Alpha',
           defaultEnabled: true,
           effectiveEnabled: true,
-          localVariableValues: { site_id: 'a', region: '' },
+          localVariableKeys: ['site_id'],
         }),
         createStatus({ project: 'beta' }),
         createStatus({
@@ -62,7 +62,7 @@ describe('script impact', () => {
           matchesDefault: false,
           customInjectPosition: 'body-end',
           effectiveInjectPosition: 'body-end',
-          localVariableValues: { site_id: 'g', region: 'us' },
+          localVariableKeys: ['site_id', 'region'],
           hasVariableValues: true,
         }),
       ],
@@ -94,7 +94,7 @@ describe('script impact', () => {
         project: 'alpha',
         defaultEnabled: true,
         effectiveEnabled: true,
-        localVariableValues: { site_id: 'a' },
+        localVariableKeys: ['site_id'],
         hasVariableValues: true,
       }),
       createStatus({ project: 'beta' }),
@@ -105,7 +105,7 @@ describe('script impact', () => {
         localConfigId: 8,
         localEnabled: true,
         matchesDefault: false,
-        localVariableValues: { site_id: 'g', region: 'us' },
+        localVariableKeys: ['site_id', 'region'],
         hasVariableValues: true,
       }),
     ];

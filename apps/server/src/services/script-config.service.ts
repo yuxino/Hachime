@@ -190,7 +190,7 @@ class ScriptConfigService {
       }));
   }
 
-  async getScriptProjectStatuses(scriptId: number): Promise<ScriptProjectStatus[] | null> {
+  async getScriptProjectStatuses(scriptId: number, summary = false) {
     const repository = await this.getRepository();
     const [script, projectOverviews, projectConfigs] = await Promise.all([
       scriptLibraryService.getScriptById(scriptId),
@@ -206,7 +206,7 @@ class ScriptConfigService {
       projectConfigs.map((config) => [normalizeProject(config.project), config]),
     );
 
-    return projectOverviews
+    const statuses = projectOverviews
       .map((overview) =>
         this.buildScriptProjectStatus(
           script,
@@ -219,6 +219,14 @@ class ScriptConfigService {
         ),
       )
       .sort(compareProjects);
+
+    // Older consoles edit values directly from this response. Only the summary omits them.
+    if (!summary) return statuses;
+    return statuses.map(({ localVariableValues, ...status }) => ({
+      ...status,
+      // Restoring inheritance also discards keys removed from the current definition.
+      localVariableKeys: Object.keys(normalizeVariableValues(localVariableValues) ?? {}),
+    }));
   }
 
   async getScriptUsageSummaries(): Promise<ScriptUsageSummary[]> {

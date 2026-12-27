@@ -32,7 +32,7 @@ export interface ScriptRolloutBoardProps {
   pendingActionKey?: string | null;
   onQueryChange?: (query: string) => void;
   onFilterChange?: (filter: ScriptRolloutFilter) => void;
-  onToggleProject: (status: ScriptProjectStatus) => void;
+  onSetProjectEnabled: (status: ScriptProjectStatus, enabled: boolean) => void;
   onConfigureProject: (status: ScriptProjectStatus) => void;
   onChangeInjectPosition: (status: ScriptProjectStatus, position: InjectPosition | null) => void;
   onRestoreInheritance: (status: ScriptProjectStatus) => void;
@@ -141,7 +141,7 @@ function PositionControl({
 function RolloutActions({
   row,
   pending,
-  onToggle,
+  onSetProjectEnabled,
   onConfigure,
   onRestore,
   busy = pending,
@@ -149,7 +149,7 @@ function RolloutActions({
   row: ScriptRolloutRow;
   pending: boolean;
   busy?: boolean;
-  onToggle: () => void;
+  onSetProjectEnabled: ScriptRolloutBoardProps['onSetProjectEnabled'];
   onConfigure: () => void;
   onRestore: () => void;
 }) {
@@ -170,16 +170,26 @@ function RolloutActions({
           type="button"
           onClick={() => setConfirmRestore(true)}
           disabled={busy}
-          title={`恢复继承会移除本项目的启停、注入位置和 ${Object.keys(row.status.localVariableValues || {}).length} 项参数覆盖`}
+          title={`恢复继承会移除本项目的启停、注入位置和 ${row.status.localVariableKeys.length} 项参数覆盖`}
           className="inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-edge/20 bg-panel px-3 text-xs font-medium text-ink/55 transition hover:bg-raised hover:text-ink disabled:opacity-40 md:h-8 md:px-2.5"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           恢复继承
         </button>
-      ) : null}
+      ) : (
+        <button
+          type="button"
+          onClick={() => onSetProjectEnabled(row.status, row.effectiveEnabled)}
+          disabled={busy}
+          title="保持当前开关状态，以后不再跟随共享默认"
+          className="inline-flex h-11 items-center rounded-md border border-edge/20 bg-panel px-3 text-xs font-medium text-ink/65 transition hover:bg-raised hover:text-ink disabled:opacity-40 md:h-8 md:px-2.5"
+        >
+          {row.effectiveEnabled ? '固定为启用' : '固定为关闭'}
+        </button>
+      )}
       <button
         type="button"
-        onClick={onToggle}
+        onClick={() => onSetProjectEnabled(row.status, !row.effectiveEnabled)}
         disabled={busy}
         aria-label={`${row.effectiveEnabled ? '关闭' : '启用'} ${row.displayName} 的脚本`}
         className={`inline-flex h-11 min-w-[64px] items-center justify-center rounded-md px-3 text-xs font-semibold transition disabled:opacity-40 md:h-8 md:min-w-[58px] md:px-2.5 ${
@@ -190,7 +200,18 @@ function RolloutActions({
       >
         {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : row.effectiveEnabled ? '关闭' : '启用'}
       </button>
-      {confirmRestore ? <div className="w-full border-t border-edge/15 pt-3 text-left"><p className="text-xs leading-5 text-ink/60">恢复后，启停与位置跟随默认，并删除本项目参数：{Object.keys(row.status.localVariableValues || {}).join('、') || '无'}。</p><div className="mt-2 flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => setConfirmRestore(false)} className="mofu-btn-ghost min-h-9 px-2 text-xs">保留覆盖</button><button type="button" disabled={busy} onClick={() => { setConfirmRestore(false); onRestore(); }} className="mofu-btn-primary min-h-9 px-2 text-xs">确认恢复继承</button></div></div> : null}
+      {confirmRestore && row.canRestoreInheritance ? (
+        <div className="w-full border-t border-edge/15 pt-3 text-left">
+          <p className="text-xs leading-5 text-ink/60">
+            {row.status.defaultEnabled ? '恢复后将启用脚本。' : '恢复后将关闭脚本。'}
+            注入位置跟随默认，并删除本项目参数：{row.status.localVariableKeys.join('、') || '无'}。
+          </p>
+          <div className="mt-2 flex justify-end gap-2">
+            <button type="button" disabled={busy} onClick={() => setConfirmRestore(false)} className="mofu-btn-ghost min-h-9 px-2 text-xs">保留覆盖</button>
+            <button type="button" disabled={busy} onClick={() => { setConfirmRestore(false); onRestore(); }} className="mofu-btn-primary min-h-9 px-2 text-xs">确认恢复继承</button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -208,7 +229,7 @@ export default function ScriptRolloutBoard({
   pendingActionKey = null,
   onQueryChange,
   onFilterChange,
-  onToggleProject,
+  onSetProjectEnabled,
   onConfigureProject,
   onChangeInjectPosition,
   onRestoreInheritance,
@@ -316,7 +337,7 @@ export default function ScriptRolloutBoard({
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="border-b border-edge/15 px-4 py-3 md:px-5">
-          <p className="text-xs leading-5 text-ink/50">以下状态来自已保存定义。启停、位置和参数修改立即生效；共享内容草稿不会自动应用。</p>
+          <p className="text-xs leading-5 text-ink/50">这里的修改立即生效，共享草稿除外。项目和独立环境分别设置开关。即使与默认值相同，也会保留单独设置。</p>
           {draftDefinition ? <details className="mt-3 border-t border-edge/15 pt-3"><summary className="cursor-pointer text-sm font-medium text-ink">预览未应用草稿的项目影响</summary><div className="mt-4"><ScriptChangeReviewContent before={draftDefinition.before} after={draftDefinition.after} statuses={statuses} loading={loading} error={error} onRetry={onRetry} /></div></details> : null}
         </div>
         {loading ? (
@@ -354,14 +375,14 @@ export default function ScriptRolloutBoard({
             <div className="space-y-2 p-3 md:hidden">
               {rows.map((row) => {
                 const pending =
-                  pendingProject === row.project || pendingActionKey?.endsWith(`-${row.project}`) === true;
+                  pendingProject === row.project || pendingActionKey === `quick-toggle-${row.project}`;
                 const positionPending = pendingActionKey === `position-${row.project}`;
                 return (
                   <article key={row.project} className="rounded-lg border border-edge/15 bg-raised p-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold text-ink">{row.displayName}</p>
-                        <p className="mt-1 truncate font-mono text-xs text-ink/35">{row.project}</p>
+                        <p className="mt-1 truncate font-mono text-xs text-ink/35">{row.project}{row.status.isEnvironment && <span className="ml-2 font-sans text-ink/65">独立环境</span>}</p>
                       </div>
                       <EffectiveState enabled={row.effectiveEnabled} />
                     </div>
@@ -390,7 +411,7 @@ export default function ScriptRolloutBoard({
                         row={row}
                         pending={pending}
                         busy={pendingProject != null || pendingActionKey != null}
-                        onToggle={() => onToggleProject(row.status)}
+                        onSetProjectEnabled={onSetProjectEnabled}
                         onConfigure={() => onConfigureProject(row.status)}
                         onRestore={() => onRestoreInheritance(row.status)}
                       />
@@ -416,13 +437,13 @@ export default function ScriptRolloutBoard({
               <tbody>
                 {rows.map((row) => {
                   const pending =
-                    pendingProject === row.project || pendingActionKey?.endsWith(`-${row.project}`) === true;
+                    pendingProject === row.project || pendingActionKey === `quick-toggle-${row.project}`;
                   const positionPending = pendingActionKey === `position-${row.project}`;
                   return (
                     <tr key={row.project} className="border-b border-edge/15 transition hover:bg-raised">
                       <th scope="row" className="px-4 py-3.5 font-normal">
                         <p className="truncate font-semibold text-ink">{row.displayName}</p>
-                        <p className="mt-1 truncate font-mono text-xs text-ink/30">{row.project}</p>
+                        <p className="mt-1 truncate font-mono text-xs text-ink/30">{row.project}{row.status.isEnvironment && <span className="ml-2 font-sans text-ink/65">独立环境</span>}</p>
                       </th>
                       <td className="px-3 py-3.5 text-xs"><EffectiveState enabled={row.effectiveEnabled} /></td>
                       <td className="px-3 py-3.5 text-xs text-ink/60">
@@ -441,7 +462,7 @@ export default function ScriptRolloutBoard({
                           row={row}
                           pending={pending}
                           busy={pendingProject != null || pendingActionKey != null}
-                          onToggle={() => onToggleProject(row.status)}
+                          onSetProjectEnabled={onSetProjectEnabled}
                           onConfigure={() => onConfigureProject(row.status)}
                           onRestore={() => onRestoreInheritance(row.status)}
                         />

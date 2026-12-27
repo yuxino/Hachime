@@ -369,8 +369,18 @@ export function getScriptUsageSummaries() {
   return request<ScriptUsageSummary[]>('/script-library/usage-summaries');
 }
 
-export function getScriptProjectStatuses(id: number) {
-  return request<ScriptProjectStatus[]>(`/script-library/${id}/projects`);
+export async function getScriptProjectStatuses(id: number): Promise<ScriptProjectStatus[]> {
+  type Row = Omit<ScriptProjectStatus, 'localVariableKeys'> & {
+    localVariableKeys?: string[];
+    localVariableValues?: Record<string, string> | null;
+  };
+  const rows = await request<Row[]>(`/script-library/${id}/projects?view=summary`);
+  // Older gateways ignore the view parameter. Strip values before they reach the query cache.
+  return rows.map(({ localVariableValues, ...status }) => ({
+    ...status,
+    localVariableKeys: status.localVariableKeys ?? Object.entries(localVariableValues ?? {})
+      .filter(([, value]) => value.trim()).map(([key]) => key),
+  }));
 }
 
 export function createScriptLibrary(data: {
@@ -412,8 +422,17 @@ export function deleteScriptLibrary(id: number) {
   });
 }
 
-export function getProjectScripts(project = RELEASE_PROJECT) {
-  return request<ProjectScriptConfig[]>(`/releases/projects/${project}/scripts`);
+export async function getProjectScripts(
+  project = RELEASE_PROJECT,
+  { scriptId, signal }: { scriptId?: number; signal?: AbortSignal } = {},
+) {
+  const query = scriptId == null ? '' : `?scriptId=${scriptId}`;
+  const rows = await request<ProjectScriptConfig[]>(`/releases/projects/${encodeURIComponent(project)}/scripts${query}`, { signal });
+  if (rows.some(row => row.project !== project || row.scriptId !== row.script.id)) {
+    throw new Error('项目脚本配置已变化，请刷新后重试');
+  }
+  // Older gateways can return all scripts even on a single-script read.
+  return scriptId == null ? rows : rows.filter(row => row.scriptId === scriptId);
 }
 
 export function addScriptToProject(

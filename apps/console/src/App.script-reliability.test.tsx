@@ -33,7 +33,7 @@ function status(id: number, target = 'fixture'): ScriptProjectStatus {
   return {
     project: target, displayName: target, liveDomain: null, defaultEnabled: false,
     effectiveEnabled: true, inherited: false, localConfigId: 100 + id, localEnabled: true,
-    localVariableValues: { site_id: 'saved' }, matchesDefault: false, hasVariableValues: true,
+    localVariableKeys: ['site_id'], matchesDefault: false, hasVariableValues: true,
     defaultInjectPosition: 'head-end', customInjectPosition: 'body-end', effectiveInjectPosition: 'body-end',
   };
 }
@@ -66,7 +66,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mount(entry = '/scripts/1?mode=rollout', attachedIds = [1, 2]) {
+function mount(entry = '/scripts/1?mode=rollout', attachedIds = [1, 2], options: {
+  status?: Partial<ScriptProjectStatus>;
+  config?: Partial<ProjectScriptConfig>;
+  read?: (project: string) => Promise<Response>;
+  legacyValues?: Record<string, string>;
+} = {}) {
   let library = [script(1, 'First script'), script(2, 'Second script')];
   const requests: Array<{ url: string; init: RequestInit; result: ReturnType<typeof deferred<Response>> }> = [];
   vi.stubGlobal('fetch', vi.fn((input: string | URL | Request, init?: RequestInit) => {
@@ -77,12 +82,15 @@ function mount(entry = '/scripts/1?mode=rollout', attachedIds = [1, 2]) {
       return result.promise;
     }
     let data: unknown = [];
-    if (url.endsWith('/releases/projects/overview')) data = [project('fixture'), project('another')];
+    if (url.endsWith('/releases/projects/overview')) data = [project('fixture'), { ...project('another'), isEnvironment: true }];
     if (url.endsWith('/script-library')) data = library;
-    const scriptId = url.match(/\/script-library\/(\d+)\/projects$/)?.[1];
-    if (scriptId) data = [status(Number(scriptId))];
-    const target = url.match(/\/releases\/projects\/([^/]+)\/scripts$/)?.[1];
-    if (target) data = library.filter(item => attachedIds.includes(item.id)).map(item => config(item, target));
+    const scriptId = url.match(/\/script-library\/(\d+)\/projects(?:\?view=summary)?$/)?.[1];
+    if (scriptId) data = [{ ...status(Number(scriptId)), ...options.status,
+      ...(options.legacyValues && { localVariableKeys: undefined, localVariableValues: options.legacyValues }),
+    }];
+    const target = url.match(/\/releases\/projects\/([^/]+)\/scripts(?:\?scriptId=\d+)?$/)?.[1];
+    if (target && options.read) return options.read(target);
+    if (target) data = library.filter(item => attachedIds.includes(item.id)).map(item => ({ ...config(item, target), ...options.config }));
     return Promise.resolve(response(data));
   }));
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -111,6 +119,133 @@ function startRolloutAction(action: 'toggle' | 'position' | 'inherit') {
 }
 
 describe('script mutation ownership', () => {
+  it.each([true, false])('pins the inherited switch at %s without briefly toggling it', async enabled => {
+    const { requests } = mount(undefined, [1], { status: {
+      project: 'another', displayName: 'QA', inherited: true, defaultEnabled: enabled, effectiveEnabled: enabled,
+      localConfigId: null, localEnabled: null, customInjectPosition: null, hasVariableValues: false, localVariableKeys: [],
+    } });
+    const row = within(await screen.findByRole('article'));
+    expect(row.getByText('独立环境')).toBeTruthy();
+    fireEvent.click(row.getByRole('button', { name: enabled ? '固定为启用' : '固定为关闭' }));
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toContain('/releases/projects/another/scripts');
+    expect(requests[0].init.method).toBe('POST');
+    expect(JSON.parse(String(requests[0].init.body))).toEqual({ scriptId: 1, enabled });
+    await settle(requests[0]);
+  });
+
+  it('discards old gateway values before caching and cancels restore without a write', async () => {
+    const { requests, queryClient } = mount(undefined, [1], { legacyValues: { site_id: 'private-legacy', region: '  ' } });
+    const row = within(await screen.findByRole('article'));
+    const cached = queryClient.getQueryData(['script-project-statuses', 1]);
+    expect(cached).toMatchObject([{ localVariableKeys: ['site_id'] }]);
+    expect(JSON.stringify(cached)).not.toContain('private-legacy');
+    fireEvent.click(row.getByRole('button', { name: '恢复继承' }));
+    expect(row.getByText(/恢复后将关闭脚本/)).toBeTruthy();
+    expect(row.getByText(/删除本项目参数：site_id/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('private-legacy');
+    fireEvent.click(row.getByRole('button', { name: '保留覆盖' }));
+    expect(requests).toHaveLength(0);
+  });
+
+  it.each(['variables', 'position'])('keeps the explicit switch when clearing %s', async field => {
+    const { requests } = mount(undefined, [1], {
+      status: { defaultEnabled: true, localVariableKeys: [], hasVariableValues: false },
+      config: { defaultEnabled: true, customInjectPosition: null },
+    });
+    const row = within(await screen.findByRole('article'));
+    if (field === 'variables') {
+      fireEvent.click(row.getByRole('button', { name: '参数' }));
+      const dialog = within(await screen.findByRole('dialog', { name: '脚本参数' }));
+      const input = dialog.getByRole('textbox', { name: '站点 ID' });
+      expect(input).toHaveProperty('value', 'saved');
+      fireEvent.change(input, { target: { value: '' } });
+      fireEvent.click(dialog.getByRole('button', { name: '保存' }));
+    } else {
+      fireEvent.change(row.getByRole('combobox'), { target: { value: '' } });
+    }
+    expect(requests[0].init.method).toBe('PUT');
+    expect(JSON.parse(String(requests[0].init.body))).toEqual(field === 'variables'
+      ? { variableValues: {} } : { customInjectPosition: null });
+    await settle(requests[0]);
+  });
+
+  it.each(['/scripts/1?mode=rollout', '/projects/fixture/settings/scripts'])('retains an explicit switch matching the default in %s', async path => {
+    const { requests } = mount(path, [1], {
+      status: { customInjectPosition: null, hasVariableValues: false, localVariableKeys: [] },
+      config: { customInjectPosition: null, variableValues: null },
+    });
+    if (path.startsWith('/scripts')) {
+      await screen.findByRole('article');
+      startRolloutAction('toggle');
+    } else {
+      fireEvent.click(await screen.findByRole('switch', { name: 'First script 在本项目生效' }));
+    }
+    expect(requests[0].init.method).toBe('PUT');
+    expect(JSON.parse(String(requests[0].init.body))).toEqual({ enabled: false });
+    await settle(requests[0]);
+  });
+
+  it('loads only the chosen environment on demand and ignores its response after navigation', async () => {
+    const late = deferred<Response>();
+    const read = vi.fn(() => late.promise);
+    const { router } = mount(undefined, [1], { status: { project: 'another' }, read });
+    await screen.findByRole('article');
+    expect(read).not.toHaveBeenCalled();
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toContainEqual(expect.stringMatching(/\/script-library\/1\/projects\?view=summary$/));
+    fireEvent.click(within(rolloutRow()).getByRole('button', { name: '参数' }));
+    expect(read.mock.calls).toEqual([['another']]);
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toContainEqual(
+      expect.stringMatching(/\/releases\/projects\/another\/scripts\?scriptId=1$/),
+    );
+    await navigate(router, '/scripts/2?mode=rollout');
+    await act(async () => { late.resolve(response([config(script(1, 'First script'), 'another')])); });
+    expect(screen.queryByRole('dialog', { name: '脚本参数' })).toBeNull();
+  });
+
+  it.each([{ project: 'another' }, { id: 777 }, { scriptId: 2 }])('refuses to prefill parameters from a mismatched row %o', async mismatch => {
+    mount(undefined, [1], { config: { ...mismatch, variableValues: { site_id: 'other-private-value' } } });
+    await screen.findByRole('article');
+    fireEvent.click(within(rolloutRow()).getByRole('button', { name: '参数' }));
+    await within(rolloutRow()).findByRole('alert');
+    expect(screen.queryByRole('dialog', { name: '脚本参数' })).toBeNull();
+    expect(document.body.textContent).not.toContain('other-private-value');
+  });
+
+  it('discards a failed read and retries using only the chosen environment', async () => {
+    const read = vi.fn().mockResolvedValueOnce(response(null, 'private-detail'))
+      .mockResolvedValueOnce(response([config(script(1, 'First script'), 'another')]));
+    const { requests } = mount(undefined, [1], { status: { project: 'another' }, read });
+    const row = within(await screen.findByRole('article'));
+    fireEvent.click(row.getByRole('button', { name: '参数' }));
+    expect((await row.findByRole('alert')).textContent).not.toContain('private-detail');
+    expect(screen.queryByRole('dialog', { name: '脚本参数' })).toBeNull();
+    fireEvent.click(row.getByRole('button', { name: '参数' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '脚本参数' }));
+    expect(read.mock.calls).toEqual([['another'], ['another']]);
+    expect(dialog.getByRole('textbox', { name: '站点 ID' })).toHaveProperty('value', 'saved');
+    fireEvent.click(dialog.getByRole('button', { name: '保存' }));
+    expect(requests[0].url).toContain('/releases/projects/another/scripts/101');
+    await settle(requests[0]);
+  });
+
+  it('ignores an old parameter read after leaving project scope in the same editor', async () => {
+    const late = deferred<Response>();
+    mount(undefined, [1], { read: () => late.promise });
+    const row = within(await screen.findByRole('article'));
+    fireEvent.click(row.getByRole('button', { name: '参数' }));
+    fireEvent.click(screen.getByRole('button', { name: '内容' }));
+    await act(async () => { late.resolve(response([config(script(1, 'First script'), 'fixture')])); });
+    expect(screen.queryByRole('dialog', { name: '脚本参数' })).toBeNull();
+  });
+
+  it('refuses project settings from an unrelated environment before caching', async () => {
+    const { queryClient } = mount('/projects/fixture/settings/scripts', [1], { config: { project: 'another' } });
+    await screen.findByText('项目脚本配置已变化，请刷新后重试');
+    expect(queryClient.getQueryData(['project-scripts', 'fixture'])).toBeUndefined();
+    expect(screen.queryByRole('button', { name: '本项目参数' })).toBeNull();
+  });
+
   it.each(['toggle', 'position', 'inherit'] as const)('keeps a late %s failure on its original script', async action => {
     const { router, requests } = mount();
     await screen.findByRole('article');
@@ -183,7 +318,7 @@ describe('script mutation ownership', () => {
     const { router, requests } = mount();
     await screen.findByRole('article');
     fireEvent.click(within(rolloutRow()).getByRole('button', { name: '参数' }));
-    const firstDialog = screen.getByRole('dialog', { name: '脚本参数' });
+    const firstDialog = await screen.findByRole('dialog', { name: '脚本参数' });
     fireEvent.change(within(firstDialog).getByRole('textbox', { name: '站点 ID' }), { target: { value: 'first save' } });
     fireEvent.click(within(firstDialog).getByRole('button', { name: '保存' }));
     expect(JSON.parse(String(requests[0].init.body))).toEqual({ variableValues: { site_id: 'first save' } });
@@ -191,7 +326,7 @@ describe('script mutation ownership', () => {
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '丢弃并离开' }));
     await navigate(router, '/scripts/1?mode=rollout');
     fireEvent.click(within(rolloutRow()).getByRole('button', { name: '参数' }));
-    const newDialog = screen.getByRole('dialog', { name: '脚本参数' });
+    const newDialog = await screen.findByRole('dialog', { name: '脚本参数' });
     const input = within(newDialog).getByRole('textbox', { name: '站点 ID' });
     expect(input.hasAttribute('disabled')).toBe(false);
     fireEvent.change(input, { target: { value: 'new unsaved draft' } });

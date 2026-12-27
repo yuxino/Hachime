@@ -29,7 +29,7 @@ const statuses: ScriptProjectStatus[] = [
     inherited: true,
     localConfigId: null,
     localEnabled: null,
-    localVariableValues: null,
+    localVariableKeys: [],
     matchesDefault: true,
     hasVariableValues: false,
     defaultInjectPosition: 'head-end',
@@ -45,7 +45,7 @@ const statuses: ScriptProjectStatus[] = [
     inherited: false,
     localConfigId: 19,
     localEnabled: true,
-    localVariableValues: { site_id: 'beta-01' },
+    localVariableKeys: ['site_id'],
     matchesDefault: false,
     hasVariableValues: true,
     defaultInjectPosition: 'head-end',
@@ -87,7 +87,7 @@ describe('script workspace components', () => {
       <ScriptRolloutBoard
         statuses={statuses}
         variableDefinitions={script.scriptVariables}
-        onToggleProject={vi.fn()}
+        onSetProjectEnabled={vi.fn()}
         onConfigureProject={vi.fn()}
         onChangeInjectPosition={vi.fn()}
         onRestoreInheritance={vi.fn()}

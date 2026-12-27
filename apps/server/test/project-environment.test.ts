@@ -256,6 +256,65 @@ describe('optional private project environments on SQLite', () => {
     }
   });
 
+  it('keeps script switches and parameters local and exposes only configured keys in summaries', async () => {
+    await publish('scope', 1);
+    await create('scope', 'qa').expect(201);
+    const library = '/api/v1/script-library';
+    const script = await request(app).post(library).set('Authorization', admin).send({
+      name: 'Scope', scriptContent: '<script>window.marker="{{site_id}}"</script>',
+      scriptVariables: [{ key: 'site_id', label: 'Site' }], defaultEnabled: false,
+    }).expect(200);
+    const scriptId = script.body.data.id;
+    const projects = library + '/' + scriptId + '/projects';
+    const summary = projects + '?view=summary';
+    const qa = root + '/scope-qa/scripts';
+    for (const path of [summary, qa]) {
+      await request(app).get(path).expect(401);
+      await request(app).get(path).set('Authorization', release).expect(403);
+    }
+    await request(app).post(root + '/scope/scripts').set('Authorization', admin)
+      .send({ scriptId, enabled: true, variableValues: { site_id: 'private-parent' } }).expect(200);
+    const readQa = async () => (await read('scope-qa', 'scripts')).find((item: { scriptId: number }) => item.scriptId === scriptId);
+    expect(await readQa()).toMatchObject({ enabled: false, inherited: true, variableValues: null });
+    const override = await request(app).post(qa).set('Authorization', admin)
+      .send({ scriptId, enabled: false, variableValues: { site_id: 'private-qa' } }).expect(200);
+    const details = qa + '?scriptId=' + scriptId;
+    await request(app).get(details).expect(401);
+    await request(app).get(details).set('Authorization', release).expect(403);
+    const unrelated = await request(app).get(qa + '?scriptId=999999').set('Authorization', admin).expect(200);
+    expect(unrelated.body.data).toEqual([]);
+    await request(app).get(qa + '?scriptId=bad').set('Authorization', admin).expect(400);
+    await request(app).get(details + '&scriptId=2').set('Authorization', admin).expect(400);
+    const detail = await request(app).get(details).set('Authorization', admin).expect(200);
+    expect(detail.headers['cache-control']).toContain('no-store');
+    expect(detail.body.data).toMatchObject([{ project: 'scope-qa', scriptId, variableValues: { site_id: 'private-qa' } }]);
+    expect(detail.text).not.toContain('private-parent');
+    await request(app).put(library + '/' + scriptId).set('Authorization', admin).send({ defaultEnabled: true }).expect(200);
+    expect(await readQa()).toMatchObject({ enabled: false, inherited: false, variableValues: { site_id: 'private-qa' } });
+    const result = await request(app).get(summary).set('Authorization', admin).expect(200);
+    expect(result.headers['cache-control']).toContain('no-store');
+    expect(result.text).not.toMatch(/private-parent|private-qa|localVariableValues/);
+    expect(result.body.data).toContainEqual(expect.objectContaining({ project: 'scope-qa', localVariableKeys: ['site_id'] }));
+    const legacy = await request(app).get(projects).set('Authorization', admin).expect(200);
+    expect(legacy.body.data).toContainEqual(expect.objectContaining({ project: 'scope', localVariableValues: { site_id: 'private-parent' } }));
+    // Removing a definition does not delete saved values. Restore will delete those too.
+    await request(app).put(library + '/' + scriptId).set('Authorization', admin).send({ scriptVariables: [] }).expect(200);
+    const pendingRemoval = await request(app).get(summary).set('Authorization', admin).expect(200);
+    expect(pendingRemoval.body.data).toContainEqual(expect.objectContaining({ project: 'scope-qa', localVariableKeys: ['site_id'] }));
+    expect(pendingRemoval.text).not.toContain('private-qa');
+    await request(app).put(library + '/' + scriptId).set('Authorization', admin)
+      .send({ scriptVariables: [{ key: 'site_id', label: 'Site' }] }).expect(200);
+    const { scriptConfigService } = await import('../src/services/script-config.service');
+    const rendered = async (project: string) => (await scriptConfigService.getEnabledProjectScripts(project))
+      .map(item => item.content).join('');
+    expect(await rendered('scope-qa')).not.toContain('window.marker');
+    await request(app).delete(qa + '/' + override.body.data.id).set('Authorization', admin).expect(200);
+    expect(await readQa()).toMatchObject({ enabled: true, inherited: true, variableValues: null });
+    expect(await rendered('scope-qa')).toContain('window.marker=""');
+    expect(await rendered('scope')).toContain('window.marker="private-parent"');
+    await request(app).delete(library + '/' + scriptId).set('Authorization', admin).expect(200);
+  });
+
   it('rolls back partial creates and never interprets an unavailable environment registry as public', async () => {
     await publish('safe', 1);
     const source = db.AppDataSource;

@@ -3,7 +3,7 @@ import { diffScriptLines, getScriptAffectedProjects, getScriptFieldChanges } fro
 import type { ScriptDefinitionDraft } from './ScriptDefinitionInspector';
 import type { ScriptProjectStatus } from '../../types';
 const before: ScriptDefinitionDraft = { name: 'Metrics', description: '', category: '监控', scriptContent: '<script>old</script>', scriptVariables: [], defaultEnabled: false, defaultInjectPosition: 'head-end' };
-const inherited: ScriptProjectStatus = { project: 'alpha', displayName: 'Alpha', liveDomain: null, defaultEnabled: false, effectiveEnabled: false, inherited: true, localConfigId: null, localEnabled: null, localVariableValues: null, matchesDefault: true, hasVariableValues: false, defaultInjectPosition: 'head-end', customInjectPosition: null, effectiveInjectPosition: 'head-end' };
+const inherited: ScriptProjectStatus = { project: 'alpha', displayName: 'Alpha', liveDomain: null, defaultEnabled: false, effectiveEnabled: false, inherited: true, localConfigId: null, localEnabled: null, localVariableKeys: [], matchesDefault: true, hasVariableValues: false, defaultInjectPosition: 'head-end', customInjectPosition: null, effectiveInjectPosition: 'head-end' };
 describe('script changes', () => {
   it('retains common context and line numbers through insertions and deletions', () => {
     const lines = diffScriptLines('first\nold\nlast', 'first\nnew\nextra\nlast');
@@ -32,7 +32,7 @@ describe('script changes', () => {
   });
   it('reports removal of a parameter that a project has filled', () => {
     const withVariable = { ...before, scriptVariables: [{ key: 'id', label: 'ID' }] };
-    const configured = { ...inherited, localConfigId: 3, localVariableValues: { id: 'value' } };
+    const configured = { ...inherited, localConfigId: 3, localVariableKeys: ['id'] };
     expect(getScriptAffectedProjects(withVariable, before, [configured])[0].reasons).toEqual(['已填参数不再被定义使用：id']);
     expect(getScriptFieldChanges(withVariable, before)).toEqual([{ label: '参数定义', before: 'id（ID）', after: '无' }]);
   });

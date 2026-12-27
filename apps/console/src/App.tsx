@@ -1,5 +1,5 @@
 import { formError, locale, useLocale } from './i18n/locale';
-import { lazy, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   UNSAFE_DataRouterContext,
@@ -534,6 +534,8 @@ function App({ adminAuthRequired = true }: AppProps) {
   const allowedNavigationPathRef = useRef<string | null>(null);
   const scriptSessionRef = useRef(0);
   const scriptActionRequestRef = useRef<symbol | null>(null);
+  const parameterRequestRef = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => parameterRequestRef.current?.abort(), [location.pathname, scriptWorkspaceMode]);
   useLayoutEffect(() => {
     scriptSessionRef.current += 1;
     scriptActionRequestRef.current = null;
@@ -786,9 +788,7 @@ function App({ adminAuthRequired = true }: AppProps) {
       {
         queryKey: ['project-scripts', selectedProject],
         queryFn: () => getProjectScripts(selectedProject),
-        enabled: isProjectDetail ||
-          (isProjectSettings && settingsSection === 'scripts') ||
-          (isScriptsView && scriptEditorMode === 'edit'),
+        enabled: isProjectDetail || (isProjectSettings && settingsSection === 'scripts'),
       },
     ],
   });
@@ -929,7 +929,13 @@ function App({ adminAuthRequired = true }: AppProps) {
   const scriptCategories = listScriptCategories(scriptLibrary);
 
   const scriptUsageSummaries = scriptUsageSummariesQuery.data ?? EMPTY_SCRIPT_USAGE_SUMMARIES;
-  const selectedScriptProjectStatuses = selectedScriptProjectStatusesQuery.data ?? [];
+  const selectedScriptProjectStatuses = useMemo(() => {
+    if (!selectedScriptProjectStatusesQuery.data) return [];
+    const environments = new Set(projectOverviews.filter(item => item.isEnvironment).map(item => item.project));
+    return selectedScriptProjectStatusesQuery.data.map(status => ({
+      ...status, isEnvironment: environments.has(status.project),
+    }));
+  }, [projectOverviews, selectedScriptProjectStatusesQuery.data]);
   const existingProjectNames = projectOverviews.map((item) => item.project);
   const hasPendingProjectBuild = projectOverviews.some((project) => project.lastBuildStatus === 'pending');
   const hasPendingSelectedBuild = builds.some((build) => build.status === 'pending');
@@ -2018,8 +2024,6 @@ function App({ adminAuthRequired = true }: AppProps) {
         await addScriptToProject(config.script.id, targetProject, {
           enabled: nextEnabled,
         });
-      } else if (nextEnabled === config.defaultEnabled && !config.customInjectPosition && !config.variableValues) {
-        await removeProjectScript(config.id, targetProject);
       } else {
         await updateProjectScript(config.id, targetProject, { enabled: nextEnabled });
       }
@@ -2049,23 +2053,20 @@ function App({ adminAuthRequired = true }: AppProps) {
     }
   }
 
-  async function handleToggleScriptProjectStatus(status: ScriptProjectStatus) {
-    if (!selectedScriptId) {
+  async function handleSetScriptProjectEnabled(status: ScriptProjectStatus, nextEnabled: boolean) {
+    if (!selectedScriptId || routeScriptId !== selectedScriptId) {
       return;
     }
 
-    const action = beginScriptAction(`quick-toggle-${status.project}`);
+    const operation = nextEnabled === status.effectiveEnabled ? 'pin' : 'quick-toggle';
+    const action = beginScriptAction(`${operation}-${status.project}`);
     if (!action) return;
     try {
       setScriptRowError(null);
-      const nextEnabled = !status.effectiveEnabled;
-
       if (status.localConfigId == null) {
         await addScriptToProject(selectedScriptId, status.project, {
           enabled: nextEnabled,
         });
-      } else if (nextEnabled === status.defaultEnabled && !status.customInjectPosition && !status.hasVariableValues) {
-        await removeProjectScript(status.localConfigId, status.project);
       } else {
         await updateProjectScript(status.localConfigId, status.project, {
           enabled: nextEnabled,
@@ -2101,14 +2102,7 @@ function App({ adminAuthRequired = true }: AppProps) {
         await addScriptToProject(selectedScriptId, status.project, {
           enabled: status.effectiveEnabled,
           customInjectPosition,
-          variableValues: status.localVariableValues,
         });
-      } else if (
-        customInjectPosition == null &&
-        status.effectiveEnabled === status.defaultEnabled &&
-        !status.hasVariableValues
-      ) {
-        await removeProjectScript(status.localConfigId, status.project);
       } else {
         await updateProjectScript(status.localConfigId, status.project, {
           customInjectPosition,
@@ -2207,10 +2201,10 @@ function App({ adminAuthRequired = true }: AppProps) {
   }
 
   function handleOpenScriptVariableValues(config: ProjectScriptConfig) {
-    const nextValues: Record<string, string> = {};
-    for (const variable of config.script.scriptVariables || []) {
-      nextValues[variable.key] = config.variableValues?.[variable.key] || '';
-    }
+    const saved = config.inherited ? {} : config.variableValues ?? {};
+    const nextValues = Object.fromEntries((config.script.scriptVariables || []).map(({ key }) => [
+      key, Object.hasOwn(saved, key) ? saved[key] : '',
+    ]));
 
     setScriptVariableValuesDraft({
       config,
@@ -2218,41 +2212,32 @@ function App({ adminAuthRequired = true }: AppProps) {
     });
   }
 
-  function handleOpenScriptVariableValuesFromStatus(status: ScriptProjectStatus) {
-    if (!selectedScriptId || !hydratedScript) {
-      return;
+  async function handleOpenScriptVariableValuesFromStatus(status: ScriptProjectStatus) {
+    if (!selectedScriptId || routeScriptId !== selectedScriptId || !hydratedScript) return;
+    const action = beginScriptAction(`read-parameters-${status.project}`);
+    if (!action) return;
+    const controller = new AbortController();
+    parameterRequestRef.current = controller;
+    try {
+      setScriptRowError(null);
+      const rows = await getProjectScripts(status.project, { scriptId: selectedScriptId, signal: controller.signal });
+      if (!action.isCurrent() || controller.signal.aborted) return;
+      const config = rows.find(row => row.scriptId === selectedScriptId && row.id === status.localConfigId &&
+        row.inherited === status.inherited);
+      if (!config) {
+        setScriptRowError({ project: status.project, message: '项目脚本配置已变化，请刷新后重试' });
+        void selectedScriptProjectStatusesQuery.refetch();
+        return;
+      }
+      handleOpenScriptVariableValues(config);
+    } catch {
+      if (action.isCurrent() && !controller.signal.aborted) {
+        setScriptRowError({ project: status.project, message: '无法读取本项目的脚本参数' });
+      }
+    } finally {
+      if (parameterRequestRef.current === controller) parameterRequestRef.current = null;
+      action.finish();
     }
-
-    const fallbackProjectConfig =
-      status.project === selectedProject
-        ? projectScripts.find((item) => item.script.id === selectedScriptId) || null
-        : null;
-
-    const nextValues: Record<string, string> = {};
-    for (const variable of hydratedScript.scriptVariables || []) {
-      nextValues[variable.key] =
-        status.localVariableValues?.[variable.key] ||
-        fallbackProjectConfig?.variableValues?.[variable.key] ||
-        '';
-    }
-
-    setScriptVariableValuesDraft({
-      config: {
-        id: status.localConfigId ?? fallbackProjectConfig?.id ?? null,
-        project: status.project,
-        scriptId: selectedScriptId,
-        enabled: status.effectiveEnabled,
-        defaultEnabled: status.defaultEnabled,
-        customInjectPosition: status.customInjectPosition,
-        variableValues: status.localVariableValues || fallbackProjectConfig?.variableValues || null,
-        script: hydratedScript,
-        source: status.inherited && !fallbackProjectConfig ? 'global' : 'project',
-        inherited: status.inherited && !fallbackProjectConfig,
-        createdAt: fallbackProjectConfig?.createdAt || '',
-        updatedAt: fallbackProjectConfig?.updatedAt || '',
-      },
-      values: nextValues,
-    });
   }
 
   async function handleSaveScriptVariableValues() {
@@ -2269,12 +2254,6 @@ function App({ adminAuthRequired = true }: AppProps) {
         .filter(([, value]) => value),
     );
 
-    const canDeleteConfig =
-      config.id != null &&
-      config.enabled === config.defaultEnabled &&
-      !config.customInjectPosition &&
-      Object.keys(normalizedValues).length === 0;
-
     try {
       setError(null);
       const targetProject = getProjectScriptTarget(config);
@@ -2289,8 +2268,6 @@ function App({ adminAuthRequired = true }: AppProps) {
           enabled: config.enabled,
           variableValues: normalizedValues,
         });
-      } else if (canDeleteConfig) {
-        await removeProjectScript(config.id, targetProject);
       } else {
         await updateProjectScript(config.id, targetProject, {
           variableValues: normalizedValues,
@@ -3677,7 +3654,7 @@ function App({ adminAuthRequired = true }: AppProps) {
                             loading={selectedScriptProjectStatusesQuery.isLoading}
                             error={scriptRolloutLoadError}
                             pendingActionKey={scriptActionKey}
-                            onToggleProject={(status) => void handleToggleScriptProjectStatus(status)}
+                            onSetProjectEnabled={handleSetScriptProjectEnabled}
                             onConfigureProject={handleOpenScriptVariableValuesFromStatus}
                             onChangeInjectPosition={(status, position) =>
                               void handleUpdateScriptProjectPosition(status, position)
