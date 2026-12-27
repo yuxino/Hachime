@@ -43,7 +43,7 @@ The check covers common local references in the entry file and shows up to five 
 
 ### Preview just this build
 
-One-off previews are available from v0.2.6, including for the first build. Use the console and CLI from the [same release](https://github.com/yuxino/Hachime/releases/tag/v0.2.9) as the gateway. A new CLI stops before uploading if the gateway lacks preview support.
+One-off previews are available from v0.2.6, including for the first build. Use the console and CLI from the [same release](https://github.com/yuxino/Hachime/releases) as the gateway. A new CLI stops before uploading if the gateway lacks preview support.
 
 1. Select **Preview only this time** and **Create preview**, or run `hachime deploy dist --project demo-site --preview`. Projects that already stage every build use **Upload candidate**.
 2. Choose **Preview this version** on the result screen. Administrators can use the adjacent share button to create or revoke a [24-hour link](previews.md). The CLI prints an identifier and URL. The URL alone grants no access.
@@ -272,7 +272,7 @@ This is only the interaction contract. Production pages should add their own sty
 
 ## Shared scripts
 
-Create a script on the console's **Scripts** page. It starts disabled. Choose the projects that should use it and optionally override the injection position and parameter values.
+Create a script on the console's **Scripts** page. It starts disabled. In v0.2.10, [Project scope](scripts.md#set-the-scope) shows whether each project or environment follows the shared default or has its own switch. Open **Parameters** on a row to load values for that target only.
 
 - Positions are `head-start`, `head-end`, `body-start` and `body-end`. The default is the end of `head`.
 - Script content can reference `{{variable}}` placeholders. Each project supplies its own values. Variable names contain letters, digits and underscores and cannot start with a digit.
