@@ -185,6 +185,12 @@ Projects use `history` routing by default for single-page apps using the History
 
 These options live in a project's runtime settings and take effect immediately without uploading a new release. Configure them in the console. The entry fallback skips paths that are clearly asset requests.
 
+### WebM video and audio
+
+Use `.webm` for video (`video/webm`) and `.weba` for audio only (`audio/webm`). The CLI and local storage use the extension without inspecting tracks. Browser uploads and object storage retain explicit media types such as `audio/webm`.
+
+Previews and live sites keep their usual access checks. The gateway serves a single byte range with `206` and returns `416` for an unsatisfiable range. Object storage must support Range on the original bytes. If it ignores Range or compresses the object, the browser receives the full file.
+
 ## Domains and HTTPS
 
 For local setup on the default port with a blank root domain, test a published project from the gateway machine.

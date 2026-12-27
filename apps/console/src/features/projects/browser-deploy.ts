@@ -39,7 +39,11 @@ function contentType(path: string, file: File) {
   if (/\.css$/i.test(path)) return 'text/css';
   if (/\.html?$/i.test(path)) return 'text/html; charset=utf-8';
   if (/\.wasm$/i.test(path)) return 'application/wasm';
-  if (/\.avif$/i.test(path) && (!file.type || /^(?:application|binary)\/octet-stream(?:\s*;|$)/i.test(file.type))) return 'image/avif';
+  if (!file.type || /^(?:application|binary)\/octet-stream(?:\s*;|$)/i.test(file.type)) {
+    if (/\.avif$/i.test(path)) return 'image/avif';
+    if (/\.webm$/i.test(path)) return 'video/webm';
+    if (/\.weba$/i.test(path)) return 'audio/webm';
+  }
   return file.type || 'application/octet-stream';
 }
 

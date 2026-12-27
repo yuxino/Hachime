@@ -27,6 +27,9 @@ it.each([
       { path: 'images/lake.AVIF', contentType: 'application/octet-stream', cacheControl: 'no-cache' },
       { path: 'images/movie.avif', contentType: 'image/avif-sequence' },
       { path: 'images/lake.avif.bin' },
+      { path: 'media/demo.WEBM' },
+      { path: 'media/track.WEBA', contentType: 'binary/octet-stream' },
+      { path: 'media/mic.webm', contentType: 'audio/webm; codecs=opus' },
     ],
   });
   const url = new URL(urls[0].url);
@@ -40,6 +43,9 @@ it.each([
     { 'Content-Type': 'image/avif', 'Cache-Control': 'no-cache' },
     { 'Content-Type': 'image/avif-sequence' },
     { 'Content-Type': 'application/octet-stream' },
+    { 'Content-Type': 'video/webm' },
+    { 'Content-Type': 'audio/webm' },
+    { 'Content-Type': 'audio/webm; codecs=opus' },
   ]);
   // Only the uploader has the bytes. A computed checksum at this point describes an empty file.
   expect(url.searchParams.has('x-amz-checksum-crc32')).toBe(false);
