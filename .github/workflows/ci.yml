@@ -10,9 +10,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       mysql:
         image: ${{ matrix.package == 'apps/server' && 'mysql:8.0' || '' }}
@@ -70,6 +75,7 @@ jobs:
 
   smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -89,12 +95,13 @@ jobs:
 
   docker:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Build local image and check both Compose profiles
+      - name: Check both Compose profiles
         env:
           MOFU_MYSQL_PASSWORD: ci-only-hachime
           MOFU_MYSQL_ROOT_PASSWORD: ci-only-root
@@ -107,7 +114,18 @@ jobs:
               exit 1
             fi
           done
-          docker build -t hachime:ci .
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build local image using shared layers
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          tags: hachime:ci
+          load: true
+          push: false
+          cache-from: type=gha,scope=hachime-ci
+          # Only main writes the shared cache; PRs can reuse it without duplicating it.
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,scope=hachime-ci,mode=max,ignore-error=true' || '' }}
       - name: Verify first boot, SQLite initialization and restart
         timeout-minutes: 3
         run: |
