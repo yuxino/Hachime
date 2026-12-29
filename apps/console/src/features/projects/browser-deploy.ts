@@ -9,7 +9,7 @@ type Upload = { path: string; file: File };
 type SignedFile = { path: string; url: string; headers: Record<string, string> };
 type Batch = { buildId: number; urls: SignedFile[] };
 
-export type UploadFolder = { name: string; files: Upload[]; bytes: number; skipped: number };
+export type UploadFolder = { name: string; indexFile: string; files: Upload[]; bytes: number; skipped: number };
 
 export function prepareFolder(input: File[], indexFile = 'index.html', local = false): UploadFolder {
   const files: Upload[] = [];
@@ -31,7 +31,7 @@ export function prepareFolder(input: File[], indexFile = 'index.html', local = f
   }
   if (!seen.has(indexFile)) throw new Error('缺少入口 ' + indexFile + '，请选择构建后的输出目录。');
   if (files.length > 50000) throw new Error('文件超过 50,000 个，请检查是否选中了源码目录。');
-  return { name, files, bytes, skipped: input.length - files.length };
+  return { name, indexFile, files, bytes, skipped: input.length - files.length };
 }
 
 function contentType(path: string, file: File) {
@@ -136,6 +136,9 @@ export async function deployFolder(
   tag = '', previewOnly = false,
 ) {
   if (tag && !isVersionTag(tag)) throw new Error('请检查版本标签。');
+  // Keep the selection available for review, but guard direct calls before reservation.
+  const entry = folder.files.find(item => item.path === folder.indexFile);
+  if (entry?.file.size === 0) throw new Error(`${folder.indexFile} 是空文件，请重新构建并更换目录。`);
   const buildInfo = { deploySource: 'console', manifestRequired: true, artifactDir: folder.name || '.', fileCount: folder.files.length };
   // Keep labels and local folder names in the authenticated release record.
   const reserved = await reserve(project, folder, token, tag ? { ...buildInfo, tag } : buildInfo, previewOnly);

@@ -84,6 +84,41 @@ it.each([undefined, 'abcdef1234567890abcdef12'])('uses only the public identity 
   expect(JSON.parse(String(requests.mock.calls[0][1].body)).buildInfo).toMatchObject({ artifactDir: 'dist', tag: 'Dawn', manifestRequired: true });
 });
 
+it('waits for pending PUTs before failure cleanup and skips the next group', async () => {
+  const { requests, events } = service('failure');
+  const handle = requests.getMockImplementation()!;
+  const staged = new Set<string>();
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  let failed!: () => void;
+  const rejected = new Promise<void>(resolve => { failed = resolve; });
+  requests.mockImplementation(async (url, init) => {
+    const response = await handle(url, init);
+    if (url.endsWith('/fail')) staged.clear();
+    if (init.method === 'PUT') {
+      if (!response.ok) failed();
+      else {
+        if (url.endsWith('/index.html')) await gate;
+        staged.add(url);
+      }
+    }
+    return response;
+  });
+  const files = prepareFolder(['index.html', 'bad.js', 'a.css', 'b.css', 'later.txt'].map(p => input(p)));
+  const result = expect(deployFolder('demo', files, 'key', vi.fn())).rejects.toThrow('bad.js');
+  await rejected;
+  // Let the failed request propagate while index.html remains blocked.
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const earlyCleanup = events.includes('fail');
+  resume();
+  await result;
+  expect(earlyCleanup).toBe(false);
+  expect(events.filter(e => e === 'fail')).toHaveLength(1);
+  expect(events).not.toContain('https://storage.test/later.txt');
+  expect(events).not.toContain('finalize');
+  expect(staged.size).toBe(0);
+});
+
 it('reports an incomplete upload without making it current', async () => {
   const { events } = service('failure');
   await expect(deployFolder('demo', folder(), 'key', vi.fn())).rejects.toThrow('assets/main.js');
@@ -220,4 +255,28 @@ it('sends the AVIF type when a browser omits it or provides a generic binary typ
   expect(type('still.avif')).toBe('image/avif');
   expect(type('movie.avif')).toBe('image/avif-sequence');
   expect(type('clip.avif.part')).toBe('application/octet-stream');
+});
+
+it.each([
+  ['index.html', false],
+  ['app/home.html', true],
+] as const)('rejects an empty %s before any request', async (entry, local) => {
+  const { requests } = service();
+  const files = prepareFolder([
+    input('app.js'), input(entry, ''),
+  ], entry, local);
+  expect(files.indexFile).toBe(entry);
+  await expect(deployFolder('demo', files, 'key', vi.fn())).rejects.toThrow(
+    entry + ' 是空文件，请重新构建并更换目录。',
+  );
+  expect(requests).not.toHaveBeenCalled();
+});
+
+it('uploads a zero-byte asset alongside a nonempty custom entry', async () => {
+  const { requests, events } = service();
+  const files = prepareFolder([input('app/home.html'), input('empty.txt', '')], 'app/home.html');
+  await deployFolder('demo', files, 'key', vi.fn());
+  const asset = requests.mock.calls.find(([url]) => url.endsWith('/empty.txt'));
+  expect(asset?.[1]).toMatchObject({ method: 'PUT', body: { size: 0 } });
+  expect(events.at(-1)).toBe('finalize');
 });
