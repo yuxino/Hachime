@@ -63,7 +63,23 @@ describe('isolated analytics migration workflow', () => {
     expect(workflow).toContain("if: inputs.mode == 'apply'");
     expect(workflow).toContain('persist-credentials: false');
     for (const value of [workflow, deployment]) expect(value).toMatch(/concurrency:\n  group: mofu-api-production\n(?:.*\n)*?  cancel-in-progress: false/);
-    expect(ci).toContain('image: mysql:8.0');
+    // CI uses two-space block mappings. Inspect direct keys, never text embedded in a name or script.
+    const fields = (block: string) => {
+      const values: Record<string, string> = Object.create(null);
+      for (const entry of block.trimEnd().split(/\n(?=\S)/)) {
+        const key = /^[\w-]+(?=:)/.exec(entry)?.[0];
+        if (!key || key in values) throw new Error('Expected unique CI workflow keys');
+        const value = entry.slice(key.length + 1);
+        values[key] = value.startsWith('\n') ? value.slice(1).replace(/^  /gm, '') : value.trim();
+      }
+      return values;
+    };
+    const checks = fields(fields(fields(ci).jobs).checks);
+    expect(checks.if).toBeUndefined();
+    const services = fields(checks.services);
+    expect(Object.keys(services)).toEqual(['mysql']);
+    expect(fields(services.mysql).image).toBe("${{ matrix.package == 'apps/server' && 'mysql:8.0' || '' }}");
+    expect(fields(fields(checks.strategy).matrix)).toEqual({ package: '[apps/server, apps/console, packages/cli]' });
     expect(ci).toContain("MOFU_ANALYTICS_TEST_DATABASE: '1'");
     expect(workflow).not.toMatch(/\bpm2\b|\bsystemctl\b|\bGRANT\b|MOFU_ADMIN_TOKEN|MOFU_RELEASE_TOKEN/);
     expect(remote).not.toContain('${{');
