@@ -25,6 +25,7 @@ export function prepareFolder(input: File[], indexFile = 'index.html', local = f
     }
     if (path === 'meta.json') throw new Error('Hachime 需要生成 meta.json，请先为根目录中的同名文件改名。');
     if (local && file.size > 50 * 1024 * 1024) throw new Error(path + ' 超过本地存储单文件 50 MB 的上传限制。');
+    if (path === indexFile && file.size === 0) throw new Error(`入口文件 ${indexFile} 为空，请检查构建结果。`);
     seen.add(path);
     bytes += file.size;
     files.push({ path, file });

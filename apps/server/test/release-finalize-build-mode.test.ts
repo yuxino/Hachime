@@ -1,4 +1,10 @@
 import 'reflect-metadata';
+import { cloudUploadPrefix, DEFAULT_PRESIGN_EXPIRES_SECONDS } from '../src/services/oss-upload.service';
+import { storageDriverService } from '../src/services/storage-driver.service';
+
+vi.mock('../src/services/storage-driver.service', () => ({
+  storageDriverService: { removeStagedRelease: vi.fn() },
+}));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BuildRelease } from '../src/entities/build-release.entity';
 
@@ -161,6 +167,52 @@ describe('release failure transaction cleanup', () => {
     expect(repository.findOne).toHaveBeenCalledExactlyOnceWith({ where: { id: release.id }, select: { project: true } });
     expect(repository.save).not.toHaveBeenCalled();
     expect(release.status).toBe('pending');
+  });
+
+  it('distinguishes a late temporary write from an explicit failure retry', async () => {
+    vi.useFakeTimers();
+    try {
+      const previewId = 'a'.repeat(24);
+      const release = { ...buildRelease('stage'), previewId, buildInfo: { stagedUpload: true } };
+      const { repository } = installFinalizeHarness(release);
+      const service = new ReleaseService();
+      const key = cloudUploadPrefix(previewId) + 'index.html';
+      const other = cloudUploadPrefix('b'.repeat(24)) + 'index.html';
+      const published = release.ossPrefix + 'index.html';
+      const objects = new Set([key, other, published]);
+      const cleanup = vi.mocked(storageDriverService.removeStagedRelease);
+      cleanup.mockImplementation(async id => Number(objects.delete(cloudUploadPrefix(id) + 'index.html')));
+      const fail = (failureReason: string) => service.failBuild(release.id, { failureReason });
+      // A request was accepted before the client lost its connection.
+      let complete!: () => void;
+      const inFlight = new Promise<void>(resolve => { complete = resolve; }).then(() => objects.add(key));
+      await fail('disconnected');
+      expect(release.status).toBe('failed');
+      expect(cleanup).toHaveBeenCalledExactlyOnceWith(previewId);
+      expect(objects).toEqual(new Set([other, published]));
+      const decision = JSON.stringify(release);
+      await vi.advanceTimersByTimeAsync((DEFAULT_PRESIGN_EXPIRES_SECONDS + 1) * 1000);
+      // The mock provider has not yet committed the object. No release
+      // field distinguishes this state from a completed, idle session.
+      expect(JSON.stringify(release)).toBe(decision);
+      complete();
+      await inFlight;
+      expect(objects.has(key)).toBe(true);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect(JSON.stringify(release)).toBe(decision);
+      const residualBeforeRetry = objects.has(key);
+      await fail('retry');
+      await fail('duplicate retry');
+      expect(cleanup.mock.calls).toEqual([[previewId], [previewId], [previewId]]);
+      expect(objects).toEqual(new Set([other, published]));
+      expect(repository.save).toHaveBeenCalledOnce();
+      expect(release.failureReason).toBe('disconnected');
+      // Diagnostic only. A day is an observation window, not a deletion policy.
+      expect(residualBeforeRetry, 'late object present before explicit retry').toBe(true);
+    } finally {
+      vi.mocked(storageDriverService.removeStagedRelease).mockReset();
+      vi.useRealTimers();
+    }
   });
 
   it('commits a pending failure once and preserves its original reason on a retry', async () => {
