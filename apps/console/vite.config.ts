@@ -4,6 +4,8 @@ import react from '@vitejs/plugin-react'
 import { fileURLToPath } from 'node:url'
 
 const buildPublicBaseUrl = process.env.BUILD_PUBLIC_BASE_URL?.trim()
+// Keep Vite 7's browser baseline for both JavaScript and CSS.
+const browserTargets = ['chrome107', 'edge107', 'firefox104', 'safari16']
 const patchedDomPurifyPath = fileURLToPath(import.meta.resolve('dompurify')).replaceAll('\\', '/')
 
 // https://vite.dev/config/
@@ -32,7 +34,26 @@ export default defineConfig({
     alias: [{ find: /^\.\/dompurify\/dompurify\.js$/, replacement: patchedDomPurifyPath }],
   },
   build: {
-    // Monaco is intentionally lazy-loaded and dominates the optional editor bundle.
+    target: browserTargets,
+    cssTarget: browserTargets,
+    rolldownOptions: {
+      output: {
+        // Preserve side-effect order across the split editor modules.
+        strictExecutionOrder: true,
+        codeSplitting: {
+          groups: [
+            { name: 'react', test: /node_modules\/react-dom\// },
+            {
+              name: 'monaco',
+              test: /node_modules\/monaco-editor\//,
+              // Rolldown measures before minification. Keep shared helpers out of lazy chunks.
+              maxSize: 1_250_000,
+              includeDependenciesRecursively: false,
+            },
+          ],
+        },
+      },
+    },
     // Skip repeated gzip calculations during normal builds; release artifacts are unchanged.
     reportCompressedSize: false,
   },
