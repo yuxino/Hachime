@@ -269,7 +269,6 @@
   "文件路径无效或重复，请检查 ": "Invalid or duplicate file path. Check ",
   "Hachime 需要生成 meta.json，请先为根目录中的同名文件改名。": "Hachime creates meta.json. Rename the existing file in the root folder first.",
   " 超过本地存储单文件 50 MB 的上传限制。": " exceeds the 50 MB per-file limit for local storage.",
-  "入口文件 {0} 为空，请检查构建结果。": "The entry file {0} is empty. Check the build output.",
   "缺少入口 ": "Missing entry file ",
   "，请选择构建后的输出目录。": ". Choose the output folder created by your build.",
   "文件超过 50,000 个，请检查是否选中了源码目录。": "More than 50,000 files. Check that you selected the build output.",

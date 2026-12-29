@@ -262,10 +262,13 @@ it.each([
   ['app/home.html', true],
 ] as const)('rejects an empty %s before any request', async (entry, local) => {
   const { requests } = service();
-  const publish = async () => deployFolder('demo', prepareFolder([
+  const files = prepareFolder([
     input('app.js'), input(entry, ''),
-  ], entry, local), 'key', vi.fn());
-  await expect(publish()).rejects.toThrow(entry + ' 为空');
+  ], entry, local);
+  expect(files.indexFile).toBe(entry);
+  await expect(deployFolder('demo', files, 'key', vi.fn())).rejects.toThrow(
+    entry + ' 是空文件，请重新构建并更换目录。',
+  );
   expect(requests).not.toHaveBeenCalled();
 });
 
