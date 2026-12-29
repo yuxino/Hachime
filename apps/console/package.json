@@ -56,10 +56,5 @@
     "dompurify": "$dompurify"
   },
   "license": "MIT",
-  "packageManager": "pnpm@10.33.2",
-  "pnpm": {
-    "overrides": {
-      "monaco-editor>dompurify": "$dompurify"
-    }
-  }
+  "packageManager": "pnpm@12.31.0"
 }
