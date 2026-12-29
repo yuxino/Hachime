@@ -47,5 +47,13 @@
   "homepage": "https://hachime.yuxino.cn",
   "bugs": {
     "url": "https://github.com/yuxino/Hachime/issues"
+  },
+  "packageManager": "pnpm@10.33.2",
+  "pnpm": {
+    "overrides": {
+      "tsup>esbuild": "^0.28.2",
+      "tsx>esbuild": "^0.28.2",
+      "vite>esbuild": "^0.28.2"
+    }
   }
 }

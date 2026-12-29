@@ -3811,19 +3811,20 @@ function App({ adminAuthRequired = true }: AppProps) {
                     disabled={scriptActionKey?.startsWith('variables-')}
                     name={`script-variable-value-${variable.key}`}
                     value={scriptVariableValuesDraft.values[variable.key] || ''}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const value = event.currentTarget.value;
                       setScriptVariableValuesDraft((current) =>
                         current
                           ? {
                               ...current,
                               values: {
                                 ...current.values,
-                                [variable.key]: event.target.value,
+                                [variable.key]: value,
                               },
                             }
                           : current,
-                      )
-                    }
+                      );
+                    }}
                     className="mofu-input"
                     placeholder={`填写 ${variable.label}`}
                   />

@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useLayoutEffect } from 'react';
+import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
@@ -215,6 +217,38 @@ describe('script mutation ownership', () => {
     expect(requests[0].init.method).toBe('PUT');
     expect(JSON.parse(String(requests[0].init.body))).toEqual(field === 'variables'
       ? { variableValues: {} } : { customInjectPosition: null });
+    await settle(requests[0]);
+  });
+
+  it('saves cleared parameters when the input event arrives during a React commit', async () => {
+    const { requests } = mount(undefined, [1], {
+      status: { defaultEnabled: true, localVariableKeys: [], hasVariableValues: false },
+      config: { defaultEnabled: true, customInjectPosition: null },
+    });
+    const row = within(await screen.findByRole('article'));
+    fireEvent.click(row.getByRole('button', { name: '参数' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '脚本参数' }));
+    const input = dialog.getByRole('textbox', { name: '站点 ID' });
+    expect(input).toHaveProperty('value', 'saved');
+
+    // Delay the state update past controlled input restoration without changing the saved value.
+    function ClearDuringCommit() {
+      useLayoutEffect(() => {
+        input.dispatchEvent(createEvent.change(input, { target: { value: '' } }));
+      }, []);
+      return null;
+    }
+    const root = createRoot(document.createElement('div'));
+    try {
+      await act(async () => { root.render(<ClearDuringCommit />); });
+    } finally {
+      await act(async () => { root.unmount(); });
+    }
+
+    fireEvent.click(dialog.getByRole('button', { name: '保存' }));
+    expect(requests).toHaveLength(1);
+    expect(requests[0].init.method).toBe('PUT');
+    expect(JSON.parse(String(requests[0].init.body))).toEqual({ variableValues: {} });
     await settle(requests[0]);
   });
 
