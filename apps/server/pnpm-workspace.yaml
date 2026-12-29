@@ -1,0 +1,11 @@
+packages:
+  - '.'
+
+allowBuilds:
+  'better-sqlite3@12.11.1': true
+  'esbuild@0.28.2': true
+
+# Exported Express declarations refer to both types by package name.
+publicHoistPattern:
+  - '@types/express-serve-static-core'
+  - '@types/qs'

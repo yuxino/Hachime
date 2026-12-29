@@ -1,6 +1,7 @@
 {
   "name": "@hachime/server",
   "version": "1.0.0",
+  "packageManager": "pnpm@12.31.0",
   "description": "Hachime gateway and control plane",
   "main": "dist/app.js",
   "scripts": {
