@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mysql:
-        image: mysql:8.0
+        image: ${{ matrix.package == 'apps/server' && 'mysql:8.0' || '' }}
         env:
           MYSQL_ROOT_PASSWORD: ci-only-disposable-password
           MYSQL_DATABASE: mofu_analytics_test
