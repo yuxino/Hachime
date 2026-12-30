@@ -632,6 +632,7 @@ describe('release API contract', () => {
           project: 'mofu',
           version: 1,
           status: 'active',
+          isCurrent: true,
         },
       }), {
         status: 200,
