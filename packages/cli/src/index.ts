@@ -1446,6 +1446,14 @@ async function reserveBuild(
   return build;
 }
 
+// Accept canonical decimal strings without coercing receipt fields.
+function matchesPositiveInteger(value: unknown, expected: string | number) {
+  const n = Number(expected);
+  return Number.isSafeInteger(n) && n > 0 &&
+    (expected === n || expected === String(n)) &&
+    (value === n || value === String(n));
+}
+
 class ArtifactMismatchError extends Error {}
 
 async function finalizeBuild(runtime: Runtime, reserved: ReservedBuild, payload: object) {
@@ -1455,11 +1463,12 @@ async function finalizeBuild(runtime: Runtime, reserved: ReservedBuild, payload:
       body: JSON.stringify(payload),
     });
     const result = response.data as ReservedBuild | null;
-    if (!result || String(result.id) !== String(reserved.id) || result.project !== runtime.project ||
-        Number(result.version) !== Number(reserved.version) ||
+    if (!result || result.project !== runtime.project ||
+        !matchesPositiveInteger(result.id, reserved.id) ||
+        !matchesPositiveInteger(result.version, reserved.version) ||
         (isPreviewId(reserved.previewId) && result.previewId !== reserved.previewId) ||
-        !(result.status === 'active' && result.isCurrent !== false ||
-          result.status === 'uploaded' && result.isCurrent !== true)) {
+        !(result.status === 'active' && result.isCurrent === true ||
+          result.status === 'uploaded' && result.isCurrent === false)) {
       throw new Error('服务端未返回对应版本的有效发布状态。');
     }
     return result;

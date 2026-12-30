@@ -112,22 +112,36 @@ it('does not publish when a project configuration cannot be parsed', async () =>
   expect(request).not.toHaveBeenCalled();
 });
 
-it('preserves a pending confirmation until the original build identity and final state are verified', async () => {
+it.each(['active', 'uploaded'])('preserves a pending confirmation until the %s receipt is verified', async status => {
+  // Version 1 exposes booleans and arrays that Number() would otherwise accept.
+  const receipt = { ...live, version: 1, status, isCurrent: status === 'active' };
   const state = {
     apiBaseUrl: base, project: 'demo', phase: 'finalize-attempted',
-    reservedBuild: { ...live, status: 'pending', isCurrent: false },
+    reservedBuild: { ...receipt, status: 'pending', isCurrent: false },
     buildInfo: { project: 'demo' }, finalizePayload: { buildInfo: { fileCount: 1 } },
   };
-  await writeFile(statePath, JSON.stringify(state));
-  for (const bad of [null, { ...live, id: 41 }, { ...live, version: 1 }, { ...live, project: 'other' }, { ...live, status: 'failed' }]) {
+  const saved = JSON.stringify(state);
+  await writeFile(statePath, saved);
+  const retry = () => runReleaseWorkflow(['deploy', 'dist', '--project', 'demo']);
+  const invalid = [
+    null, { ...receipt, project: 'other' }, { ...receipt, status: 'failed' },
+    ...[undefined, 41, [42]].map(id => ({ ...receipt, id })),
+    ...[undefined, 2, [1], true, '01', '1e0'].map(version => ({ ...receipt, version })),
+    ...[undefined, null, 0, 1, 'false', 'true', !receipt.isCurrent].map(isCurrent => ({ ...receipt, isCurrent })),
+  ];
+  for (const bad of invalid) {
     request.mockResolvedValueOnce(result(bad));
-    await expect(runReleaseWorkflow(['deploy', 'dist', '--project', 'demo'])).rejects.toThrow('.release-build.json');
-    expect(JSON.parse(await readFile(statePath, 'utf8'))).toEqual(state);
+    await expect(retry()).rejects.toThrow('.release-build.json');
+    expect(await readFile(statePath, 'utf8')).toBe(saved);
   }
-  request.mockResolvedValueOnce(result(live));
-  await runReleaseWorkflow(['deploy', 'dist', '--project', 'demo']);
+  request.mockResolvedValueOnce(result({ ...receipt, id: '42', version: '1' }));
+  await retry();
   await expect(readFile(statePath)).rejects.toMatchObject({ code: 'ENOENT' });
-  expect(request.mock.calls.every(([url]) => url === base + '/releases/builds/42/finalize')).toBe(true);
+  expect(request).toHaveBeenCalledTimes(invalid.length + 1);
+  for (const [url, init] of request.mock.calls) {
+    expect(url).toBe(base + '/releases/builds/42/finalize');
+    expect(JSON.parse(String(init?.body))).toEqual(state.finalizePayload);
+  }
 });
 
 it('keeps damaged recovery metadata visible instead of opening another build', async () => {
