@@ -245,6 +245,44 @@ describe('first deploy', () => {
     expect(screen.queryByRole('link')).toBeNull();
   });
 
+  it.each(['uploading', 'unconfirmed'])('ignores a late directory change while %s', async phase => {
+    let interrupt!: (reason: Error) => void;
+    vi.mocked(deployFolder).mockImplementationOnce(() => new Promise((_, reject) => { interrupt = reject; }));
+    vi.mocked(confirmRelease).mockResolvedValueOnce(build);
+    const onClose = vi.fn();
+    render(<PublishDialog projects={[]} local onRefresh={vi.fn()} onOpen={vi.fn()} onClose={onClose} />);
+    await fill();
+    const canLeave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(canLeave()).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '上传并发布' }));
+    expect(canLeave()).toBe(false);
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(onClose).not.toHaveBeenCalled();
+    if (phase === 'uploading') chooseFrom('late', 'index.html');
+    interrupt(new UnconfirmedRelease(14, 5, '', identity));
+    const retry = await screen.findByRole('button', { name: '重新确认版本' });
+    expect(canLeave()).toBe(false);
+    if (phase === 'unconfirmed') chooseFrom('invalid', 'no-entry.js');
+    expect(retry).toHaveProperty('disabled', false);
+    fireEvent.click(retry);
+    await screen.findByRole('link', { name: /打开站点/ });
+    expect(confirmRelease).toHaveBeenCalledExactlyOnceWith(14, 5, 'release-fixture', 2, expect.objectContaining(identity));
+    expect(deployFolder).toHaveBeenCalledTimes(1);
+    expect(canLeave()).toBe(true);
+  });
+
+  it('removes the unload warning when the dialog unmounts during confirmation recovery', async () => {
+    vi.mocked(deployFolder).mockRejectedValueOnce(new UnconfirmedRelease(14, 5, '', identity));
+    const view = render(<PublishDialog projects={[]} local onRefresh={vi.fn()} onOpen={vi.fn()} onClose={vi.fn()} />);
+    await fill();
+    fireEvent.click(screen.getByRole('button', { name: '上传并发布' }));
+    await screen.findByRole('button', { name: '重新确认版本' });
+    const canLeave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(canLeave()).toBe(false);
+    view.unmount();
+    expect(canLeave()).toBe(true);
+  });
+
   it('keeps the reservation after an interrupted confirmation without sending the files twice', async () => {
     vi.mocked(deployFolder).mockRejectedValueOnce(new UnconfirmedRelease(14, 5, '', identity));
     vi.mocked(confirmRelease).mockResolvedValueOnce(build);

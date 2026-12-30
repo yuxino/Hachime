@@ -42,7 +42,7 @@ function service(mode?: 'failure' | 'lost', previewId?: string) {
       mode = undefined;
       throw new TypeError('network');
     }
-    return ok({ id: 17, version: 3, status: 'active', previewId });
+    return ok({ id: 17, version: 3, project: 'demo', status: 'active', isCurrent: true, previewId });
   });
   vi.stubGlobal('fetch', requests);
   return { events, requests };
@@ -141,6 +141,31 @@ it('keeps the public release identity when finalization needs to be confirmed ag
   await expect(deployFolder('demo', folder(), 'key', vi.fn(), 'v4.2.0')).rejects.toMatchObject({
     buildId: 17, version: 3, versionLabel: 'v4.2.0', previewId, message: expect.stringContaining('v4.2.0'),
   });
+});
+
+it.each(['active', 'uploaded'].flatMap(status =>
+  [undefined, null, 0, 1, 'false', 'true', status !== 'active'].map(isCurrent => ({ status, isCurrent })),
+))('keeps $status with isCurrent=$isCurrent unconfirmed and retries only finalize', async ({ status, isCurrent }) => {
+  const previewId = 'abcdef1234567890abcdef12';
+  const { requests, events } = service(undefined, previewId);
+  const handle = requests.getMockImplementation()!;
+  let attempts = 0;
+  requests.mockImplementation(async (url, init) => {
+    const response = await handle(url, init);
+    if (!url.endsWith('/finalize')) return response;
+    attempts++;
+    const current = attempts === 1 ? isCurrent : status === 'active';
+    return ok({ id: 17, version: 3, project: 'demo', previewId, status, isCurrent: current });
+  });
+  const pending = await deployFolder('demo', folder(), 'key', vi.fn(), 'Dawn').catch((error: unknown) => error);
+  if (!(pending instanceof UnconfirmedRelease)) throw new Error('Expected an unconfirmed release');
+  expect(pending).toMatchObject({ buildId: 17, version: 3, previewId, versionLabel: 'Dawn' });
+  const before = events.length;
+  await expect(confirmRelease(pending.buildId, pending.version, 'key', 3, pending))
+    .resolves.toMatchObject({ id: 17, version: 3, previewId, status, isCurrent: status === 'active' });
+  expect(events.slice(before)).toEqual(['finalize']);
+  expect(events.filter(action => action === 'reserve')).toHaveLength(1);
+  expect(events).not.toContain('fail');
 });
 
 it('confirms the same version after losing the finalize response', async () => {

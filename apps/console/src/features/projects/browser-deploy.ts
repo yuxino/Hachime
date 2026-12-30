@@ -75,27 +75,35 @@ async function releaseRequest<T>(path: string, token: string, body: object): Pro
   return json.data;
 }
 
+// Keep the original reservation binding across every confirmation attempt.
+type ConfirmationIdentity = ReleaseIdentity & { project?: string };
+
 export class UnconfirmedRelease extends Error {
+  readonly project?: string;
   readonly buildId: number;
   readonly version: number;
   readonly previewId?: string | null;
   readonly versionLabel?: string | null;
-  constructor(buildId: number, version: number, reason = '', identity: ReleaseIdentity = {}) {
+  constructor(buildId: number, version: number, reason = '', identity: ConfirmationIdentity = {}) {
     super(reason + '暂时无法确认 ' + releaseLabel({ ...identity, version }) + ' 的结果。请重新确认，避免重复发布。');
     this.buildId = buildId;
     this.version = version;
+    this.project = identity.project;
     this.previewId = identity.previewId;
     this.versionLabel = identity.versionLabel;
   }
 }
 
-export async function confirmRelease(id: number, version: number, token: string, fileCount: number, identity: ReleaseIdentity = {}) {
+export async function confirmRelease(id: number, version: number, token: string, fileCount: number, identity: ConfirmationIdentity = {}) {
   try {
     const result = await releaseRequest<ReleaseBuild>(id + '/finalize', token, {
       buildInfo: { fileCount, deploySource: 'console', manifestRequired: true },
     });
-    if (result?.id === id && result.version === version && (!identity.previewId || identity.previewId === result.previewId) &&
-      ['active', 'uploaded'].includes(result.status)) return result;
+    if (result?.id === id && result.version === version &&
+      (identity.project === undefined || result.project === identity.project) &&
+      (!identity.previewId || identity.previewId === result.previewId) &&
+      ((result.status === 'active' && result.isCurrent === true) ||
+       (result.status === 'uploaded' && result.isCurrent === false))) return result;
   } catch (error) {
     if (error instanceof ArtifactMismatch) throw error;
     // Never start a new upload if finalize may already have committed.
@@ -143,7 +151,7 @@ export async function deployFolder(
   // Keep labels and local folder names in the authenticated release record.
   const reserved = await reserve(project, folder, token, tag ? { ...buildInfo, tag } : buildInfo, previewOnly);
   const { id, version, previewId } = reserved;
-  const identity = { previewId, versionLabel: reserved.versionLabel || tag };
+  const identity = { project, previewId, versionLabel: reserved.versionLabel || tag };
   let done = 0;
   try {
     const meta = {
