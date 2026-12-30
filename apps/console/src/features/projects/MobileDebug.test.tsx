@@ -52,18 +52,21 @@ describe('mobile debugging', () => {
   });
 
   it('issues only on request, draws locally, retires the code on redemption and revokes only debugging', async () => {
+    vi.useFakeTimers();
     const expiresAt = expires();
+    let resolveStatus!: (response: Response) => void;
     fetchMock.mockResolvedValueOnce(inactive()).mockResolvedValueOnce(ok({ url, expiresAt }))
-      .mockResolvedValueOnce(ok({ state: 'connected', expiresAt })).mockResolvedValueOnce(ok({ revoked: true }));
+      .mockReturnValueOnce(new Promise(resolve => { resolveStatus = resolve; }))
+      .mockResolvedValueOnce(ok({ revoked: true }));
     render(<StrictMode>{view()}</StrictMode>);
     expect(fetchMock).not.toHaveBeenCalled();
-    fireEvent.click(button('手机调试'));
-    await screen.findByText('生成调试码');
+    await act(async () => { fireEvent.click(button('手机调试')); });
+    expect(screen.getByText('生成调试码')).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(body(0)).toEqual({ ...target, status: true });
     expect(qr()).toBeNull();
-    fireEvent.click(button('生成调试码'));
-    await screen.findByText(/等待扫码/);
+    await act(async () => { fireEvent.click(button('生成调试码')); });
+    expect(screen.getByText(/等待扫码/)).toBeTruthy();
     expect(qr()?.tagName).toBe('svg');
     expect(qr()?.querySelectorAll('path')).toHaveLength(2);
     expect(document.querySelector('img, image, a, input')).toBeNull();
@@ -71,14 +74,22 @@ describe('mobile debugging', () => {
     expect(document.body.innerHTML).not.toContain(admin);
     expect(body(1)).toEqual(target);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // The visibility change must trigger the status read without a polling tick.
     fireEvent(document, new Event('visibilitychange'));
-    await screen.findByText(/已授权/);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(body(2)).toEqual({ ...target, status: true });
+    expect(screen.getByText(/等待扫码/)).toBeTruthy();
+    expect(qr()).toBeTruthy();
+    await act(async () => { resolveStatus(ok({ state: 'connected', expiresAt })); });
+    expect(screen.getByText(/已授权/)).toBeTruthy();
     expect(qr()).toBeNull();
     expect(screen.queryByText('在本机打开')).toBeNull();
-    expect(body(2)).toEqual({ ...target, status: true });
-    fireEvent.click(button('撤销调试'));
-    await screen.findByText('调试已结束。');
+
+    await act(async () => { fireEvent.click(button('撤销调试')); });
+    expect(screen.getByText('调试已结束。')).toBeTruthy();
     expect(screen.queryByText(/启动日志/)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(body(3)).toEqual(target);
     for (const [index, [path, init]] of fetchMock.mock.calls.entries()) {
       expect(path).toBe('/api/v1/admin/previews/debug');
