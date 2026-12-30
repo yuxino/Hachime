@@ -20,13 +20,17 @@ type Options = {
   projects: readonly ProjectOverview[];
   local: boolean;
   onClose: () => void;
-  onRefresh: (project: string) => void;
+  onRefresh: (project: string, isCurrent?: () => boolean) => void;
   onOpen: (project: string, version?: number, previewId?: string) => void;
   onBootstrap?: () => void;
   onDispatch?: () => void;
 };
 
-export function PublishDialog({ project, projects, local, onClose, onRefresh, onOpen, onBootstrap, onDispatch }: Options) {
+export function PublishDialog(props: Options) {
+  return <PublishSession key={props.project ? "project:" + props.project.project : "new"} {...props} />;
+}
+
+function PublishSession({ project, projects, local, onClose, onRefresh, onOpen, onBootstrap, onDispatch }: Options) {
   const dialog = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const feedback = useRef<HTMLParagraphElement>(null);
@@ -90,7 +94,8 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
   }, [folder, index, routing]);
 
   function choose(files: FileList | null) {
-    if (!files?.length) return;
+    // Late picker events must not replace the file count used by a confirmation retry.
+    if (busy || unconfirmed || !files?.length) return;
     setError('');
     setReview(null);
     const suggestName = !project && !nameEdited.current;
@@ -140,7 +145,7 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
     } finally {
       setBusy(false);
       setProgress(null);
-      onRefresh(slug);
+      onRefresh(slug, () => dialog.current !== null);
     }
   }
 
@@ -173,7 +178,7 @@ export function PublishDialog({ project, projects, local, onClose, onRefresh, on
               !project && !valid && <p className={'mt-2 text-xs ' + (slug ? 'text-danger-text' : 'text-ink-tertiary')}>用小写字母、数字或短横线，首字符不能是短横线。</p>}
           </div>
           {method === 'folder' ? <>
-            <input type="file" multiple hidden ref={el => { picker.current = el; if (el) el.setAttribute('webkitdirectory', ''); }}
+            <input type="file" multiple hidden disabled={Boolean(unconfirmed)} ref={el => { picker.current = el; if (el) el.setAttribute('webkitdirectory', ''); }}
               aria-label="选择站点目录" onChange={e => { choose(e.target.files); e.target.value = ''; }} />
             <div>
               <button type="button" disabled={Boolean(unconfirmed)} onClick={() => picker.current?.click()}

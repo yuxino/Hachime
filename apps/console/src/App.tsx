@@ -1326,9 +1326,9 @@ function App({ adminAuthRequired = true }: AppProps) {
     }
   }, [buildsQuery.data, queryClient, selectedProject]);
 
-  async function refreshProjectData(project = selectedProject) {
+  async function refreshProjectData(project = selectedProject, isCurrent: () => boolean = () => true) {
     try {
-      setError(null);
+      if (isCurrent()) setError(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['project-overviews'] }),
         queryClient.invalidateQueries({ queryKey: ['project-builds', project] }),
@@ -1346,7 +1346,7 @@ function App({ adminAuthRequired = true }: AppProps) {
         queryClient.invalidateQueries({ queryKey: ['ci-tasks'] }),
       ]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '加载失败');
+      if (isCurrent()) setError(err instanceof Error ? err.message : '加载失败');
     }
   }
 
@@ -4122,7 +4122,7 @@ function App({ adminAuthRequired = true }: AppProps) {
         projects={projectOverviews}
         local={capabilities.storageDriver === 'local'}
         onClose={() => setPublishTarget(null)}
-        onRefresh={project => { void refreshProjectData(project); }}
+        onRefresh={(project, isCurrent) => { void refreshProjectData(project, isCurrent); }}
         onOpen={(project, version, previewId) => {
           setPublishTarget(null);
           navigateWorkspace('/projects/' + project + (version ? '/versions/' + (previewId ?? version) : ''));
