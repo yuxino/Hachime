@@ -24,6 +24,28 @@ function eventLabel(value: string) {
   return value;
 }
 
+function Discovery({ data }: { data: AnalyticsAttributionReport }) {
+  // Count only PV from visible referrer hosts. Visits across sources can overlap.
+  let search = 0, assistants = 0;
+  for (const row of data.sources) {
+    const source = describeReferrer(row.referrer);
+    if (source.evidence !== 'referrer') continue;
+    if (source.category === '搜索') search += row.pageViews;
+    if (source.category === 'AI 助手') assistants += row.pageViews;
+  }
+  return (
+    <section aria-label="搜索与 AI 来源" className="my-3 border-y border-edge/10 py-3">
+      <dl className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+        <div><dt className="text-ink-secondary">搜索引擎来源</dt><dd className="mt-1 font-mono">{search ? `${number.format(search)} PV` : '暂无数据'}</dd></div>
+        <div><dt className="text-ink-secondary">AI 助手来源</dt><dd className="mt-1 font-mono">{assistants ? `${number.format(assistants)} PV` : '暂无数据'}</dd></div>
+        <div><dt className="text-ink-secondary">SEO 展现与排名</dt><dd className="mt-1">暂无数据</dd></div>
+        <div><dt className="text-ink-secondary">GEO 引用</dt><dd className="mt-1">暂无数据</dd></div>
+      </dl>
+      <p className="mt-2 text-xs leading-5 text-ink-tertiary">仅统计列表中可识别的来源主机，排除链接标记。来源无法确认搜索词，AI 引流也无法证明内容被引用。</p>
+    </section>
+  );
+}
+
 export function AnalyticsAttribution({ filters }: { filters: AnalyticsDashboardFilters }) {
   const title = '哪些来源带来了操作？';
   const [selection, setSelection] = useState('');
@@ -56,6 +78,7 @@ export function AnalyticsAttribution({ filters }: { filters: AnalyticsDashboardF
         : <>
           <p className="mt-2 text-xs leading-5 text-ink-secondary">北京时间 · 含自动化流量。按行为明细记录操作当时的来源。</p>
           {data.coverage.captureLimited && <p role="status" className="analytics-notice">相关 UTC 日已触发采集上限，明细可能不全。</p>}
+          <Discovery data={data} />
           {!data.sources.length ? <p role="status" className="py-5 text-sm text-ink-secondary">所选范围内没有行为明细。</p> : <>
             <table className="mt-3 w-full table-fixed text-right text-xs text-ink sm:text-sm">
               <caption className="sr-only">{title}</caption>

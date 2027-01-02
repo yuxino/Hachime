@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { RolloutComparisonCard } from '../rollout/RolloutComparisonCard';
 import { VersionTelemetryPanel } from '../projects/VersionTelemetryPanel';
+import { AnalyticsAttribution } from './AnalyticsAttribution';
 import { AnalyticsAcquisitionPanel } from './AnalyticsAcquisitionPanel';
 import { AnalyticsQualityPanel } from './AnalyticsQualityPanel';
 
@@ -124,4 +125,68 @@ it('keeps the comparison visible when analytics permission is denied, without di
   await screen.findByRole('alert');
   expect(document.body.textContent).toContain('权限');
   expect(document.body.textContent).not.toMatch(/private exception|异常偏高/);
+});
+
+it('keeps referrer PV separate from link tags, search ranking and AI citations', async () => {
+  const rows = [
+    ['www.google.com', 4], ['docs.google.com', 5], ['mail.google.com', 6],
+    ['chatgpt.com', 3], ['utm_source:chatgpt.com', 7], ['ref:google.com', 9],
+  ] as const;
+  const request = show(<AnalyticsAttribution filters={filters} />, {
+    ...base, timezone: 'Asia/Shanghai', event: null, packages: false, eventNames: [],
+    totals: { pageViews: 34, actions: 0, actionVisits: 0 },
+    sources: rows.map(([referrer, pageViews]) => ({ referrer, pageViews, actions: 0, actionVisits: 0 })),
+    coverage: { directViews: 0, directTagged: 0, directInApp: 0, captureLimited: false, moreSources: true },
+  });
+  const section = await screen.findByRole('region', { name: '搜索与 AI 来源' });
+  expect(section.textContent).toContain('搜索引擎来源4 PV');
+  expect(section.textContent).toContain('来源无法确认搜索词');
+  expect(section.textContent).toContain('AI 助手来源3 PV');
+  expect(section.textContent).toContain('SEO 展现与排名暂无数据');
+  expect(section.textContent).toContain('GEO 引用暂无数据');
+  expect(screen.getByText(/仅列操作次数前 20/)).toBeTruthy();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('distinguishes reported counts from percentile estimates, measured zero and missing data', async () => {
+  show(<AnalyticsQualityPanel filters={filters} />, {
+    ...empty,
+    vitals: {
+      ...empty.vitals,
+      fcp: { ...vital, samples: 80, p50: 400, p75: 600, p95: 800 },
+      cls: { ...vital, samples: 1, p50: 0, p75: 0, p95: 0 },
+    },
+  });
+  expect(await screen.findByText('600ms')).toBeTruthy();
+  expect(screen.getByText('0.000')).toBeTruthy();
+  expect(screen.getAllByText('暂无数据')).toHaveLength(3);
+  expect(screen.getByText('上报 80 次')).toBeTruthy();
+  expect(screen.getByText(/分位数为采样估算值/)).toBeTruthy();
+  expect(screen.queryByText(/80 份样本/)).toBeNull();
+});
+
+it.each([
+  { project: 'sora', releaseVersion: 8 },
+  { project: 'another', releaseVersion: 7 },
+])('rejects mismatched error groups for $project v$releaseVersion and hides data on denial', async group => {
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ code: 0, data: empty }))
+    .mockResolvedValueOnce(Response.json({ code: 0, data: {
+      ...empty, errors: [{ ...group, errorMessage: 'unrelated sample' }],
+    } }))
+    .mockResolvedValueOnce(Response.json({ message: 'internal reason' }, { status: 403 }));
+  vi.stubGlobal('fetch', request);
+  render(<QueryClientProvider client={new QueryClient()}><AnalyticsQualityPanel filters={filters} /></QueryClientProvider>);
+  expect(await screen.findByText(/暂无体验样本/)).toBeTruthy();
+  const change = (value: string) => {
+    fireEvent.change(screen.getByLabelText('发布版本号'), { target: { value } });
+    fireEvent.click(screen.getByRole('button', { name: '应用版本' }));
+  };
+  change('7');
+  expect(await screen.findByText(/返回的统计范围/)).toBeTruthy();
+  expect(screen.queryByText('unrelated sample')).toBeNull();
+  change('9');
+  expect(await screen.findByText(/没有访问权限/)).toBeTruthy();
+  expect(screen.queryByText('internal reason')).toBeNull();
+  expect(screen.queryByText('阅读参与度')).toBeNull();
 });

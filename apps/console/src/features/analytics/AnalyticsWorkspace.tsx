@@ -344,7 +344,7 @@ function AnalyticsWorkspaceContent({ project: requestedProject, onLock }: { proj
           onSource={referrer => chooseDimension('referrer', referrer)} onPage={(rowProject, path) => { updateFilters({ project: project || rowProject, path }, { section: 'visitors' }); focusDestination(); }}
         />}
         {section === 'quality' && !rangeError && !accessDenied && !ownRecords && !exploration.length ? (
-          <AnalyticsQualityPanel filters={filters} />
+          <AnalyticsQualityPanel key={filters.project} filters={filters} onFilter={updateFilters} />
         ) : null}
         <div hidden={(section === 'visitors' || section === 'quality') && !rangeError && !accessDenied}>
           {projectsQuery.isError && !accessDenied ? <p className="analytics-notice">项目名称更新失败，当前统计仍保留。<button type="button" onClick={() => void projectsQuery.refetch()} className="ml-2 underline">重试项目列表</button></p> : null}

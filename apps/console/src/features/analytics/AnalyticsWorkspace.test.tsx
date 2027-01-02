@@ -325,6 +325,56 @@ describe('analytics workspace', () => {
     expect(locationParams().get('section')).toBe('visitors');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+  it('keeps the quality scope on drill-down and clears version when switching sites', async () => {
+    const api = mockApi();
+    const fallback = api.getMockImplementation()!;
+    const scopes: URLSearchParams[] = [];
+    api.mockImplementation((url: string) => {
+      if (!url.includes('/analytics/quality?')) return fallback(url);
+      const params = new URL(url, 'https://qa.test').searchParams;
+      scopes.push(params);
+      const { from, to, releaseVersion, ...filters } = Object.fromEntries(params);
+      const metric = { samples: 1, p50: null, p75: 125, p95: null, goodRate: null };
+      return Promise.resolve(response({
+        enabled: true, timezone: 'UTC', range: { from, to }, filters,
+        engagement: { pageViews: 9, engagementSamples: 0 },
+        vitals: { ttfb: metric, fcp: { ...metric, p75: releaseVersion ? 640 : 850 },
+          lcp: { ...metric, p75: 1900 }, cls: { ...metric, p75: 0 }, inp: { ...metric, samples: 0, p75: null } },
+        pages: [{ path: '/docs', pageViews: 9, lcpP75: 1900 }], errors: [], viewports: [], colorSchemes: [],
+      }));
+    });
+    show('?section=quality&project=lumen');
+    expect(await screen.findByText('850ms')).toBeTruthy();
+    expect(screen.getByText('125ms')).toBeTruthy();
+    expect(screen.getByText('0.000')).toBeTruthy();
+    const field = screen.getByLabelText('发布版本号');
+    const apply = screen.getByRole('button', { name: '应用版本' });
+    for (const value of ['0', '1e2', '1000001']) {
+      fireEvent.change(field, { target: { value } });
+      expect(apply.hasAttribute('disabled')).toBe(true);
+    }
+    expect(scopes).toHaveLength(1);
+    fireEvent.change(field, { target: { value: '4' } });
+    fireEvent.click(apply);
+    expect(await screen.findByText('640ms')).toBeTruthy();
+    expect(screen.queryByText('850ms')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '/docs' }));
+    for (const [label, device] of [['手机', 'mobile'], ['电脑', 'desktop']]) {
+      fireEvent.click(screen.getByRole('combobox', { name: '筛选设备' }));
+      fireEvent.click(await screen.findByRole('option', { name: label }));
+      await waitFor(() => expect(Object.fromEntries(scopes.at(-1)!)).toMatchObject({
+        project: 'lumen', releaseVersion: '4', path: '/docs', device,
+      }));
+      expect(await screen.findByText(/异常报告不支持/)).toBeTruthy();
+    }
+    fireEvent.click(screen.getByRole('combobox', { name: '筛选项目' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Atlas' }));
+    await waitFor(() => expect(scopes.at(-1)?.get('project')).toBe('atlas'));
+    expect(scopes.at(-1)?.has('releaseVersion')).toBe(false);
+    expect(screen.queryByText('640ms')).toBeNull();
+    expect(api.mock.calls.some(([url]) => /analytics\/(visitor|browsers|collect|attribution)/.test(url))).toBe(false);
+  });
+
   it('stays on the quality tab when switching projects or returning to all projects', async () => {
     mockApi();
     show('?section=quality');
