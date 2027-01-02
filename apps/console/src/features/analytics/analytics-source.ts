@@ -78,7 +78,10 @@ export function describeReferrer(value: string): ReferrerDescription {
   }
   // Prefer the most specific known domain; unrelated suffixes never inherit a brand.
   const site = sites.flatMap(site => site.domains.map(domain => ({ ...site, domain })))
-    .filter(site => host === site.domain || host.endsWith(`.${site.domain}`))
+    // Other subdomains of search providers can host mail, documents or unrelated products.
+    .filter(site => host === site.domain || (site.category === '搜索'
+      ? host === `www.${site.domain}`
+      : host.endsWith(`.${site.domain}`)))
     .sort((a, b) => b.domain.length - a.domain.length)[0];
   const name = site?.name || host;
   return { name: marker ? `${name}（链接标记）` : name, label: name, host, category: site?.category || '外部网站', evidence };
